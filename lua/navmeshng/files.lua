@@ -1,0 +1,61 @@
+-- THE list of the files of the navmesh addon (navmeshng), in the order they load (NAVSEP1, 2026-12-13; it was navmeshng/nav_files.lua, read by the soldier addon's loader: navmeshng now loads itself).
+-- Shared by the two realms: the autorun of this addon (lua/autorun/navmeshng_init.lua) reads it to send and load the files, the tests read it to scan the source.
+-- Nothing else lists the nav files: a new file of the nav addon is added HERE.
+--
+--   core     the base of the addon, loaded first in both realms (NavMeshNG.Cvar, Fault, Chat, MapReady, the bridge to the soldier addon, the paced net messages)
+--   shared   loaded in both realms, before the others (the progress model of the bar)
+--   client   loaded by the clients only: the progress bar and the navmesh viewer (a 3D drawing of the live mesh, off until navmeshng_navshow is 1). No menu, no window, no text on the screen
+-- (owner, 2026-12-13/14). The menu, the Navigation window and the 3D before/after comparison live on the local branch navmeshng-ui.
+--   server   loaded by the server only, in this order; a bare name ("NavBlocked") is a helper of navmeshng/navgen loaded with NavMeshNG.Require, a path is a file of this addon
+--
+-- The modules of the generator keep their global names (NavMeshNG.NavGen, NavMeshNG.NavPrep...), their convars (navmeshng_navgen_*, navmeshng_navprep_*...) and their net messages: the owner's saved settings
+-- and binds, and the soldier addon that reads them through NavMeshNG.RequireNav, are unchanged.
+
+NavMeshNG = NavMeshNG or {}
+
+-- the helpers of navmeshng/navgen that load on first use (NavMeshNG.Require): [global name] = file of lua/navmeshng/navgen
+NavMeshNG.FILES = {
+	NavGen = "sv_navgen.lua", -- the generator (it includes sv_navgen_attrs.lua, sv_navgen_quality.lua and sv_navgen_largest.lua itself)
+	NavBsp = "sv_navbsp.lua",
+	EngineSeeds = "sv_engineseeds.lua",
+	NavCarry = "sv_navcarry.lua",
+	NavData = "sv_navdata.lua",
+	NavLint = "sv_navlint.lua",
+	NavStairs = "sv_navstairs.lua", -- includes sv_navlint.lua itself
+	NavHiding = "sv_navhiding.lua",
+	NavBlocked = "sv_navblocked.lua",
+}
+
+NavMeshNG.LISTS = {
+	core = {
+		"navmeshng/core.lua",
+		"navmeshng/bridge.lua",
+	},
+	shared = {
+		"navmeshng/sh_navprogress.lua", -- O3: the progress model of the generator's bar
+		"navmeshng/sh_navshowsel.lua", -- the navmesh viewer: what to draw around the player (pure)
+	},
+	client = {
+		"navmeshng/cl_navprogress.lua", -- O3: the bar at the top of the screen
+		"navmeshng/cl_navshow.lua", -- the navmesh viewer, client half: draws the live mesh when navmeshng_navshow is 1 (cheat convar)
+	},
+	server = {
+		"navmeshng/sh_commands.lua", -- the commands of the nav addon, listed with what they do (a registry for the docs and the tests; no window reads it on this branch)
+		"navmeshng/sv_navcheck.lua", -- K14 E11: the check of the mesh at map load, navmeshng_nav_check
+		"navmeshng/sv_navmem.lua", -- MEM-1: memory estimate and caps of the generator, navmeshng_nav_cleanup
+		"NavBlocked", -- NM-13: the engine's blocked marks of a big mesh made in Lua, found over frames (navmeshng_navgen_blocked_slice)
+		"NavHiding", -- FNAVHIDE: the engine's hiding-spot rule for OUR meshes, navmeshng_navgen_hiding_spots (loaded before sv_navprep, which runs it after a generation)
+		"navmeshng/sv_navprep.lua", -- the generator's driver: navmeshng_nav_prepare
+		"NavData", -- NAVDATA NM-17: our own analysis of the mesh, computed on demand and cached
+		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
+		"navmeshng/sv_navread.lua",
+		"navmeshng/sv_navsave.lua",
+		"navmeshng/sv_navgma.lua", -- NAVGMA1: the file table of the mounted addons' GMA files, which one ships maps/<map>.nav (navmeshng_navgen_gma_scan)
+		"navmeshng/sv_navsnap.lua", -- NAVSNAP1: the shipped-mesh snapshot (hash of the map, write, restore), navmeshng_navgen_shipped
+		"navmeshng/sv_navgaplinks.lua", -- fstairs1620: the upward links of a stair flight the engine linked down only, navmeshng_navrepair_stairgap (run by sv_navrepair.lua)
+		"navmeshng/sv_navrepair.lua", -- NM-18: the links the map's own navmesh lacks between touching areas, in memory, navmeshng_navrepair
+		"navmeshng/sv_navsliver.lua", -- NM-19: slivers the body does not fit in, ledges as narrow as a railing, steep links, in memory, navmeshng_navsliver / navmeshng_navsteep
+		"navmeshng/sv_navshow.lua", -- the navmesh viewer, server half: reads the live mesh and streams it to the client that asked (navmeshng_navshow, a cheat convar)
+		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
+	},
+}

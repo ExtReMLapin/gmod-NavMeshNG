@@ -1,0 +1,7 @@
+# local test output
+*.log
+__pycache__/
+*.pyc
+
+# the working notes stay on the owner's disk, not in the repository
+docs/

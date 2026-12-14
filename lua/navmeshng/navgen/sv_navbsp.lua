@@ -1,0 +1,323 @@
+-- NM-15 (agent fcoverage, 2026-11-27): SEEDS FROM THE MAP'S OWN FLOOR. The generator finds floor by flooding from seeds (spawns, .ain ground nodes, a lattice of probes
+-- every 400 u), so a floor no seed reaches and no walk enters is never meshed (rp_downtown: a sixth of the engine's floor). The BSP already lists every floor: the world's
+-- faces whose plane looks up (normal z >= nav_slope_limit 0.7) and the displacements (outdoor terrain). A point on each of them, every NB.SPACING u, is a seed; the
+-- generator's own tests (W.floor, W.fits, the flood) decide what is walkable, exactly as for any other seed.
+-- The idea came to the owner from a Discord user ("how Nak creates an outside floor mesh with NikNaks"). NikNaks (Nak2/NikNaks, BSD-3 with a clause that forbids
+-- redistribution on the Workshop) was NOT copied, nor read for code: this is written from the public format (Valve Developer Community, "Source BSP File Format"):
+-- the header (ident "VBSP", version, 64 lumps of {offset, length, version, fourCC}), the lumps PLANES 1, TEXDATA 2, VERTEXES 3, TEXINFO 6, FACES 7, EDGES 12, SURFEDGES 13,
+-- MODELS 14, DISPINFO 26, DISP_VERTS 33, and the LZMA lump header ("LZMA", actual size, compressed size, 5 property bytes).
+-- Pure over a byte string (the tests build a small BSP in memory); the file is read once, lump by lump; the parse hands the frame back through opt.yield.
+--   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
+--   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
+--   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
+--   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
+
+NavMeshNG = NavMeshNG or {}
+
+local NB = {}
+NavMeshNG.NavBsp = NB
+
+NB.SPACING = 128 -- u between two seeds on one face (aligned on the world grid, so a face split in pieces gives the same points); every face also gives its centre
+NB.MIN_AREA = 26 * 26 -- a face smaller than a body gives no seed (a window sill, a step's tread split by the BSP still has its neighbours)
+NB.SLOPE = 0.7 -- nav_slope_limit
+NB.DISP_STEP = 2 -- every 2nd vertex of a displacement (a power-3 displacement has 9 x 9 vertices over its face)
+NB.MAX_POINTS = 400000
+-- texinfo flags of a face that is not a floor: SKY2D 0x2, SKY 0x4, WARP (water) 0x8, TRIGGER 0x40, NODRAW 0x80, HINT 0x100, SKIP 0x200
+NB.SKIP_FLAGS = 0x2 + 0x4 + 0x8 + 0x40 + 0x80 + 0x100 + 0x200
+NB.LUMP = {PLANES = 1, TEXDATA = 2, VERTEXES = 3, TEXINFO = 6, FACES = 7, EDGES = 12, SURFEDGES = 13, MODELS = 14, DISPINFO = 26, DISP_VERTS = 33}
+
+
+local byte, sub, floor, huge = string.byte, string.sub, math.floor, math.huge
+local band = bit.band
+
+local function u8(s, i) return byte(s, i) end
+local function u16(s, i) local a, b = byte(s, i, i + 1) return a + b * 256 end
+local function i16(s, i) local v = u16(s, i) if v >= 32768 then v = v - 65536 end return v end
+local function u32(s, i) local a, b, c, d = byte(s, i, i + 3) return a + b * 256 + c * 65536 + d * 16777216 end
+local function i32(s, i) local v = u32(s, i) if v >= 2147483648 then v = v - 4294967296 end return v end
+
+-- an IEEE 754 single, little endian, at byte i of s
+local function f32(s, i)
+	local b1, b2, b3, b4 = byte(s, i, i + 3)
+	local sign = b4 >= 128 and -1 or 1
+	local e = (b4 % 128) * 2 + floor(b3 / 128)
+	local m = ((b3 % 128) * 256 + b2) * 256 + b1
+
+	if e == 0 then
+		return m == 0 and 0 or sign * m * 2 ^ -149
+	elseif e == 255 then
+		return 0 -- NaN or infinity: never a coordinate of a sane map
+	end
+
+	return sign * (1 + m / 8388608) * 2 ^ (e - 127)
+end
+
+NB.F32, NB.U32, NB.I32 = f32, u32, i32
+
+-- A lump compressed by the engine's tools: "LZMA", actual size (u32), compressed size (u32), 5 property bytes, then the data. util.Decompress reads the "LZMA alone"
+-- layout (5 property bytes, the actual size as 8 bytes, the data): rebuilt here.
+function NB.Lzma(s)
+	if sub(s, 1, 4) ~= "LZMA" then return s end
+
+	local actual, packed = u32(s, 5), u32(s, 9)
+	local size = string.char(actual % 256, floor(actual / 256) % 256, floor(actual / 65536) % 256, floor(actual / 16777216) % 256, 0, 0, 0, 0)
+	local out = util.Decompress(sub(s, 13, 17) .. size .. sub(s, 18, 17 + packed))
+
+	return out
+end
+
+local function lumpOf(read, header, n)
+	local o = 8 + n * 16 + 1
+	local ofs, len = i32(header, o), i32(header, o + 4)
+
+	if len <= 0 then return "" end
+
+	local s = read(ofs, len)
+
+	if not s or #s < len then return nil end
+
+	return NB.Lzma(s)
+end
+
+-- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
+function NB.Parse(read, opt)
+	local yield = opt and opt.yield
+	local header = read(0, 8 + 64 * 16 + 4)
+
+	if not header or #header < 8 + 64 * 16 or sub(header, 1, 4) ~= "VBSP" then return nil, "not a Source BSP (no VBSP header)" end
+
+	local bsp = {version = i32(header, 5)}
+	local L = NB.LUMP
+	local raw = {}
+
+	for name, n in pairs(L) do
+		raw[name] = lumpOf(read, header, n)
+
+		if raw[name] == nil then return nil, "lump " .. name .. " could not be read (or decompressed)" end
+	end
+
+	local function tick(i) if yield and i % 2048 == 0 then yield() end end
+
+	local s = raw.PLANES
+	local planes = {}
+
+	for k = 0, floor(#s / 20) - 1 do
+		local o = k * 20 + 1
+		planes[k] = {f32(s, o), f32(s, o + 4), f32(s, o + 8), f32(s, o + 12)}
+		tick(k)
+	end
+
+	s = raw.VERTEXES
+	local vx, vy, vz = {}, {}, {}
+
+	for k = 0, floor(#s / 12) - 1 do
+		local o = k * 12 + 1
+		vx[k], vy[k], vz[k] = f32(s, o), f32(s, o + 4), f32(s, o + 8)
+		tick(k)
+	end
+
+	local edges, surf = raw.EDGES, raw.SURFEDGES
+	s = raw.TEXINFO
+	local texFlags = {}
+
+	for k = 0, floor(#s / 72) - 1 do
+		texFlags[k] = i32(s, k * 72 + 65)
+	end
+
+	-- the world is model 0: its faces are [firstface, firstface + numfaces); the other models are brush entities (doors, func_brush...): not floor
+	s = raw.MODELS
+	local first, count = 0, floor(#raw.FACES / 56)
+
+	if #s >= 48 then first, count = i32(s, 41), i32(s, 45) end
+
+	local faces = {}
+	s = raw.FACES
+
+	for k = first, first + count - 1 do
+		local o = k * 56 + 1
+
+		if o + 55 <= #s then
+			local pl, side = u16(s, o), u8(s, o + 2)
+			local fe, ne = i32(s, o + 4), i16(s, o + 8)
+			local ti, di = i16(s, o + 10), i16(s, o + 12)
+			local poly = {}
+
+			for e = fe, fe + ne - 1 do
+				local se = i32(surf, e * 4 + 1)
+				local v
+
+				if se >= 0 then v = u16(edges, se * 4 + 1) else v = u16(edges, -se * 4 + 3) end
+
+				poly[#poly + 1] = v
+			end
+
+			faces[#faces + 1] = {plane = pl, side = side, poly = poly, flags = ti >= 0 and texFlags[ti] or 0, disp = di}
+		end
+
+		tick(k)
+	end
+
+	-- displacements: start position, first vertex, power
+	s = raw.DISPINFO
+	local disp = {}
+
+	for k = 0, floor(#s / 176) - 1 do
+		local o = k * 176 + 1
+		disp[k] = {sx = f32(s, o), sy = f32(s, o + 4), sz = f32(s, o + 8), vstart = i32(s, o + 12), power = i32(s, o + 20)}
+	end
+
+	bsp.planes, bsp.vx, bsp.vy, bsp.vz, bsp.faces, bsp.disp, bsp.dispVerts = planes, vx, vy, vz, faces, disp, raw.DISP_VERTS
+
+	return bsp
+end
+
+-- is (x, y) inside the convex polygon (xs, ys) projected on the floor (either winding)
+local function inside(xs, ys, n, x, y)
+	local pos, neg = false, false
+
+	for i = 1, n do
+		local j = i % n + 1
+		local c = (xs[j] - xs[i]) * (y - ys[i]) - (ys[j] - ys[i]) * (x - xs[i])
+
+		if c > 1e-6 then pos = true elseif c < -1e-6 then neg = true end
+		if pos and neg then return false end
+	end
+
+	return true
+end
+
+-- The floor points of a parsed BSP: on every up-facing world face, the grid points every opt.spacing u inside it and its centre; on every displacement every
+-- NB.DISP_STEP-th vertex. Each point is 2 u above the surface. stats.surface = the floor surface of the up-facing faces (u^2, projected).
+function NB.FloorPoints(bsp, opt)
+	local spacing = (opt and opt.spacing) or NB.SPACING
+	local slope = (opt and opt.slope) or NB.SLOPE
+	local minArea = (opt and opt.minArea) or NB.MIN_AREA
+	local maxPoints = (opt and opt.maxPoints) or NB.MAX_POINTS
+	local yield = opt and opt.yield
+	local pts, st = {}, {faces = #bsp.faces, floorFaces = 0, disp = 0, points = 0, surface = 0, skipped = 0}
+	local vx, vy, vz = bsp.vx, bsp.vy, bsp.vz
+	local xs, ys = {}, {}
+
+	local function add(x, y, z)
+		if #pts < maxPoints then pts[#pts + 1] = {x, y, z + 2} end
+	end
+
+	for k, f in ipairs(bsp.faces) do
+		if yield and k % 512 == 0 then yield() end
+
+		if f.disp >= 0 and bsp.disp[f.disp] and #f.poly == 4 and band(f.flags, NB.SKIP_FLAGS) == 0 then
+			-- the base quad, its corner nearest the start position first; vertex (i, j) = the bilinear point of the quad + the offset vector x distance
+			local d = bsp.disp[f.disp]
+			local c, best = 1, huge
+
+			for i = 1, 4 do
+				local v = f.poly[i]
+				local dd = (vx[v] - d.sx) ^ 2 + (vy[v] - d.sy) ^ 2 + (vz[v] - d.sz) ^ 2
+
+				if dd < best then best, c = dd, i end
+			end
+
+			local p = {}
+
+			for i = 0, 3 do p[i] = f.poly[(c - 1 + i) % 4 + 1] end
+
+			local n = 2 ^ d.power + 1
+			local dv = bsp.dispVerts
+			st.disp = st.disp + 1
+
+			for i = 0, n - 1, NB.DISP_STEP do
+				local t = i / (n - 1)
+				-- left edge p0 -> p1, right edge p3 -> p2
+				local lx, ly, lz = vx[p[0]] + (vx[p[1]] - vx[p[0]]) * t, vy[p[0]] + (vy[p[1]] - vy[p[0]]) * t, vz[p[0]] + (vz[p[1]] - vz[p[0]]) * t
+				local rx, ry, rz = vx[p[3]] + (vx[p[2]] - vx[p[3]]) * t, vy[p[3]] + (vy[p[2]] - vy[p[3]]) * t, vz[p[3]] + (vz[p[2]] - vz[p[3]]) * t
+
+				for j = 0, n - 1, NB.DISP_STEP do
+					local u = j / (n - 1)
+					local o = (d.vstart + i * n + j) * 20 + 1
+
+					if o + 15 <= #dv then
+						local dist = f32(dv, o + 12)
+						add(lx + (rx - lx) * u + f32(dv, o) * dist, ly + (ry - ly) * u + f32(dv, o + 4) * dist, lz + (rz - lz) * u + f32(dv, o + 8) * dist)
+					end
+				end
+			end
+		else
+			local pl = bsp.planes[f.plane]
+			local nz = pl and pl[3] or 0
+			local sgn = f.side == 1 and -1 or 1
+
+			if pl and nz * sgn >= slope and band(f.flags, NB.SKIP_FLAGS) == 0 and #f.poly >= 3 then
+				local m = #f.poly
+				local area, cx, cy, x0, y0, x1, y1 = 0, 0, 0, huge, huge, -huge, -huge
+
+				for i = 1, m do
+					local v = f.poly[i]
+					xs[i], ys[i] = vx[v], vy[v]
+					if xs[i] < x0 then x0 = xs[i] end
+					if xs[i] > x1 then x1 = xs[i] end
+					if ys[i] < y0 then y0 = ys[i] end
+					if ys[i] > y1 then y1 = ys[i] end
+				end
+
+				for i = 1, m do
+					local j = i % m + 1
+					local cr = xs[i] * ys[j] - xs[j] * ys[i]
+					area = area + cr
+					cx, cy = cx + (xs[i] + xs[j]) * cr, cy + (ys[i] + ys[j]) * cr
+				end
+
+				area = area / 2
+
+				for i = m + 1, #xs do xs[i], ys[i] = nil, nil end
+
+				if math.abs(area) >= minArea then
+					st.floorFaces = st.floorFaces + 1
+					st.surface = st.surface + math.abs(area)
+					cx, cy = cx / (6 * area), cy / (6 * area)
+					local a, b, c, dist = pl[1], pl[2], pl[3], pl[4]
+
+					add(cx, cy, (dist - a * cx - b * cy) / c)
+
+					for x = math.ceil(x0 / spacing) * spacing, x1, spacing do
+						for y = math.ceil(y0 / spacing) * spacing, y1, spacing do
+							if inside(xs, ys, m, x, y) then add(x, y, (dist - a * x - b * y) / c) end
+						end
+					end
+				else
+					st.skipped = st.skipped + 1
+				end
+			end
+		end
+	end
+
+	st.points = #pts
+	st.capped = #pts >= maxPoints
+
+	return pts, st
+end
+
+-- The loaded map's floor points (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon). opt as FloorPoints, plus opt.yield.
+function NB.MapPoints(opt)
+	local t0 = SysTime()
+	local f = file.Open("maps/" .. game.GetMap() .. ".bsp", "rb", "GAME")
+
+	if not f then return nil, "maps/" .. game.GetMap() .. ".bsp could not be opened" end
+
+	local bsp, why = NB.Parse(function(ofs, len)
+		f:Seek(ofs)
+
+		return f:Read(len)
+	end, opt)
+
+	f:Close()
+
+	if not bsp then return nil, why end
+
+	local pts, st = NB.FloorPoints(bsp, opt)
+	st.version = bsp.version
+	st.ms = math.floor((SysTime() - t0) * 1000)
+
+	return pts, st
+end
+
+return NB

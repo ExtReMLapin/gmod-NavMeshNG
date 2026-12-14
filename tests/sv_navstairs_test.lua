@@ -1,0 +1,288 @@
+-- NM-18 (agent fmeshfix, 2026-11-27): the STAIRCASE reader (lua/navmeshng/navgen/sv_navstairs.lua, NavMeshNG.NavStairs): finds the flights of a mesh and says what is wrong with each. Pure: made-up areas in
+-- the lint's shape (NavMeshNG.NavLint). The owner: "I want the stairs not to be broken". The walks on real meshes are in tests/jobs/navstairs_job.lua.
+
+local NS
+
+-- a flat tread: id, footprint, height, links to (indices), attribute
+local function T(id, x0, y0, x1, y1, z, to, attr)
+	return {id = id, x0 = x0, y0 = y0, x1 = x1, y1 = y1, zNW = z, zNE = z, zSE = z, zSW = z, to = to or {}, attr = attr or 0}
+end
+
+-- a flight of n treads, 25 u deep (along y), 100 u wide, each `riser` higher than the one before, every neighbour linked both ways
+local function flight(n, riser, firstId)
+	local a = {}
+
+	for i = 1, n do
+		local to = {}
+
+		if i > 1 then to[i - 1] = true end
+		if i < n then to[i + 1] = true end
+
+		a[i] = T((firstId or 100) + i, 0, (i - 1) * 25, 100, i * 25, (i - 1) * riser, to)
+	end
+
+	return a
+end
+
+local free = function() return nil end
+
+return ({
+	groupName = "NavMeshNG staircase reader NM-18 (server, pure)",
+	beforeAll = function()
+		NavMeshNG.Include("navmeshng/navgen/sv_navlint.lua")
+		NavMeshNG.Include("navmeshng/navgen/sv_navstairs.lua")
+		NS = NavMeshNG.NavStairs
+	end,
+	cases = {
+		{
+			-- NAVREVIEW1-c (2026-12-13): measured on gm_construct, attributes ON: the generator marked 4 areas STAIRS (the engine 19) and NONE of the 8 real flights (24 areas): our generator cuts a
+			-- staircase into one flat tread per step, and its own rule (a rise of more than a step INSIDE one area) never fires. The reader finds the flights; this picks the ones that are stairs.
+			name = "NAVREVIEW1-c StairIndices: the treads of a staircase (risers 7 u) are picked, a hillside of 3 u steps is not, a tiny climb is not",
+			func = function()
+				local stairs = flight(5, 7)
+				local hill = flight(6, 3, 200)
+				local low = flight(3, 5, 300) -- rise 10 u: under the 12 u of a flight
+				local all = {}
+
+				for s, set in ipairs({stairs, hill, low}) do
+					local base = #all
+
+					for _, a in ipairs(set) do
+						local to = {}
+
+						a.x0, a.x1 = a.x0 + (s - 1) * 300, a.x1 + (s - 1) * 300 -- three places side by side
+
+						for k in pairs(a.to) do to[k + base] = true end
+
+						a.to = to
+						all[#all + 1] = a
+					end
+				end
+
+				local picked = NS.StairIndices(NS.Detect(all, {}))
+				local got = {}
+
+				for _, i in ipairs(picked) do got[i] = true end
+
+				expect(#picked).to.equal(5)
+
+				for i = 1, 5 do expect(got[i]).to.beTrue() end
+			end
+		},
+		{
+			-- the owner's screenshot, gm_construct, 2026-12-13: a 10-area "flight" with risers of 6 to 9 u was a SAND DUNE (a displacement): the generator cuts any slope into flat areas, so flat
+			-- treads with a small riser prove nothing. The real floor between two linked treads must have a riser (a jump of 3 u or more between two samples 2 u apart): a staircase has one, a dune does not.
+			name = "NAVREVIEW1-c StairIndices with the real floor: steps in the world keep the flight, a smooth slope under the same flat treads drops it",
+			func = function()
+				local function build()
+					local all = flight(5, 7) -- treads 25 u deep along y, 100 wide, each 7 u higher: a flight for the reader
+					return all
+				end
+
+				local areas = build()
+				local flights = NS.Detect(areas, {})
+				local stepsFloor = function(x, y) return math.floor(y / 25) * 7 end -- a real staircase: a riser every 25 u
+				local duneFloor = function(x, y) return y * 7 / 25 end -- the same height gain, a smooth slope (0.28 per u: 0.56 u per 2 u sample)
+
+				expect(#NS.StairIndices(flights, {areas = areas, floor = stepsFloor})).to.equal(5)
+				expect(#NS.StairIndices(flights, {areas = areas, floor = duneFloor})).to.equal(0)
+				expect(#NS.StairIndices(flights, {areas = areas, floor = function() return nil end})).to.equal(0) -- no floor read: nothing proved
+				expect(#NS.StairIndices(flights, {areas = areas})).to.equal(5) -- no floor given: the reader's verdict only
+			end
+		},
+		{
+			name = "NAVREVIEW1-c StairIndices: no flights, no index",
+			func = function()
+				expect(#NS.StairIndices({})).to.equal(0)
+				expect(#NS.StairIndices(nil)).to.equal(0)
+			end
+		},
+		{
+			name = "NM-18 stairs: five treads that climb 7 u each are ONE flight, bottom first, with its rise, its steps and its riser",
+			func = function()
+				local fl = NS.Detect(flight(5, 7), {})
+
+				expect(#fl).to.equal(1)
+				expect(#fl[1].areas).to.equal(5)
+				expect(fl[1].bottom).to.equal(1)
+				expect(fl[1].top).to.equal(5)
+				expect(fl[1].areas[1]).to.equal(1)
+				expect(fl[1].areas[5]).to.equal(5)
+				expect(fl[1].rise).to.equal(28)
+				expect(fl[1].steps).to.equal(4)
+				expect(fl[1].maxRiser).to.equal(7)
+				expect(fl[1].minRiser).to.equal(7)
+				expect(fl[1].steep).to.equal(0)
+				expect(fl[1].bz).to.equal(0)
+				expect(fl[1].tz).to.equal(28)
+				expect(fl[1].ty).to.equal(112.5)
+			end
+		},
+		{
+			name = "NM-18 stairs: a flat floor, two areas, a climb under 12 u and a long ramp of wide areas are not flights",
+			func = function()
+				expect(#NS.Detect(flight(5, 0), {})).to.equal(0)
+				expect(#NS.Detect(flight(2, 10), {})).to.equal(0)
+				expect(#NS.Detect(flight(2, 15), {})).to.equal(0) -- two treads that climb 15 u are one step, not a staircase
+				expect(#NS.Detect(flight(3, 3), {})).to.equal(0)
+
+				-- wide areas (200 u deep) over a 10 u riser: a terrace, not a stair
+				local wide = {T(1, 0, 0, 100, 200, 0, {[2] = true}), T(2, 0, 200, 100, 400, 10, {[1] = true, [3] = true}), T(3, 0, 400, 100, 600, 20, {[2] = true})}
+				expect(#NS.Detect(wide, {})).to.equal(0)
+			end
+		},
+		{
+			name = "NM-18 stairs: the STAIRS attribute makes a flight of wide treads one; two flights far apart are two",
+			func = function()
+				local wide = {T(1, 0, 0, 100, 200, 0, {[2] = true}, 4096), T(2, 0, 200, 100, 400, 8, {[1] = true, [3] = true}, 4096), T(3, 0, 400, 100, 600, 16, {[2] = true}, 4096)}
+				local fl = NS.Detect(wide, {})
+
+				expect(#fl).to.equal(1)
+				expect(fl[1].attr).to.equal(3)
+
+				local a = flight(4, 8, 100)
+
+				for _, t in ipairs(flight(4, 8, 200)) do
+					t.x0, t.x1 = t.x0 + 1000, t.x1 + 1000
+					t.to = {}
+					a[#a + 1] = t
+				end
+
+				for i = 5, 8 do
+					if i > 5 then a[i].to[i - 1] = true end
+					if i < 8 then a[i].to[i + 1] = true end
+				end
+
+				expect(#NS.Detect(a, {})).to.equal(2)
+			end
+		},
+		{
+			name = "NM-18 stairs: a complete flight has no touching tread left unlinked, no overlap, a walk up and a walk down over its own links",
+			func = function()
+				local fl = NS.Analyse(flight(5, 7), {walk = free})
+
+				expect(#fl).to.equal(1)
+				expect(#fl[1].unlinked).to.equal(0)
+				expect(fl[1].overlaps).to.equal(0)
+				expect(fl[1].cut).to.equal(0)
+				expect(fl[1].walkUp).to.beTrue()
+				expect(fl[1].walkDown).to.beTrue()
+				expect(fl[1].gap).to.equal(7)
+			end
+		},
+		{
+			name = "NM-18 stairs: a missing link between two treads is an unlinked pair that the body walks across (a defect), and the flight cannot be walked either way",
+			func = function()
+				local a = flight(5, 7)
+				a[3].to[4], a[4].to[3] = nil, nil
+
+				local fl = NS.Analyse(a, {walk = free})
+
+				expect(#fl[1].unlinked).to.equal(1)
+				expect(fl[1].unlinked[1].ida).to.equal(103)
+				expect(fl[1].unlinked[1].idb).to.equal(104)
+				expect(fl[1].unlinked[1].defect).to.beTrue()
+				expect(fl[1].walkUp).to.beFalse()
+				expect(fl[1].walkDown).to.beFalse()
+			end
+		},
+		{
+			name = "NM-18 stairs: an unlinked pair of treads WITH a way round inside the flight (a cut that is harmless) is told apart from one that breaks the flight",
+			func = function()
+				-- a side tread beside treads 3 and 4 that links to both: 3 > side > 4 is a way round of two links
+				local a = flight(5, 7)
+
+				for _, t in ipairs(a) do t.x1 = 30 end -- narrow treads: the side tread beside them is 30 u deep across the seam too
+
+				a[3].to[4], a[4].to[3] = nil, nil
+				a[#a + 1] = T(300, 30, 50, 60, 100, 20, {[3] = true, [4] = true})
+				a[3].to[6], a[4].to[6] = true, true
+
+				local fl = NS.Analyse(a, {walk = free})
+
+				expect(#fl[1].unlinked).to.beGreaterThan(0)
+
+				local cut
+				for _, u in ipairs(fl[1].unlinked) do
+					if u.ida == 103 and u.idb == 104 then cut = u end
+				end
+
+				expect(cut).toNot.beNil()
+				expect(cut.way).to.beTrue()
+
+				-- the same missing link with no way round
+				local b = flight(5, 7)
+				b[3].to[4], b[4].to[3] = nil, nil
+
+				local fb = NS.Analyse(b, {walk = free})
+				expect(fb[1].unlinked[1].way).to.beFalse()
+			end
+		},
+		{
+			name = "NM-18 stairs: a wall between two treads explains the missing link (not a defect); a stall rule of the generator is counted as cut",
+			func = function()
+				local a = flight(5, 7)
+				a[3].to[4], a[4].to[3] = nil, nil
+
+				local wall = NS.Analyse(a, {walk = function() return "wall" end})
+				expect(wall[1].unlinked[1].defect).to.beFalse()
+				expect(wall[1].unlinked[1].why).to.equal("wall")
+
+				local cut = NS.Analyse(a, {walk = free, whyGen = function() return "cut:riser" end})
+				expect(cut[1].cut).to.equal(1)
+			end
+		},
+		{
+			name = "NM-18 stairs: a riser over the soldier's step is a fact of the map: counted steep, the gap is reported, up is not walkable and down is",
+			func = function()
+				local a = flight(4, 7)
+				a[3].zNW, a[3].zNE, a[3].zSE, a[3].zSW = 28, 28, 28, 28
+				a[4].zNW, a[4].zNE, a[4].zSE, a[4].zSW = 35, 35, 35, 35
+
+				local fl = NS.Analyse(a, {walk = free})
+
+				expect(#fl).to.equal(1)
+				expect(fl[1].steep).to.equal(1)
+				expect(fl[1].gap).to.equal(21)
+				expect(fl[1].walkUp).to.beFalse()
+				expect(fl[1].walkDown).to.beTrue()
+			end
+		},
+		{
+			name = "NM-18 stairs: a tread that overlaps another at the same floor is counted on the flight",
+			func = function()
+				local a = flight(5, 7)
+				a[#a + 1] = T(900, 10, 30, 90, 70, 9, {})
+
+				local fl = NS.Analyse(a, {walk = free})
+
+				expect(fl[1].overlaps).to.beGreaterThan(0)
+			end
+		},
+		{
+			name = "NM-18 stairs: the same mesh gives the same flights in the same order (determinism)",
+			func = function()
+				local function mk()
+					local a = flight(4, 8, 100)
+
+					for _, t in ipairs(flight(4, 8, 200)) do
+						t.x0, t.x1 = t.x0 + 1000, t.x1 + 1000
+						t.to = {}
+						a[#a + 1] = t
+					end
+
+					return a
+				end
+
+				local f1, f2 = NS.Detect(mk(), {}), NS.Detect(mk(), {})
+
+				expect(#f1).to.equal(#f2)
+
+				for i = 1, #f1 do
+					expect(f1[i].bottom).to.equal(f2[i].bottom)
+					expect(f1[i].top).to.equal(f2[i].top)
+				end
+			end
+		}
+	}
+})

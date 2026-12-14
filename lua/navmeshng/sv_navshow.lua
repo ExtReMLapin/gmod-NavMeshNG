@@ -1,0 +1,239 @@
+-- The navmesh viewer, server half (the client half is cl_navshow.lua). One switch, no window: `sv_cheats 1` then `navmeshng_navshow 1` draws the LIVE navmesh (the one the engine uses now, ours
+-- or the map's) in the world around the player: the outline and a faint fill of each area, a line for each link. 0 = nothing, and nothing runs (no hook on the client, no timer here).
+--   * The navmesh exists only on the server, so a client that has the switch on asks for it (net message "navmeshng_navshow"); the server reads the live mesh into flat arrays (Snapshot), cuts
+--     it into batches (Plan) and sends one batch every 0.1 s to that player (paced: a big mesh never floods the reliable channel).
+--   * Who may ask: sv_cheats on, an admin, or a single-player game (Allowed). The switch is a CHEAT convar, replicated: on a dedicated server it is set from the server console.
+--   * The drawing settings are replicated convars the client reads as it draws: navmeshng_navshow_radius (ONE distance for the three axes: a cube then a sphere), _max_draw, _lift, _fast.
+--   * navmeshng_navshow_refresh (server console or an admin) sends the live mesh again to everyone who has the switch on: after a generation, a repair or a navmesh.Reset.
+-- Ported from the 3D view of the old comparison window (one mesh now: no before / after, no delta, no legend, no menu).
+
+NavMeshNG = NavMeshNG or {}
+
+local NS = {}
+NavMeshNG.NavShow = NS
+
+local Sel = NavMeshNG.NavShowSel
+
+if not Sel then
+	NavMeshNG.Include("navmeshng/sh_navshowsel.lua")
+	Sel = NavMeshNG.NavShowSel
+end
+
+NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END = 0, 1, 2, 3, 4
+NS.AREAS_PER_MSG = 300 -- 300 areas of 8 coordinates of 18 bits: about 5.4 KB a message
+NS.LINKS_PER_MSG = 700 -- 700 links of two 18-bit numbers: about 3.2 KB a message
+NS.INTERVAL = 0.1 -- seconds between two batches to one player
+NS.MAX_AREAS = 2 ^ Sel.ID_BITS - 1 -- 262 143: the biggest area number of the message
+
+local CHEAT = bit.bor(FCVAR_REPLICATED, FCVAR_CHEAT, FCVAR_NOTIFY) -- not archived: a cheat switch starts at 0 every session
+local PLAIN = FCVAR_REPLICATED
+
+NavMeshNG.AddCvar("navmeshng_navshow", "0", "1 = draw the live navmesh around you (needs sv_cheats 1; set on the server console of a dedicated server). 0 = nothing", CHEAT)
+NavMeshNG.AddCvar("navmeshng_navshow_radius", "2500", "navmesh viewer: only the areas this close to the player are drawn, units, the same distance up, down and sideways (500 to 20000)", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_max_draw", "1500", "navmesh viewer: most areas drawn at once, the nearest first (50 to 20000); the links are drawn up to three times this", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_lift", "4", "navmesh viewer: the drawing floats this many units above the floor so that it does not sink into it (0 to 30)", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_fast", "1", "navmesh viewer: 1 = the drawing is batched into a few meshes rebuilt when the selection changes (about 20 times lighter); 0 = one call per line", PLAIN)
+
+util.AddNetworkString("navmeshng_navshow")
+
+-- The live mesh in flat arrays: x0, y0 (the north-west corner), x1, y1 (the south-east corner), the four corner heights, and the links as pairs of area numbers (every connection an area
+-- leaves by, so a two-way link is two rows). The number of an area is its place in navmesh.GetAllNavAreas().
+function NS.Snapshot()
+	local live = navmesh.GetAllNavAreas()
+	local n = #live
+	local snap = {n = n, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, links = {n = 0, i = {}, j = {}}}
+	local index = {}
+
+	for i = 1, n do
+		local a = live[i]
+		local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
+		index[a:GetID()] = i
+		snap.x0[i], snap.y0[i], snap.x1[i], snap.y1[i] = nw.x, nw.y, se.x, se.y
+		snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = nw.z, ne.z, se.z, sw.z
+	end
+
+	local L = snap.links
+	local k = 0
+
+	for i = 1, n do
+		for _, b in ipairs(live[i]:GetAdjacentAreas()) do
+			local j = index[b:GetID()]
+
+			if j then
+				k = k + 1
+				L.i[k], L.j[k] = i, j
+			end
+		end
+	end
+
+	L.n = k
+
+	return snap
+end
+
+-- The batches of a send, in order: {kind = K_BEGIN}, the areas in chunks {kind = K_AREAS, from, to}, the links in chunks, {kind = K_END}. A mesh of more areas than the message can number is
+-- cut at MAX_AREAS (second result true) and the links that point past the cut are left out by the sender.
+function NS.Plan(nAreas, nLinks)
+	local cut = nAreas > NS.MAX_AREAS
+	local areas = cut and NS.MAX_AREAS or nAreas
+	local plan = {{kind = NS.K_BEGIN}}
+
+	for from = 1, areas, NS.AREAS_PER_MSG do
+		plan[#plan + 1] = {kind = NS.K_AREAS, from = from, to = math.min(from + NS.AREAS_PER_MSG - 1, areas)}
+	end
+
+	for from = 1, nLinks, NS.LINKS_PER_MSG do
+		plan[#plan + 1] = {kind = NS.K_LINKS, from = from, to = math.min(from + NS.LINKS_PER_MSG - 1, nLinks)}
+	end
+
+	plan[#plan + 1] = {kind = NS.K_END}
+
+	return plan, cut
+end
+
+-- Who may see it: sv_cheats on, an admin, or a single-player game. Pure (the three facts are arguments).
+function NS.Allowed(ply, cheats, singlePlayer)
+	if cheats or singlePlayer then return true end
+
+	return ply ~= nil and ply.IsAdmin ~= nil and ply:IsAdmin() == true
+end
+
+local function allowed(ply)
+	return NS.Allowed(ply, GetConVar("sv_cheats"):GetBool(), game.SinglePlayer())
+end
+
+local function switchOn()
+	return GetConVar("navmeshng_navshow"):GetInt() > 0
+end
+
+local sending = {} -- [timer name] = true while a send runs
+
+local function timerName(ply)
+	return "navmeshng_navshow_send_" .. ply:UserID()
+end
+
+local function writeArea(snap, i)
+	net.WriteInt(Sel.Q(snap.x0[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.y0[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.x1[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.y1[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.zNW[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.zNE[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.zSE[i]), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(snap.zSW[i]), Sel.COORD_BITS)
+end
+
+-- Sends the live mesh to one player, one batch every NS.INTERVAL seconds. Returns true when a send started, false and a reason otherwise.
+function NS.Send(ply)
+	if not IsValid(ply) then return false, "no player" end
+
+	if not allowed(ply) then return false, "sv_cheats is off and the player is not an admin" end
+
+	local name = timerName(ply)
+
+	timer.Remove(name) -- a new request restarts the send (the mesh may have changed)
+	sending[name] = nil
+
+	local snap = NS.Snapshot()
+	local plan, cut = NS.Plan(snap.n, snap.links.n)
+	local step = 0
+	local steps = #plan
+
+	if cut then
+		print("[navmeshng] navshow: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
+	end
+
+	sending[name] = true
+
+	NavMeshNG.SafeTimer(name, NS.INTERVAL, steps, function()
+		if not IsValid(ply) then
+			timer.Remove(name)
+			sending[name] = nil
+
+			return
+		end
+
+		step = step + 1
+		local b = plan[step]
+
+		net.Start("navmeshng_navshow")
+
+		if step == 1 then
+			-- the client forgets the old mesh at the begin
+			net.WriteUInt(b.kind, 3)
+			net.WriteUInt(math.min(snap.n, NS.MAX_AREAS), 32)
+			net.WriteUInt(snap.links.n, 32)
+			net.WriteBool(cut)
+		elseif b.kind == NS.K_AREAS then
+			net.WriteUInt(b.kind, 3)
+			net.WriteUInt(b.to - b.from + 1, 10)
+
+			for i = b.from, b.to do writeArea(snap, i) end
+		elseif b.kind == NS.K_LINKS then
+			net.WriteUInt(b.kind, 3)
+			-- links to an area past the cut are written as a link to itself: harmless, and the count stays what the plan says
+			net.WriteUInt(b.to - b.from + 1, 11)
+
+			for k = b.from, b.to do
+				local i, j = snap.links.i[k], snap.links.j[k]
+
+				if i > NS.MAX_AREAS or j > NS.MAX_AREAS then j = i end
+
+				net.WriteUInt(math.min(i, NS.MAX_AREAS), Sel.ID_BITS)
+				net.WriteUInt(math.min(j, NS.MAX_AREAS), Sel.ID_BITS)
+			end
+		else
+			net.WriteUInt(b.kind, 3)
+		end
+
+		net.Send(ply)
+
+		if step >= steps then sending[name] = nil end
+	end)
+
+	return true
+end
+
+function NS.Sending(ply)
+	return sending[timerName(ply)] == true
+end
+
+-- the client asks when its switch goes on, and when it joins with the switch already on
+net.Receive("navmeshng_navshow", NavMeshNG.Fault.Entry("navshow request", function(_, ply)
+	if not IsValid(ply) or not switchOn() then return end
+
+	NS.Send(ply)
+end))
+
+-- The switch going on: the server sends by itself to every human it may send to (the client's own change callback does not fire for the host of a listen server, where the convar is one object).
+-- Returns how many sends started. 0 (off) sends nothing.
+function NS.OnSwitch(value)
+	if (tonumber(value) or 0) <= 0 then return 0 end
+
+	local n = 0
+
+	for _, p in ipairs(player.GetHumans()) do
+		if NS.Send(p) then n = n + 1 end
+	end
+
+	return n
+end
+
+cvars.AddChangeCallback("navmeshng_navshow", NavMeshNG.Fault.Entry("navshow switch", function(_, _, new)
+	timer.Simple(0, function() NS.OnSwitch(new) end) -- after the convar holds its new value
+end), "navmeshng_navshow_send")
+
+-- a refresh for everyone who has the switch on: after a generation, a repair, a navmesh.Reset
+local function refresh(ply)
+	if IsValid(ply) and not (ply:IsAdmin() or game.SinglePlayer()) then return end
+
+	if not switchOn() then
+		print("[navmeshng] navshow: the switch is off (navmeshng_navshow 1)")
+
+		return
+	end
+
+	NS.OnSwitch(1)
+end
+
+concommand.Add("navmeshng_navshow_refresh", NavMeshNG.Fault.Entry("navshow refresh", function(ply) refresh(ply) end), nil, "send the live navmesh again to every player who has navmeshng_navshow on")

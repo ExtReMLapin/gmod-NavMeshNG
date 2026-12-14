@@ -1,0 +1,87 @@
+# NavMeshNG
+
+A navmesh generator for Garry's Mod, written in Lua. It builds a navigation mesh on any map, and avoids the flaws of the Source engine's own generator.
+
+## The problem
+
+A Garry's Mod map without a `.nav` file has no navigation: NextBots and bots cannot path. The engine can build one (`nav_generate`), but its generator has known defects, listed below.
+
+What goes wrong with the engine's generator:
+
+- **One seed.** It starts from the first `info_player_start` only, and refuses to run on a map that has none. Other spawns, and everything the first spawn cannot reach, are ignored.
+- **Areas narrower than the body.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls, narrower than a 26 u player. On `gm_construct`, 744 of 2 150 regenerated areas are such slivers, 142 links fail a body sweep, and 25 % of random paths have a bad leg.
+- **Paths on the edge.** The engine's path puts a waypoint ON an area edge, so a body grazes the wall.
+- **The sky test.** It reads a stale trace result (present in the shipped binaries; no symptom was measured on `gm_construct`).
+- **Assumed links.** Between nodes less than 50 u apart in height, the way back is assumed walkable with no trace (read in the source, not verified at runtime).
+- **Crashes**, reported on large maps, on displacements near the map edge, and on huge saves.
+
+Each defect found in our own generator while fixing this has a test in `tests/` that keeps it from coming back.
+
+## What it does
+
+It builds the mesh from the map's real floor, for a 26 x 26 x 72 u body, and saves it as a normal `maps/<map>.nav`. The generator flood-fills body positions from every spawn, every ground node of the map's `.ain`, a lattice over the map and every up-facing face of the BSP; it joins the cells into rectangles, links them, prunes the links a body cannot walk, and leaves the 3D skybox and deep water out. A generator that works from the floor would otherwise mesh the miniature scenery of the 3D skybox: on `gm_construct` that was 90 % of its areas before the rule.
+
+It does not claim to be free of bugs. Not everything is settled: whether the engine's jump-area removal bridges gaps with no trace is still open, and the assumed reverse links were read in the source but not verified at runtime.
+
+No menu, no window. Players see one progress bar at the top of the screen while it builds, and one chat line at the end.
+
+## Install
+
+Put this folder in `garrysmod/addons/`. The work is server-side; clients only receive the progress bar and the optional viewer.
+
+## What happens at map start (15 s after the map loads)
+
+| The map has... | Result |
+|---|---|
+| no navmesh | one is generated, then saved to `maps/<map>.nav` |
+| a navmesh that is ours | kept |
+| a navmesh file in `garrysmod/maps` that is not ours | replaced and saved (the old file is copied to `data/navmeshng_navbackup/` first) |
+| a navmesh that comes from an addon or a `.gma` | kept. With `navmeshng_navboot_force 1` a new mesh is built **in memory only**: never saved, rebuilt at each map load |
+
+## Commands (server console)
+
+`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navsliver_now`.
+
+## Main switches
+
+| Convar | Default | |
+|---|---|---|
+| `navmeshng_navboot` | 1 | the map-start flow above; 0 = off |
+| `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
+| `navmeshng_navboot_force` | 0 | replace a mesh that an addon provides, in memory only |
+| `navmeshng_navboot_progress` | 1 | the progress bar for every player |
+| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only |
+
+58 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+
+## Seeing the navmesh
+
+One cheat switch draws the live navmesh (ours or the map's) around you: green outlines and a faint fill for the areas, yellow lines for the links.
+
+```
+sv_cheats 1
+navmeshng_navshow 1
+```
+
+| Convar | Default | |
+|---|---|---|
+| `navmeshng_navshow` | 0 | the switch (cheat convar; on a dedicated server set it from the server console) |
+| `navmeshng_navshow_radius` | 2500 | only areas this close are drawn, in units: one distance, the same up and down as sideways |
+| `navmeshng_navshow_max_draw` | 1500 | most areas drawn at once, nearest first (links: three times this) |
+| `navmeshng_navshow_lift` | 4 | the drawing floats this high above the floor |
+| `navmeshng_navshow_fast` | 1 | batch the drawing into a few meshes (about 20 times lighter) |
+
+`navmeshng_navshow_refresh` (server console or an admin) sends the mesh again after a generation or a repair. With the switch at 0 nothing runs: no hook, no timer.
+
+## Status
+
+Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakeview` and a farm of other maps. The Lua build of a very large map can use several GB of memory; a cap refuses a build that would not fit.
+
+## Tests
+
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 465 pass, 18 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet.
+
+
+## License
+
+All rights reserved for now. A licence will be chosen before the repository goes public.
