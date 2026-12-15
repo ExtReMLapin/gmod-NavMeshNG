@@ -79,7 +79,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 465 pass, 18 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 440 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet.
 
 
 ## License
