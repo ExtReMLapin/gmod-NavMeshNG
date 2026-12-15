@@ -1,12 +1,11 @@
 -- NavMeshNG.Bridge (NAVSEP1, 2026-12-13): the ONE file of the navmesh addon that talks to the soldier addon, when there is one.
 --
 -- The nav files never name a module of the soldier addon: they call NavMeshNG.Bridge.X. Without the soldier addon each function answers a harmless default (the mesh identity is the map and
--- the number of areas, the soldier's marks and caches are nobody's, the node-graph fallback is an empty table). The soldier addon announces itself by setting NavMeshNG.Host (a plain table, see
--- lua/navmeshng/sh_navhost.lua), in whatever order the two addons load; this file only reads it, at the time of each call.
+-- the number of areas, the soldier's marks and caches are nobody's, the node-graph fallback is an empty table). The soldier addon announces itself by setting NavMeshNG.Host (a plain table, written by the soldier addon: see docs/ARCHITECTURE.md), in whatever order the two addons load; this file only reads it, at the time of each call.
 --
 --   Host.Module(name) -> the soldier's module `name` (its Brain, Ladder, NavBad...) or nil      Host.Key() -> the identity of the mesh      Host.Changed(reason)
---   Host.Cvar(name) -> the value of a setting of the soldier addon the tools read (navmeshng_ladders)      Host.Journal(kind, data)
---   (the soldier calls B.RunListeners itself when it renews the mesh: lua/navmeshng/sv_navhost.lua subscribes through its own NavMeshNG.Nav.OnChanged, so there is no Host.OnChanged)
+--   Host.Cvar(name) -> the value of a setting of the soldier addon the tools read (gsol_ladders)      Host.Journal(kind, data)
+--   (the soldier calls B.RunListeners itself when it renews the mesh, through its own mesh-change listener, so there is no Host.OnChanged)
 --
 --   B.Soldier() -> bool                    the soldier addon announced itself
 --   B.Key() -> string                      the identity of the mesh (map:areas:fingerprint with the soldier; map:areas without)
@@ -93,7 +92,7 @@ function B.Changed(reason)
 	local h = host()
 
 	if h and h.Changed then
-		-- the soldier counts the new generation and runs ITS listeners, among them the one that calls B.RunListeners (lua/navmeshng/sh_navhost.lua): every listener runs once
+		-- the soldier counts the new generation and runs ITS listeners, among them the one that calls B.RunListeners (the soldier's host file): every listener runs once
 		return h.Changed(reason)
 	end
 
@@ -131,17 +130,17 @@ function B.ForgetPlaces()
 	if memory and memory.Reset then memory.Reset() end
 end
 
--- the soldier has a ladder pass AND its setting asks for it (navmeshng_ladders 1): the question the end of a build asks before it spends time on the ladders
+-- the soldier has a ladder pass AND its setting asks for it (gsol_ladders 1): the question the end of a build asks before it spends time on the ladders
 function B.CanBuildLadders()
 	local ladder = module("Ladder")
 
-	return ladder ~= nil and ladder.BuildNavLadders ~= nil and B.SoldierCvar("navmeshng_ladders") == 1
+	return ladder ~= nil and ladder.BuildNavLadders ~= nil and B.SoldierCvar("gsol_ladders") == 1
 end
 
--- NAVREVIEW1-b: false = the soldier's slice of milliseconds for the joins of the ladder ends (navmeshng_ladders_slice_ms, 0 = all in one call: the old behaviour, ladders
+-- NAVREVIEW1-b: false = the soldier's slice of milliseconds for the joins of the ladder ends (gsol_ladders_slice_ms, 0 = all in one call: the old behaviour, ladders
 -- skipped above NP.LADDERS_MAX areas); the joins that do not fit in the call finish on the next frames
 function B.LadderSliceMs()
-	return B.SoldierCvar("navmeshng_ladders_slice_ms") or 0
+	return B.SoldierCvar("gsol_ladders_slice_ms") or 0
 end
 
 function B.BuildLadders()
@@ -210,18 +209,18 @@ end
 
 -- the soldier's switch "use the stored light where the mesh has none" (its setting, on by default; no soldier: on)
 function B.LightEnabled()
-	local v = B.SoldierCvar("navmeshng_navdata_light")
+	local v = B.SoldierCvar("gsol_navdata_light")
 
 	return v == nil or v == 1
 end
 
 -- the soldier's switches that shape what the generator adds for HIM (his settings; without a soldier: off)
 function B.GeometrySpotsWanted()
-	return B.SoldierCvar("navmeshng_navgen_hidespots") == 1
+	return B.SoldierCvar("gsol_navgen_hidespots") == 1
 end
 
 function B.JumpEdgesWanted()
-	return B.SoldierCvar("navmeshng_navfallback_jumps") == 1
+	return B.SoldierCvar("gsol_navfallback_jumps") == 1
 end
 
 function B.HasLightData()
