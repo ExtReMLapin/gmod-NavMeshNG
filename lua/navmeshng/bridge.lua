@@ -1,7 +1,7 @@
 -- NavMeshNG.Bridge (NAVSEP1, 2026-12-13): the ONE file of the navmesh addon that talks to the soldier addon, when there is one.
 --
 -- The nav files never name a module of the soldier addon: they call NavMeshNG.Bridge.X. Without the soldier addon each function answers a harmless default (the mesh identity is the map and
--- the number of areas, the soldier's marks and caches are nobody's, the node-graph fallback is an empty table). The soldier addon announces itself by setting NavMeshNG.Host (a plain table, written by the soldier addon: see docs/ARCHITECTURE.md), in whatever order the two addons load; this file only reads it, at the time of each call.
+-- the number of areas, the soldier's marks and caches are nobody's, the node-graph fallback is an empty table). The soldier addon announces itself by setting NavMeshNG.Host (a plain table, written by the soldier addon: the functions are listed just below), in whatever order the two addons load; this file only reads it, at the time of each call.
 --
 --   Host.Module(name) -> the soldier's module `name` (its Brain, Ladder, NavBad...) or nil      Host.Key() -> the identity of the mesh      Host.Changed(reason)
 --   Host.Cvar(name) -> the value of a setting of the soldier addon the tools read (gsol_ladders)      Host.Journal(kind, data)
