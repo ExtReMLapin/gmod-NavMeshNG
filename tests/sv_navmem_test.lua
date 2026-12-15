@@ -237,11 +237,28 @@ return ({
 					{path = "navmeshng_navbackup/gm_construct_20260401-000000.nav.dat", time = now - 35 * day, size = 7000000},
 					{path = "navmeshng_navdiff/old.json", time = now - 45 * day, size = 900000},
 					{path = "navmeshng_navdiff/new.json", time = now - 2 * day, size = 900000},
-					{path = "navmeshng_navfallback/d1_canals_01.json", time = now - 99 * day, size = 500000},
+					{path = "gsol_navfallback/d1_canals_01.json", time = now - 99 * day, size = 500000},
+					{path = "gsol_traces/old_journal.json", time = now - 99 * day, size = 1000},
 					{path = "navmeshng_membench/gm_construct.json", time = now - 50 * day, size = 20000},
 					{path = "../maps/gm_construct.nav", time = now - 400 * day, size = 7000000},
 					{path = "somebody_else/file.txt", time = now - 400 * day, size = 10}
 				}
+
+				-- NGFIX N1: the folders of the SOLDIER addon (its fallback caches, its journals) are named by the bridge, from the host: no host, no such folder is ours
+				local savedHost = NavMeshNG.Host
+
+				local ok, err = pcall(function()
+				NavMeshNG.Host = nil
+
+				local noHost = NM.CleanupPlan(files, now, {days = 30, keepBackups = 2, caches = true})
+				local delNoHost = {}
+				for _, f in ipairs(noHost.delete) do delNoHost[f.path] = true end
+
+				expect(delNoHost["gsol_navfallback/d1_canals_01.json"]).to.beNil()
+				expect(delNoHost["gsol_traces/old_journal.json"]).to.beNil()
+				expect(delNoHost["navmeshng_membench/gm_construct.json"]).to.beTrue()
+
+				NavMeshNG.Host = {Module = function() return nil end, Cvar = function() return nil end}
 
 				local plan = NM.CleanupPlan(files, now, {days = 30, keepBackups = 2})
 				local del = {}
@@ -257,15 +274,21 @@ return ({
 				expect(del["navmeshng_navdiff/new.json"]).to.beNil()
 				expect(del["navmeshng_membench/gm_construct.json"]).to.beTrue()
 				-- the fallback caches are what makes the next load of an HL2 map fast: kept unless asked (they are small)
-				expect(del["navmeshng_navfallback/d1_canals_01.json"]).to.beNil()
+				expect(del["gsol_navfallback/d1_canals_01.json"]).to.beNil()
 				expect(del["../maps/gm_construct.nav"]).to.beNil()
 				expect(del["somebody_else/file.txt"]).to.beNil()
-				expect(plan.bytes).to.equal(7000000 * 2 + 300 * 2 + 900000 + 20000)
+				expect(del["gsol_traces/old_journal.json"]).to.beTrue()
+				expect(plan.bytes).to.equal(7000000 * 2 + 300 * 2 + 900000 + 20000 + 1000)
 
 				local all = NM.CleanupPlan(files, now, {days = 30, keepBackups = 2, caches = true})
 				local del2 = {}
 				for _, f in ipairs(all.delete) do del2[f.path] = true end
-				expect(del2["navmeshng_navfallback/d1_canals_01.json"]).to.beTrue()
+				expect(del2["gsol_navfallback/d1_canals_01.json"]).to.beTrue()
+				end)
+
+				NavMeshNG.Host = savedHost
+
+				if not ok then error(err, 0) end
 			end
 		},
 		{

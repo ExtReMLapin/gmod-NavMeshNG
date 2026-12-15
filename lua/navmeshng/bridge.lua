@@ -28,6 +28,7 @@
 --   B.GeometrySpotsWanted() / B.JumpEdgesWanted() -> bool   the soldier's switches for the hiding spots by geometry and the jump links (off without a soldier)
 --   B.HasLightData() -> bool               the soldier's own light data (a mesh made by the engine)
 --   B.SoldierCvar(name) -> value | nil
+--   B.SoldierDirs() -> {{dir, kind}}       the data/ folders of the soldier addon that the cleanup command may list ("cache" | "file", like NM.OUR_DIRS): none without a soldier; Host.Dirs() when the host gives one
 -- Research read: (NAVSPLIT1 analysis)
 
 NavMeshNG = NavMeshNG or {}
@@ -56,6 +57,18 @@ function B.SoldierCvar(name)
 	local h = host()
 
 	return h and h.Cvar and h.Cvar(name) or nil
+end
+
+-- the data/ folders of the soldier addon that navmeshng_nav_cleanup may list: its node-graph caches and its journals. The host may name them (Host.Dirs); a host that does not gets the
+-- soldier's own names (gsol_navfallback: the tiles planned from a map's .ain, gsol_traces: the journals). No soldier: none, this addon never names a folder that is not its own.
+function B.SoldierDirs()
+	local h = host()
+
+	if not h then return {} end
+
+	if h.Dirs then return h.Dirs() or {} end
+
+	return {{dir = "gsol_navfallback", kind = "cache"}, {dir = "gsol_traces", kind = "file"}}
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------

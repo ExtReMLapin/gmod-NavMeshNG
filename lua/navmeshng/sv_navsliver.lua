@@ -1,7 +1,7 @@
 -- NM-19 SLIVERS, PERCHES AND STEEP SLOPES OF A LOADED MESH (agent fmeshfix2, 2026-11-28; the owner's gm_lakeview black boxes of the night: soldiers "blocked in a doorway entrance" on
 -- narrow areas, one that jumps onto a railing, one stuck in a shore slope). Three defects of the mesh a soldier has in memory, found with the soldier's own body (26 wide, 18 to 72 u),
 -- fixed IN MEMORY ONLY (CNavArea:Disconnect, nothing is written to maps/), every change recorded so that navmeshng_navsliver_undo takes it back.
--- (the "sliver" column: min side < 26), sv_navbad.lua (nohull), sv_navclear.lua (the narrow LINK, priced not cut), sv_navrepair.lua (the pass pattern), soldier/sv_pathjumps.lua (navmeshng_path_drop_max).
+-- (the "sliver" column: min side < 26), sv_navbad.lua (nohull), sv_navclear.lua (the narrow LINK, priced not cut), sv_navrepair.lua (the pass pattern), soldier/sv_pathjumps.lua (gsol_path_drop_max).
 --
 -- WHAT THE MEASURE SAID (gm_lakeview, 13 726 areas, tests/jobs/mesh_slivers_job.lua writes the table): 8 120 areas have a side under 26 u and 10 006 under 32, but they are strips of
 -- OPEN floor (the generator cuts on a grid; a 13 u strip has a wide floor on the other side of its long edge): the body fits on all but a few hundred of them. A narrow area is a SLIVER
@@ -12,7 +12,7 @@
 --     with bars, a machine) fits at 0 to 2 of the nine places (the centre, the corners, the edge middles, each pulled in by half the body):
 --       isolate  the body fits NOWHERE and a sweep of the body along the long axis is blocked, and the area's neighbours still join each other by another way of at most 6 links (an area that
 --                is the only bridge between two parts of the mesh is never cut): every link to it is taken away (an area nothing reaches is not walked to);
---       precise  the others (a tight place, or a bridge): the area is marked "sliver" in sv_navbad.lua's set: the path cost of entering it is multiplied by 8 (navmeshng_nav_bad_areas 1), a goal
+--       precise  the others (a tight place, or a bridge): the area is marked "sliver" in sv_navbad.lua's set: the path cost of entering it is multiplied by 8 (gsol_nav_bad_areas 1), a goal
 --                inside it still has a path. The generator's own rule (NG.Keep) only drops small CONNECTED GROUPS (under 16 cells), never a sliver beside a big floor; merging two areas is not
 --                done at run time (an engine area is a fixed rectangle: a merge renumbers the links that sv_navbad, sv_navclear, sv_navobstacle and sv_navrepair hold by id).
 -- (2) PERCH (same convar). A link that climbs MORE than a step (18 u) onto an area narrower than the body is a jump onto a ledge, a railing, a thin tread: nobody plans a walk there. The
@@ -20,7 +20,7 @@
 --     zone 8547, 13 u wide on the top of a metal rail, linked up from the floor 32 u lower.
 -- (3) STEEP (navmeshng_navsteep, default 1). A link that climbs or drops more than a step over a run shorter than its height (steeper than 45 degrees) where the body, set down inside either
 --     area or half way between them, starts inside the world: the link is taken away BOTH ways. The owner's shore of gm_lakeview (-870 -575 -30): a displacement slope. Drops the path
---     planner refuses (navmeshng_path_drop_max, soldier/sv_pathjumps.lua) are its affair, this is the mesh's: the same threshold is read from there, not copied.
+--     planner refuses (gsol_path_drop_max, soldier/sv_pathjumps.lua) are its affair, this is the mesh's: the same threshold is read from there, not copied.
 --
 --   NSL.Narrow(w, l) -> bool                        NSL.JudgeArea(f) -> "isolate" | "precise" | nil      f = {w, l, fit (places of nine the body fits), along (sweep passes)}   (pure)
 --   NSL.JudgePerch(f) -> "perch" | nil              f = {rise, w, l (the high area), stair (both areas of one flight)}                                                      (pure)

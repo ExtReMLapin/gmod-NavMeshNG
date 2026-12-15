@@ -3303,7 +3303,7 @@ function NG.ToNavMesh(G, R, L, opt)
 				a:SetCorner(3, Vector(x0, y1, zSW))
 				stats.created = stats.created + 1
 
-				-- COVER-G (sv_covergeo.lua): the engine's analysis puts hiding spots beside the walls, a mesh built here had none (opt.hideSpots, navmeshng_navgen_hidespots)
+				-- COVER-G (sv_covergeo.lua): the engine's analysis puts hiding spots beside the walls, a mesh built here had none (opt.hideSpots, gsol_navgen_hidespots)
 				if opt and opt.hideSpots and opt.world and NavMeshNG.Bridge.Soldier() then
 					stats.hidespots = (stats.hidespots or 0) + NavMeshNG.Bridge.AddHidingSpots(a)
 				end

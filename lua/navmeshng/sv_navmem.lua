@@ -11,11 +11,11 @@
 --   NM.EstimateMB(cells) -> MB             the PEAK Lua memory of a build of that many cells (NM.PEAK_BYTES per cell)
 --   NM.CapMB() -> 10240 on x64, 1500 otherwise       NM.CellCap(capMB) -> the most cells that fit
 --   NM.Check(cells, capMB) -> true | false, message      NM.Advice(cells, mb, capMB) -> the message (what to do)
---   (the memory of the model of ROOMS, R.RoomsEstimateMB / navmeshng_rooms_mem_mb, moved to soldier/sv_rooms.lua with NAVSPLIT3: it is the soldier's, not the generator's)
--- THE DISK: what our tools write in data/ (backups of .nav files 7 MB each, navdiff snapshots, navdumps, journals, benches, caches) only grows. navmeshng_nav_cleanup lists
+--   (the memory of the model of ROOMS, R.RoomsEstimateMB / gsol_rooms_mem_mb, is the soldier's, not the generator's)
+-- THE DISK: what our tools write in data/ (backups of .nav files 7 MB each, navdiff snapshots, navdumps, benches, caches; with the soldier addon also its journals and node-graph caches) only grows. navmeshng_nav_cleanup lists
 -- (and with `confirm` deletes) OUR files older than navmeshng_nav_cleanup_days, keeping the navmeshng_nav_keep_backups newest backups of each map whatever their age; the caches
--- (navmeshng_navfallback, navmeshng_nav, navmeshng_rooms: they make the next load of a map fast) only with the word `caches`. It never touches garrysmod/maps or anything outside our folders.
---   NM.OUR_DIRS                              {dir, kind}: "backup" | "file" | "cache"
+-- (navmeshng_nav, and the soldier's node-graph tiles: they make the next load of a map fast) only with the word `caches`. It never touches garrysmod/maps or anything outside our folders.
+--   NM.OUR_DIRS / NM.Dirs()                  {dir, kind}: "backup" | "file" | "cache" (Dirs adds the soldier addon's folders, from the bridge)
 --   NM.CleanupPlan(files, now, opt) -> {delete = {files}, keep = {files}, bytes}      (pure) files = {{path, time, size}}, opt = {days, keepBackups, caches}
 --   NM.ListOurFiles() -> {{path, time, size}}  NM.Cleanup(ply, args) -> lines (the command)
 
@@ -118,18 +118,26 @@ NM.OUR_DIRS = {
 	{dir = "navmeshng_navdiff", kind = "file"}, -- the snapshots of the 3D comparison (the branch navmeshng-ui): the folder is still cleaned
 	{dir = "navmeshng_navmesh_research", kind = "file"}, -- tools: navdumps, analyser and job results
 	{dir = "navmeshng_membench", kind = "file"}, -- tools/mem_bench_job.lua
-	{dir = "navmeshng_traces", kind = "file"}, -- sv_journal.lua: the journals of navmeshng_record and the jobs
-	{dir = "navmeshng_navfallback", kind = "cache"}, -- soldier/sv_navfallback.lua: the tiles planned from a map's .ain (the next load reads them)
-	{dir = "navmeshng_nav", kind = "cache"}, -- sv_navprep.lua: `navmeshng_nav_prepare generate save`
-	{dir = "navmeshng_rooms", kind = "cache"} -- soldier/sv_rooms.lua: the model of rooms of a big mesh
+	{dir = "navmeshng_nav", kind = "cache"} -- sv_navprep.lua: `navmeshng_nav_prepare generate save`
 }
+
+-- NGFIX N1: OUR_DIRS plus the folders of the soldier addon (its node-graph caches, its journals), which only the bridge names (none without a soldier)
+function NM.Dirs()
+	local all = {}
+
+	for _, d in ipairs(NM.OUR_DIRS) do all[#all + 1] = d end
+
+	for _, d in ipairs(NavMeshNG.Bridge.SoldierDirs()) do all[#all + 1] = d end
+
+	return all
+end
 
 local function dirOf(path)
 	if type(path) ~= "string" or string.find(path, "..", 1, true) or string.find(path, "\\", 1, true) or string.sub(path, 1, 1) == "/" then
 		return nil
 	end
 
-	for _, d in ipairs(NM.OUR_DIRS) do
+	for _, d in ipairs(NM.Dirs()) do
 		if string.sub(path, 1, #d.dir + 1) == d.dir .. "/" then
 			return d
 		end
@@ -225,7 +233,7 @@ end
 function NM.ListOurFiles()
 	local out = {}
 
-	for _, d in ipairs(NM.OUR_DIRS) do
+	for _, d in ipairs(NM.Dirs()) do
 		listDir(d.dir, out, 2)
 	end
 
@@ -275,7 +283,7 @@ function NM.Cleanup(ply, args)
 		byDir[k].n, byDir[k].bytes = byDir[k].n + 1, byDir[k].bytes + (f.size or 0)
 	end
 
-	for _, d in ipairs(NM.OUR_DIRS) do
+	for _, d in ipairs(NM.Dirs()) do
 		local s = byDir[d.dir]
 
 		if s then

@@ -250,6 +250,33 @@ return ({
 			end
 		},
 		{
+			name = "the data folders of the soldier addon (caches, journals): none without a host, the host's own list when it gives one, else the soldier's real names (gsol_*)",
+			func = function()
+				local B = NavMeshNG.Bridge
+
+				NavMeshNG.Host = nil
+				expect(#B.SoldierDirs()).to.equal(0)
+
+				NavMeshNG.Host = fakeHost()
+
+				local byDir = {}
+
+				for _, d in ipairs(B.SoldierDirs()) do byDir[d.dir] = d.kind end
+
+				expect(byDir.gsol_navfallback).to.equal("cache")
+				expect(byDir.gsol_traces).to.equal("file")
+
+				for dir in pairs(byDir) do expect(dir:find("^navmeshng_")).to.equal(nil) end
+
+				NavMeshNG.Host.Dirs = function() return {{dir = "gsol_mine", kind = "cache"}} end
+
+				local own = B.SoldierDirs()
+
+				expect(#own).to.equal(1)
+				expect(own[1].dir).to.equal("gsol_mine")
+			end
+		},
+		{
 			name = "the convar hooks the soldier adopts this addon's settings through: NavMeshNG_CvarAdded(name, default, help, flags), NavMeshNG_CvarForgotten(name), NavMeshNG.CONVARS, NavMeshNG.CvarFlagsOf",
 			func = function()
 				local name = "navmeshng_ngfix_hook_probe"
