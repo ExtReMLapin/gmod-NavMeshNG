@@ -188,7 +188,6 @@ end
 -- the soldiers' list of spots per area (Brain.HidingNear) is by area id and never expires: dropped whenever the mesh or its spots change
 function HD.MeshChanged()
 	NavMeshNG.Bridge.ResetHidingSpots() -- the soldier's lists of spots per area and its cover cache (fhide), read through the same spots
-	if NavMeshNG.NavData and NavMeshNG.NavData.MeshChanged then NavMeshNG.NavData.MeshChanged() end -- NM-17: the analysis was about the mesh and its spots as they were
 end
 
 function HD.Wanted()
@@ -320,7 +319,7 @@ end
 NavMeshNG.Bridge.OnChanged("navhiding", function(reason)
 	if running then finish(nil, "the mesh was renewed while the hiding spots were computed (" .. tostring(reason) .. ")") end
 
-	HD.MeshChanged() -- the soldiers' list of spots per area id, the cover cache and the navdata analysis are about the old areas
+	HD.MeshChanged() -- the soldiers' list of spots per area id, and the cover cache are about the old areas
 end)
 
 -- The default end of a run nobody waits for (a mesh read back at map load...): the console line.

@@ -19,7 +19,6 @@ NavMeshNG.FILES = {
 	NavBsp = "sv_navbsp.lua",
 	EngineSeeds = "sv_engineseeds.lua",
 	NavCarry = "sv_navcarry.lua",
-	NavData = "sv_navdata.lua",
 	NavLint = "sv_navlint.lua",
 	NavStairs = "sv_navstairs.lua", -- includes sv_navlint.lua itself
 	NavHiding = "sv_navhiding.lua",
@@ -46,7 +45,6 @@ NavMeshNG.LISTS = {
 		"NavBlocked", -- NM-13: the engine's blocked marks of a big mesh made in Lua, found over frames (navmeshng_navgen_blocked_slice)
 		"NavHiding", -- FNAVHIDE: the engine's hiding-spot rule for OUR meshes, navmeshng_navgen_hiding_spots (loaded before sv_navprep, which runs it after a generation)
 		"navmeshng/sv_navprep.lua", -- the generator's driver: navmeshng_nav_prepare
-		"NavData", -- NAVDATA NM-17: our own analysis of the mesh, computed on demand and cached
 		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",

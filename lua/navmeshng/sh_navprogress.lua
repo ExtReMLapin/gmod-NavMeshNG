@@ -10,17 +10,16 @@ NavMeshNG = NavMeshNG or {}
 local NPG = {}
 NavMeshNG.NavProgress = NPG
 
-NPG.PHASES = {"sampling", "rectangles", "links", "jumps", "keep", "areas", "hiding", "dump", "navdata"}
+NPG.PHASES = {"sampling", "rectangles", "links", "jumps", "keep", "areas", "hiding", "dump"}
 NPG.LABELS = {
 	sampling = "Sampling...", rectangles = "Rectangles...", links = "Links...", jumps = "Jump links...", keep = "Sorting the pieces...", areas = "Creating the areas...",
 	hiding = "Cover points...", -- FNAVHIDE: the corners soldiers take cover at, computed for OUR mesh at the end of a generation (navgen/sv_navhiding.lua)
-	navdata = "Analysing the mesh...", -- NAVDATA (NM-17): the sniper classes, encounter spots, light and walking distances of the mesh (navgen/sv_navdata.lua), its own bar
 	dump = "Writing the mesh..." -- the mesh dump of the branch navmeshng-ui; never sent on main
 }
 -- the share of the time of each phase, MEASURED on gm_construct: the sampling is most of it
 -- (gm_construct, world seeds, 26 u, 1.47 M cells, 39 561 areas: sampling 39.4 s, rectangles 2.6, links 4.5, keep 0.2, areas 66 s: the lift traces of the big areas;
 -- FNAVHIDE: hiding 5 s = 4 %, taken from the areas)
-NPG.WEIGHTS = {sampling = 0.36, rectangles = 0.03, links = 0.04, jumps = 0.02, keep = 0.01, areas = 0.50, hiding = 0.04, dump = 0, navdata = 0} -- dump is not part of a generation: it has its own bar (NPG.New({dump = 1}), navmeshng_navnote done), so its share of a generation is 0
+NPG.WEIGHTS = {sampling = 0.36, rectangles = 0.03, links = 0.04, jumps = 0.02, keep = 0.01, areas = 0.50, hiding = 0.04, dump = 0} -- dump is not part of a generation: it has its own bar (NPG.New({dump = 1}), navmeshng_navnote done), so its share of a generation is 0
 NPG.SEND_INTERVAL = 0.25 -- 4 messages a second at most
 NPG.MAX_BEFORE_END = 0.99
 NPG.ETA_STEADY = 1.3 -- the last three estimates of the time left within this ratio: shown
