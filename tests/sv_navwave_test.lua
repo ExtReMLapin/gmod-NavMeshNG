@@ -361,14 +361,14 @@ return ({
 				expect(g.dist[3]).to.beBetween(141, 142) -- the direct link, not 200 by the row
 				expect(g.dist[4]).to.beNil() -- 50 u away as the crow flies, no path
 
-				-- a chain whose third area lies at 6000 u: past MAX_RADIUS, no distance
-				local far = {n = 3, cx = {0, 3000, 6000}, cy = {0, 0, 0}, cz = {0, 0, 0}}
+				-- a chain whose third area lies at 10000 u: at MAX_RADIUS, no distance
+				local far = {n = 3, cx = {0, 5000, 10000}, cy = {0, 0, 0}, cz = {0, 0, 0}}
 				local chain = {{2}, {1, 3}, {2}}
 				local g2 = NW.NewGeodesic(far, function(i) return chain[i] end, 1)
 
 				while not g2:Step(10) do end
 
-				expect(g2.dist[2]).to.beBetween(2999, 3001)
+				expect(g2.dist[2]).to.beBetween(4999, 5001)
 				expect(g2.dist[3]).to.beNil()
 
 				-- no start area: nothing is reached
@@ -400,6 +400,7 @@ return ({
 				expect(NW.Quantize(19.9)).to.equal(0)
 				expect(NW.Quantize(20)).to.equal(1)
 				expect(NW.Quantize(5990)).to.equal(299)
+				expect(NW.Quantize(9999)).to.equal(499) -- the last bucket before MAX_RADIUS, under the 511 of no path
 
 				local timers = captureTimers()
 				captureSends()

@@ -75,7 +75,7 @@ navmeshng_navshow 1
 
 ## The shockwave
 
-When a generation has just put a mesh in memory (at map start, or with `navmeshng_nav_prepare generate`; a mesh restored from the cache counts), the server sends the whole mesh to every admin and the host of a listen server. Each client then plays a wave that spreads from the player's feet along the links of the mesh (it does not cross walls): an orange front whose outline trembles in red and cyan, a cyan trail that holds behind it, then everything fades out together. Areas more than 6 000 u of path away, or with no path, are not shown. Nothing is synchronised between players, nothing stays on the screen afterwards, and a player who joins later does not see it.
+When a generation has just put a mesh in memory (at map start, or with `navmeshng_nav_prepare generate`; a mesh restored from the cache counts), the server sends the whole mesh to every admin and the host of a listen server. Each client then plays a wave that spreads from the player's feet along the links of the mesh (it does not cross walls): an orange front whose outline trembles in red and cyan and that fades in ahead of itself, and a long cyan trail (1 500 u) that fades out behind it. Areas more than 10 000 u of path away, or with no path, are not shown. Nothing is synchronised between players, nothing stays on the screen afterwards, and a player who joins later does not see it.
 
 | Convar / command | Default | |
 |---|---|---|
@@ -83,7 +83,7 @@ When a generation has just put a mesh in memory (at map start, or with `navmeshn
 | `navmeshng_navwave_enable` | 1 | client side: 0 = ignore the shockwave on this client |
 | `navmeshng_navwave_now` | | plays it now on the live mesh, with no generation (server console, rcon, host of a listen server; with `navmeshng_navboot_server_only 0` also an admin, for themself) |
 
-It draws only the front and the trail just behind it (the 400 areas nearest the front, so on a dense mesh the trail is a band, not the whole floor): measured in game, 0.23 ms a frame on average on a 2 610-area mesh, 0.66 ms on average (2.95 ms at worst, with 600 areas; measured with the earlier ring effect) on a 32 589-area mesh. The server reads the mesh over frames, not in one, then searches the paths over frames too, one player after the other.
+It draws only the areas in the player's view (at most 500, the newest first): measured in game, 0.23 ms a frame on average on a 2 610-area mesh, 0.66 ms on average (2.95 ms at worst, with 600 areas; measured with the earlier ring effect); 0.16 ms on average with the current halo on a 2 610-area mesh on a 32 589-area mesh. The server reads the mesh over frames, not in one, then searches the paths over frames too, one player after the other.
 
 ## Status
 

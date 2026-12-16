@@ -1,12 +1,13 @@
--- The pure model of the shockwave (NavWave): an orange front spreads from the admin over the areas of a fresh navmesh, along the links (it does not cross walls), and leaves a cyan trail that holds,
--- then fades out. Shared file: the client (cl_navwave.lua) draws from it, tests/sh_navwave_test.lua pins it. No screen, no entity, no network here.
+-- The pure model of the shockwave (NavWave): a halo spreads from the admin over the areas of a fresh navmesh, along the links (it does not cross walls): an orange front, a cyan trail behind it that
+-- fades out to nothing over HALO_W units, and a short lead ahead of the front that fades in. Shared file: the client (cl_navwave.lua) draws from it, tests/sh_navwave_test.lua pins it.
+-- No screen, no entity, no network here.
 --   M.NewIndex(S [, ox, oy, oz]) -> idx   S = {n, cx, cy, cz [, dist]}. With S.dist (the length of the path along the links, nil when there is none) it indexes those; without, the Euclidean distance to (ox, oy, oz).
 --                                      idx:Step(count) -> done indexes up to `count` more areas (resumable: a big mesh is spread over frames).
 --                                      Done: idx.order[k] (an area number), idx.dist[k] (its distance), idx.start[b] (first position of bucket b, 0-based; start[nb] is one past the last), idx.reach (the farthest kept).
 --                                      A bucket sort: the areas are ordered to within M.BUCKET units, in O(n). Areas at MAX_RADIUS or farther are dropped.
---   M.Range(idx, front) -> from, to    the positions of idx.order whose distance is within [0, front] (to the bucket); from > to when none; at most MAX_BAND, the ones nearest the front
---   M.Front(elapsed) -> units          M.Fade(elapsed, reach) -> 0..1 (1 until the front has left the reach, then down to 0 over FADE seconds)          M.Finished(elapsed, reach) -> true when faded out
---   M.Look(d, front, fade) -> r, g, b, a, isFront   integers 0..255; a = 0 ahead of the front, at MAX_RADIUS and when faded out. The front (FRONT_W units) is orange, the trail behind it cyan and holding.
+--   M.Range(idx, front) -> from, to    the positions of idx.order whose distance is within [front - HALO_W, front + LEAD] (to the bucket); from > to when none; at most MAX_BAND, the farthest ones (the newest)
+--   M.Front(elapsed) -> units          M.Finished(elapsed, reach) -> true once the whole halo has passed the reach
+--   M.Look(d, front) -> r, g, b, a, isFront   integers 0..255; a = 0 outside [front - HALO_W, front + LEAD] and at MAX_RADIUS. Orange from the lead to FRONT_W behind the front, cyan fading out behind.
 --   M.Jitter(i, tick) -> -3..3         the tremble of the outline of the front's areas (a pure hash: the same area and tick give the same value)
 
 NavMeshNG = NavMeshNG or {}
@@ -16,9 +17,11 @@ NavMeshNG.NavWaveModel = M
 
 M.SPEED = 1500 -- units a second
 M.FRONT_W = 60 -- units: the thickness of the orange front
-M.FADE = 1.1 -- seconds: the trail goes out over this time once the front has left the farthest area
-M.MAX_RADIUS = 6000 -- units: where the wave is gone
-M.MAX_BAND = 400 -- most areas drawn at once (the front and the trail just behind it: the ones nearest the front). Measured in game on a 32 589-area mesh: 600 cost 0.66 ms on average and 2.95 ms at the worst frame, over the budget of about 2 ms; 400 keeps the worst frame near it
+M.HALO_W = 1500 -- units: how far behind the front the trail reaches before it is out
+M.LEAD = 120 -- units: how far ahead of the front the first light shows (it fades in)
+M.MAX_RADIUS = 10000 -- units: where the wave is gone
+M.MAX_BAND = 4000 -- most areas the client looks at a frame (the newest ones of the halo); it draws at most MAX_DRAWN of those, the ones in view
+M.MAX_DRAWN = 500 -- most areas drawn at once. Measured in game on a 32 589-area mesh with the earlier effect: 600 cost 0.66 ms on average and 2.95 ms at the worst frame
 M.BUCKET = 20 -- units
 
 local NB = math.ceil(M.MAX_RADIUS / M.BUCKET) -- the number of buckets: 0 .. NB - 1
@@ -113,10 +116,12 @@ function Index:Step(count)
 end
 
 function M.Range(idx, front)
-	if front < 0 then return 1, 0 end
+	local lo = math.max(0, math.floor((front - M.HALO_W) / M.BUCKET))
+	local hi = math.min(NB - 1, math.floor((front + M.LEAD) / M.BUCKET))
 
-	local hi = math.min(NB - 1, math.floor(front / M.BUCKET))
-	local from, to = idx.start[0], idx.start[hi + 1] - 1
+	if front + M.LEAD < 0 or lo > hi then return 1, 0 end
+
+	local from, to = idx.start[lo], idx.start[hi + 1] - 1
 
 	if to - from + 1 > M.MAX_BAND then from = to - M.MAX_BAND + 1 end
 
@@ -127,43 +132,33 @@ function M.Front(elapsed)
 	return elapsed * M.SPEED
 end
 
-local function tEnd(reach)
-	return (reach + M.FRONT_W) / M.SPEED
-end
-
-function M.Fade(elapsed, reach)
-	local over = elapsed - tEnd(reach)
-
-	if over <= 0 then return 1 end
-
-	return math.Clamp(1 - over / M.FADE, 0, 1)
-end
-
 function M.Finished(elapsed, reach)
-	return elapsed > tEnd(reach) + M.FADE
-end
-
-local function lerp(a, b, t)
-	return a + (b - a) * t
+	return M.Front(elapsed) - M.HALO_W > reach
 end
 
 local function round(x)
 	return math.floor(x + 0.5)
 end
 
-function M.Look(d, front, fade)
+function M.Look(d, front)
 	local ahead = front - d
 
-	if ahead < 0 or d >= M.MAX_RADIUS or fade <= 0 then return 0, 0, 0, 0, false end
+	if ahead < -M.LEAD or ahead > M.HALO_W or d >= M.MAX_RADIUS then return 0, 0, 0, 0, false end
+
+	if ahead < 0 then
+		local t = 1 + ahead / M.LEAD -- the lead: fades in up to the front
+
+		return 255, 140, 20, math.Clamp(round(255 * t * t), 0, 255), true
+	end
 
 	if ahead < M.FRONT_W then
-		local a = 255 * (1 - 0.6 * ahead / M.FRONT_W) * fade -- the front: orange, brightest at its edge
+		local a = 255 * (1 - 0.4 * ahead / M.FRONT_W) -- the front: orange
 
 		return 255, 140, 20, math.Clamp(round(a), 0, 255), true
 	end
 
-	local k = math.Clamp((ahead - M.FRONT_W) / 400, 0, 1)
-	local a = 255 * lerp(0.8, 0.34, k) * fade -- the trail: cyan, dimmer the farther behind the front, still lit
+	local k = (ahead - M.FRONT_W) / (M.HALO_W - M.FRONT_W)
+	local a = 255 * 0.8 * (1 - k) * (1 - k) -- the trail: cyan, fading out to nothing at the old edge
 
 	return 0, 230, 255, math.Clamp(round(a), 0, 255), false
 end
