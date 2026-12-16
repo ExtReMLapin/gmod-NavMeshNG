@@ -38,7 +38,8 @@ util.AddNetworkString("navmeshng_navshow")
 
 -- The live mesh in flat arrays: x0, y0 (the north-west corner), x1, y1 (the south-east corner), the four corner heights, and the links as pairs of area numbers (every connection an area
 -- leaves by, so a two-way link is two rows). The number of an area is its place in navmesh.GetAllNavAreas().
-function NS.Snapshot()
+-- `noLinks` (the shockwave, sv_navwave.lua, draws areas only): true skips the walk over every area's neighbours, which on a big mesh is the heavy part; links = {n = 0}. No argument: as always.
+function NS.Snapshot(noLinks)
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
 	local snap = {n = n, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, links = {n = 0, i = {}, j = {}}}
@@ -55,7 +56,7 @@ function NS.Snapshot()
 	local L = snap.links
 	local k = 0
 
-	for i = 1, n do
+	for i = 1, noLinks and 0 or n do
 		for _, b in ipairs(live[i]:GetAdjacentAreas()) do
 			local j = index[b:GetID()]
 
@@ -122,6 +123,8 @@ local function writeArea(snap, i)
 	net.WriteInt(Sel.Q(snap.zSE[i]), Sel.COORD_BITS)
 	net.WriteInt(Sel.Q(snap.zSW[i]), Sel.COORD_BITS)
 end
+
+NS.WriteArea = writeArea -- shared with the shockwave (sv_navwave.lua): one area, the same bits
 
 -- Sends the live mesh to one player, one batch every NS.INTERVAL seconds. Returns true when a send started, false and a reason otherwise.
 function NS.Send(ply)

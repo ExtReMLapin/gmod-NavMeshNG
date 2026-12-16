@@ -157,6 +157,32 @@ return ({
 				local _, cut2 = NS.Plan(1000, 10)
 				expect(cut2).to.beFalse()
 			end
+		},
+		{
+			name = "f. Snapshot(true) skips the links and nothing else; Snapshot() and Snapshot(false) still read them (the viewer is unchanged)",
+			func = function()
+				local full = NS.Snapshot()
+				local bare = NS.Snapshot(true)
+
+				expect(full.links.n > 0).to.beTrue()
+				expect(NS.Snapshot(false).links.n).to.equal(full.links.n)
+
+				expect(bare.n).to.equal(full.n)
+				expect(bare.links.n).to.equal(0)
+
+				for i = 1, full.n do
+					expect(bare.x0[i]).to.equal(full.x0[i])
+					expect(bare.y1[i]).to.equal(full.y1[i])
+					expect(bare.zNW[i]).to.equal(full.zNW[i])
+					expect(bare.zSE[i]).to.equal(full.zSE[i])
+				end
+			end
+		},
+		{
+			name = "g. the writer of one area is shared (NS.WriteArea), for the shockwave",
+			func = function()
+				expect(isfunction(NS.WriteArea)).to.beTrue()
+			end
 		}
 	}
 })
