@@ -38,6 +38,7 @@ NavMeshNG.LISTS = {
 	client = {
 		"navmeshng/cl_navprogress.lua", -- O3: the bar at the top of the screen
 		"navmeshng/cl_navshow.lua", -- the navmesh viewer, client half: draws the live mesh when navmeshng_navshow is 1 (cheat convar)
+		"navmeshng/cl_navwave.lua", -- the shockwave over a fresh mesh, client half: a ring over the areas the server sent, then nothing stays
 	},
 	server = {
 		"navmeshng/sh_commands.lua", -- the commands of the nav addon, listed with what they do (a registry for the docs and the tests; no window reads it on this branch)
