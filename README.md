@@ -40,7 +40,7 @@ Put this folder in `garrysmod/addons/`. The work is server-side; clients only re
 
 ## Commands (server console)
 
-`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navsliver_now`.
+`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navsliver_now`, `navmeshng_navwave_now`.
 
 ## Main switches
 
@@ -73,13 +73,25 @@ navmeshng_navshow 1
 
 `navmeshng_navshow_refresh` (server console or an admin) sends the mesh again after a generation or a repair. With the switch at 0 nothing runs: no hook, no timer.
 
+## The shockwave
+
+When a generation has just put a mesh in memory (at map start, or with `navmeshng_nav_prepare generate`; a mesh restored from the cache counts), the server sends the whole mesh to every admin and the host of a listen server. Each client then plays a ring that spreads from the player's feet over the areas: a bright front, a cyan tail that fades, gone past 6 000 u. Nothing is synchronised between players, nothing stays on the screen afterwards, and a player who joins later does not see it.
+
+| Convar / command | Default | |
+|---|---|---|
+| `navmeshng_navwave` | 1 | the switch (server); 0 = nothing is sent |
+| `navmeshng_navwave_enable` | 1 | client side: 0 = ignore the shockwave on this client |
+| `navmeshng_navwave_now` | | plays it now on the live mesh, with no generation (server console, rcon, host of a listen server; with `navmeshng_navboot_server_only 0` also an admin, for themself) |
+
+It draws only the areas the ring crosses (at most 600 at once), about 0.2 ms a frame.
+
 ## Status
 
 Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakeview` and a farm of other maps. The Lua build of a very large map can use several GB of memory; a cap refuses a build that would not fit.
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 446 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 466 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License
