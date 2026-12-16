@@ -33,6 +33,7 @@ NavMeshNG.LISTS = {
 	shared = {
 		"navmeshng/sh_navprogress.lua", -- O3: the progress model of the generator's bar
 		"navmeshng/sh_navshowsel.lua", -- the navmesh viewer: what to draw around the player (pure)
+		"navmeshng/sh_navwave.lua", -- the shockwave over a fresh mesh: the distance index, the band and the colour (pure)
 	},
 	client = {
 		"navmeshng/cl_navprogress.lua", -- O3: the bar at the top of the screen
