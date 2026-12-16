@@ -6,6 +6,7 @@
 --   e. the look: an orange front that fades in ahead of itself, a cyan trail that fades out behind it; integers 0..255; nothing outside the halo or at MAX_RADIUS
 --   f. the timing of the wave (the front, the end) and the tremble of the front's outline
 --   g. an empty store
+--   i. the glitch: Look says how strong it is (full from the lead to the front, out at GLITCH_W behind), Glitch gives the doubled outline's split and tremble, with bursts
 --   h. the reach of an index: the farthest distance it kept
 
 local M
@@ -58,6 +59,7 @@ return ({
 				expect(M.SPEED).to.equal(1500)
 				expect(M.FRONT_W).to.equal(60)
 				expect(M.HALO_W).to.equal(1500)
+				expect(M.GLITCH_W).to.equal(300)
 				expect(M.LEAD).to.equal(120)
 				expect(M.MAX_DRAWN).to.equal(500)
 				expect(M.MAX_RADIUS).to.equal(10000)
@@ -239,6 +241,44 @@ return ({
 			func = function()
 				expect(built(storeAt({100, 5, 11000, 5990, 300})).reach).to.equal(5990)
 				expect(built({n = 0, cx = {}, cy = {}, cz = {}}).reach).to.equal(0)
+			end
+		},
+		{
+			name = "i. the glitch is full from the lead to the front and fades out over GLITCH_W behind it; its split and tremble are pure, nil when off, and now and then burst wider",
+			func = function()
+				local front = 1000
+				expect(select(6, M.Look(1000, front))).to.equal(1) -- at the front
+				expect(select(6, M.Look(1060, front))).to.equal(1) -- in the lead
+				expect(select(6, M.Look(850, front))).to.beBetween(0.4, 0.6) -- half way out
+				expect(select(6, M.Look(700, front))).to.equal(0) -- GLITCH_W behind: out (the trail itself goes on)
+				expect(select(6, M.Look(100, front))).to.equal(0)
+				expect(select(6, M.Look(1500, front))).to.equal(0) -- ahead of the lead: nothing at all
+
+				local split, jx, jy = M.Glitch(4, 9, 0)
+				expect(split).to.equal(0)
+				expect(jx).to.equal(0)
+				expect(jy).to.equal(0)
+
+				local s1, x1, y1 = M.Glitch(4, 9, 1)
+				local s2, x2, y2 = M.Glitch(4, 9, 1)
+				expect(s1).to.equal(s2) -- pure
+				expect(x1).to.equal(x2)
+				expect(y1).to.equal(y2)
+
+				local widest, bursts, narrowest = 0, 0, math.huge
+
+				for i = 1, 300 do
+					local sp, jx2 = M.Glitch(i, 5, 1)
+					expect(sp >= 7).to.beTrue() -- never less than the split of the design
+					if sp > 7 then bursts = bursts + 1 end
+					if sp < narrowest then narrowest = sp end
+					if math.abs(jx2) > widest then widest = math.abs(jx2) end
+				end
+
+				expect(narrowest).to.equal(7)
+				expect(bursts > 20).to.beTrue() -- bursts happen
+				expect(bursts < 150).to.beTrue() -- but are not the rule
+				expect(widest > 3).to.beTrue() -- a burst trembles wider than the plain jitter
 			end
 		}
 	}

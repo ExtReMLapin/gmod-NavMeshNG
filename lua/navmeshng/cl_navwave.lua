@@ -15,6 +15,7 @@ local Sel = NavMeshNG.NavShowSel
 local HOOK = "navmeshng_navwave"
 local K_BEGIN, K_AREAS, K_END = 1, 2, 4
 
+local speed = CreateClientConVar("navmeshng_navwave_speed", "1500", true, false, "how fast the front of the shockwave spreads, in units a second (200 to 6000); read when a wave starts")
 local enable = CreateClientConVar("navmeshng_navwave_enable", "1", true, false, "1 = play the shockwave over a freshly generated navmesh when the server sends it (admins only); 0 = ignore it on this client")
 
 local S = nil -- the areas that arrived: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz, rad (half the diagonal), dist (flat arrays; dist[i] is nil when there is no path)
@@ -23,7 +24,7 @@ local t0 = nil -- RealTime() when the wave began
 local hooked = false
 
 local FILL, LINE = Color(255, 255, 255, 0), Color(255, 255, 255, 0)
-local vi, vr, vg, vb, va, vf = {}, {}, {}, {}, {}, {} -- the areas kept for this frame (in view and lit): number, colour, front or trail
+local vi, vr, vg, vb, va, vf, vgl = {}, {}, {}, {}, {}, {}, {} -- the areas kept for this frame (in view and lit): number, colour, front or trail
 local RED, CYAN = Color(255, 40, 80, 0), Color(0, 230, 255, 0) -- the doubled outline of the front
 local p1, p2, p3, p4 = Vector(), Vector(), Vector(), Vector()
 
@@ -51,11 +52,12 @@ local function lift()
 	return math.Clamp(c and c:GetInt() or 4, 0, 30)
 end
 
-local function corners(i, up, dx)
-	setP(p1, S.x0[i] + dx, S.y0[i], S.zNW[i] + up)
-	setP(p2, S.x1[i] + dx, S.y0[i], S.zNE[i] + up)
-	setP(p3, S.x1[i] + dx, S.y1[i], S.zSE[i] + up)
-	setP(p4, S.x0[i] + dx, S.y1[i], S.zSW[i] + up)
+local function corners(i, up, dx, dy)
+	dy = dy or 0
+	setP(p1, S.x0[i] + dx, S.y0[i] + dy, S.zNW[i] + up)
+	setP(p2, S.x1[i] + dx, S.y0[i] + dy, S.zNE[i] + up)
+	setP(p3, S.x1[i] + dx, S.y1[i] + dy, S.zSE[i] + up)
+	setP(p4, S.x0[i] + dx, S.y1[i] + dy, S.zSW[i] + up)
 end
 
 local function outline(color)
@@ -113,11 +115,11 @@ local function onDraw(_, skybox)
 		local dot = vx * fx + vy * fy + vz * fz
 
 		if dot > 0 and dot * dot >= (vx * vx + vy * vy + vz * vz) * cosH * cosH then
-			local rr, gg, bb, a, isFront = M.Look(dist[k], front)
+			local rr, gg, bb, a, isFront, gl = M.Look(dist[k], front)
 
 			if a >= 4 then
 				n = n + 1
-				vi[n], vr[n], vg[n], vb[n], va[n], vf[n] = i, rr, gg, bb, a, isFront
+				vi[n], vr[n], vg[n], vb[n], va[n], vf[n], vgl[n] = i, rr, gg, bb, a, isFront, gl
 
 				if n >= M.MAX_DRAWN then break end
 			end
@@ -148,13 +150,16 @@ local function onDraw(_, skybox)
 		LINE.r, LINE.g, LINE.b, LINE.a = vr[k], vg[k], vb[k], a
 		outline(LINE)
 
-		if vf[k] then
-			-- the hologram: the outline doubled, red and cyan, trembling
-			local j = M.Jitter(i, tick)
-			RED.a, CYAN.a = math.floor(a * 0.8), math.floor(a * 0.8)
-			corners(i, up, -2 + j)
+		local gl = vgl[k]
+
+		if gl > 0.05 then
+			-- the glitch: the outline doubled, red and cyan, split and trembling, in bursts
+			local split, jx, jy = M.Glitch(i, tick, gl)
+			local ga = math.floor(a * 0.9)
+			RED.a, CYAN.a = ga, ga
+			corners(i, up, -split + jx, jy)
 			outline(RED)
-			corners(i, up, 2 + j)
+			corners(i, up, split + jx, jy)
 			outline(CYAN)
 		end
 	end
@@ -168,6 +173,7 @@ local function start()
 		return
 	end
 
+	M.SPEED = math.Clamp(speed:GetFloat(), 200, 6000) -- the model's speed is this client's own (nothing is shared with the server)
 	idx = M.NewIndex(S)
 	hooked = true
 	NavMeshNG.Fault.Hook("PostDrawTranslucentRenderables", HOOK, onDraw)

@@ -81,6 +81,7 @@ When a generation has just put a mesh in memory (at map start, or with `navmeshn
 |---|---|---|
 | `navmeshng_navwave` | 1 | the switch (server); 0 = nothing is sent |
 | `navmeshng_navwave_enable` | 1 | client side: 0 = ignore the shockwave on this client |
+| `navmeshng_navwave_speed` | 1500 | client side: how fast the front spreads, in units a second (200 to 6000); read when a wave starts |
 | `navmeshng_navwave_now` | | plays it now on the live mesh, with no generation (server console, rcon, host of a listen server; with `navmeshng_navboot_server_only 0` also an admin, for themself) |
 
 It draws only the areas in the player's view (at most 500, the newest first): measured in game, 0.23 ms a frame on average on a 2 610-area mesh, 0.66 ms on average (2.95 ms at worst, with 600 areas; measured with the earlier ring effect); 0.16 ms on average with the current halo on a 2 610-area mesh on a 32 589-area mesh. The server reads the mesh over frames, not in one, then searches the paths over frames too, one player after the other.
@@ -91,7 +92,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 473 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 474 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

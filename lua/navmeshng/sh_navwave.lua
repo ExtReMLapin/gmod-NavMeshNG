@@ -7,8 +7,9 @@
 --                                      A bucket sort: the areas are ordered to within M.BUCKET units, in O(n). Areas at MAX_RADIUS or farther are dropped.
 --   M.Range(idx, front) -> from, to    the positions of idx.order whose distance is within [front - HALO_W, front + LEAD] (to the bucket); from > to when none; at most MAX_BAND, the farthest ones (the newest)
 --   M.Front(elapsed) -> units          M.Finished(elapsed, reach) -> true once the whole halo has passed the reach
---   M.Look(d, front) -> r, g, b, a, isFront   integers 0..255; a = 0 outside [front - HALO_W, front + LEAD] and at MAX_RADIUS. Orange from the lead to FRONT_W behind the front, cyan fading out behind.
---   M.Jitter(i, tick) -> -3..3         the tremble of the outline of the front's areas (a pure hash: the same area and tick give the same value)
+--   M.Look(d, front) -> r, g, b, a, isFront, glitch   integers 0..255; glitch 0..1 (1 from the lead to the front, fading to 0 at GLITCH_W behind it); a = 0 outside [front - HALO_W, front + LEAD] and at MAX_RADIUS. Orange from the lead to FRONT_W behind the front, cyan fading out behind.
+--   M.Jitter(i, tick) -> -3..3         a pure hash: the same area and tick give the same value
+--   M.Glitch(i, tick, g) -> split, jx, jy   the doubled outline: the red one is shifted by -split, the cyan one by +split on x, both by (jx, jy); bursts now and then (about one area in five) make it three times wider
 
 NavMeshNG = NavMeshNG or {}
 
@@ -18,6 +19,7 @@ NavMeshNG.NavWaveModel = M
 M.SPEED = 1500 -- units a second
 M.FRONT_W = 60 -- units: the thickness of the orange front
 M.HALO_W = 1500 -- units: how far behind the front the trail reaches before it is out
+M.GLITCH_W = 300 -- units: how far behind the front the glitch (the doubled, trembling outline) still shows, fading out
 M.LEAD = 120 -- units: how far ahead of the front the first light shows (it fades in)
 M.MAX_RADIUS = 10000 -- units: where the wave is gone
 M.MAX_BAND = 4000 -- most areas the client looks at a frame (the newest ones of the halo); it draws at most MAX_DRAWN of those, the ones in view
@@ -143,28 +145,34 @@ end
 function M.Look(d, front)
 	local ahead = front - d
 
-	if ahead < -M.LEAD or ahead > M.HALO_W or d >= M.MAX_RADIUS then return 0, 0, 0, 0, false end
+	if ahead < -M.LEAD or ahead > M.HALO_W or d >= M.MAX_RADIUS then return 0, 0, 0, 0, false, 0 end
 
 	if ahead < 0 then
 		local t = 1 + ahead / M.LEAD -- the lead: fades in up to the front
 
-		return 255, 140, 20, math.Clamp(round(255 * t * t), 0, 255), true
+		return 255, 140, 20, math.Clamp(round(255 * t * t), 0, 255), true, 1
 	end
 
 	if ahead < M.FRONT_W then
 		local a = 255 * (1 - 0.4 * ahead / M.FRONT_W) -- the front: orange
 
-		return 255, 140, 20, math.Clamp(round(a), 0, 255), true
+		return 255, 140, 20, math.Clamp(round(a), 0, 255), true, 1
 	end
 
 	local k = (ahead - M.FRONT_W) / (M.HALO_W - M.FRONT_W)
 	local a = 255 * 0.8 * (1 - k) * (1 - k) -- the trail: cyan, fading out to nothing at the old edge
 
-	return 0, 230, 255, math.Clamp(round(a), 0, 255), false
+	return 0, 230, 255, math.Clamp(round(a), 0, 255), false, math.max(0, 1 - ahead / M.GLITCH_W)
 end
 
 function M.Jitter(i, tick)
 	local h = math.sin(i * 127.1 + tick * 311.7) * 43758.5453
 
 	return (h - math.floor(h) - 0.5) * 6
+end
+
+function M.Glitch(i, tick, g)
+	local burst = math.abs(M.Jitter(i, tick + 0.5)) > 2.4 and 3 or 1 -- about one area in five
+
+	return 7 * g * (burst > 1 and 2 or 1), M.Jitter(i, tick) * g * burst, M.Jitter(i + 7919, tick) * g
 end
