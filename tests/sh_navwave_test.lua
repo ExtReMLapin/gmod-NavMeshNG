@@ -54,7 +54,7 @@ return ({
 				expect(M.SPEED).to.equal(1500)
 				expect(M.WIDTH).to.equal(400)
 				expect(M.MAX_RADIUS).to.equal(6000)
-				expect(M.MAX_BAND).to.equal(600)
+				expect(M.MAX_BAND).to.equal(400) -- measured: 600 areas cost 2.95 ms at the worst frame on a 32 589-area mesh, over the budget of about 2 ms
 				expect(M.BUCKET).to.equal(20)
 			end
 		},

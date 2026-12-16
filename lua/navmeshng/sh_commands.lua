@@ -27,7 +27,7 @@ local function nav(name, title, desc, sees, _page, danger)
 	C.Add({name = name, group = "navigation", exec = "server", danger = danger or "none", title = title, desc = desc, sees = sees})
 end
 
-nav("navmeshng_navwave_now", "Play the shockwave", "Plays now the shockwave over the live navmesh: the whole mesh is sent to every admin (server console) or to you (an admin in the game), and a ring spreads from your feet over the areas, then fades. Works with navmeshng_navwave at 0.",
+nav("navmeshng_navwave_now", "Play the shockwave", "Plays now the shockwave over the live navmesh: the whole mesh is sent to every admin (from the server console) or to you (the host of a listen server; an admin in the game only with navmeshng_navboot_server_only 0), and a ring spreads from your feet over the areas, then fades. Works with navmeshng_navwave at 0.",
 	"One line: how many players got it. On the screen: a ring over the areas for a few seconds, then nothing.", "État")
 nav("navmeshng_nav_check_now", "Navmesh health check", "Checks the navigation mesh of the map now: areas inside a wall, links that cross a wall, dead ends...",
 	"One verdict line (how many faults of each kind).", "État")

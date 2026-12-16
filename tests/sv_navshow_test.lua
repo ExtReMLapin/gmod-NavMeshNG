@@ -159,22 +159,22 @@ return ({
 			end
 		},
 		{
-			name = "f. Snapshot(true) skips the links and nothing else; Snapshot() and Snapshot(false) still read them (the viewer is unchanged)",
+			name = "f. NewSnapshot and ReadArea read an area the way Snapshot does (the shockwave builds its snapshot over frames from them); Snapshot still reads the links",
 			func = function()
+				local live = navmesh.GetAllNavAreas()
 				local full = NS.Snapshot()
-				local bare = NS.Snapshot(true)
-
 				expect(full.links.n > 0).to.beTrue()
-				expect(NS.Snapshot(false).links.n).to.equal(full.links.n)
 
-				expect(bare.n).to.equal(full.n)
-				expect(bare.links.n).to.equal(0)
+				local snap = NS.NewSnapshot(#live)
+				expect(snap.n).to.equal(#live)
+				expect(snap.links.n).to.equal(0)
+
+				for i = 1, #live do NS.ReadArea(snap, live[i], i) end
 
 				for i = 1, full.n do
-					expect(bare.x0[i]).to.equal(full.x0[i])
-					expect(bare.y1[i]).to.equal(full.y1[i])
-					expect(bare.zNW[i]).to.equal(full.zNW[i])
-					expect(bare.zSE[i]).to.equal(full.zSE[i])
+					for _, key in ipairs({"x0", "y0", "x1", "y1", "zNW", "zNE", "zSE", "zSW"}) do
+						expect(snap[key][i]).to.equal(full[key][i])
+					end
 				end
 			end
 		},

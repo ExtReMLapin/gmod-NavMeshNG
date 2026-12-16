@@ -3,7 +3,8 @@
 --   a. the switch and the net message exist, the switch is on by default
 --   b. who is a recipient (an admin, the host of a listen server, anyone in single-player)
 --   c. Recipients keeps only recipients among the humans
---   d. a send is paced: a begin, the areas in chunks, an end, no links; one timer a player
+--   d. a send is paced and pinned bit by bit: a begin, the areas in chunks, an end, no links; one timer a player
+--   m. the snapshot of the mesh is built over frames (never one long frame), l. a start during the build joins it
 --   e. no area: nothing is sent, and it says so
 --   f. the switch: 0 = a generation sends nothing
 --   g. a player who leaves ends his send without an error
@@ -41,11 +42,43 @@ local function captureSends()
 	local sent = {}
 
 	NW.Transmit = function(ply)
-		sent[#sent + 1] = {ply = ply, bytes = net.BytesWritten()}
+		local bytes, bits = net.BytesWritten()
+		sent[#sent + 1] = {ply = ply, bytes = bytes, bits = bits}
 		net.Abort()
 	end
 
 	return sent
+end
+
+local BUILD = "navmeshng_navwave_build"
+
+-- the snapshot is built over frames by a timer: run its steps until it is done
+local function build(timers)
+	local b = timers[BUILD]
+	expect(b).to.exist()
+	local guard = 0
+
+	while NW.IsBuilding() do
+		b.fn()
+		guard = guard + 1
+		if guard > 100000 then error("the snapshot never finished") end
+	end
+end
+
+-- the engine adds 3 bytes (24 bits) of its own to what net.BytesWritten reports (wiki: net.BytesWritten)
+local ENGINE_BITS = 24
+
+-- the size of a batch, in bits, from the wire format of the design (not from the code under test): 3-bit kind; begin = 32 + 32 + 1 bits; areas = 10-bit count then 8 coordinates of 18 bits each; end = the kind alone
+local function expectedBits(b)
+	local bits = 3
+
+	if b.kind == NavMeshNG.NavShow.K_BEGIN then
+		bits = bits + 32 + 32 + 1
+	elseif b.kind == NavMeshNG.NavShow.K_AREAS then
+		bits = bits + 10 + 8 * 18 * (b.to - b.from + 1)
+	end
+
+	return ENGINE_BITS + bits
 end
 
 local function runAll(timers, name)
@@ -62,15 +95,21 @@ return ({
 
 		NW, NS, NP = NavMeshNG.NavWave, NavMeshNG.NavShow, NavMeshNG.NavPrep
 
+		if NW and NW.Cancel then NW.Cancel() end -- nothing left in flight by an earlier case or run
+
 		saved = {
 			SafeTimer = NavMeshNG.SafeTimer, Transmit = NW and NW.Transmit, Recipients = NW and NW.Recipients, Start = NW and NW.Start, OnGenerated = NW and NW.OnGenerated,
-			GetAllNavAreas = navmesh.GetAllNavAreas, MAX_AREAS = NS.MAX_AREAS, switch = GetConVar("navmeshng_navwave") and GetConVar("navmeshng_navwave"):GetString(),
+			GetAllNavAreas = navmesh.GetAllNavAreas, GetNavAreaCount = navmesh.GetNavAreaCount, SliceSeconds = NavMeshNG.SliceSeconds, MAX_AREAS = NS.MAX_AREAS, switch = GetConVar("navmeshng_navwave") and GetConVar("navmeshng_navwave"):GetString(),
 			Generate = NP and NP.Generate
 		}
 	end,
 	afterEach = function()
+		if NW and NW.Cancel then NW.Cancel() end
+
 		NavMeshNG.SafeTimer = saved.SafeTimer
 		navmesh.GetAllNavAreas = saved.GetAllNavAreas
+		navmesh.GetNavAreaCount = saved.GetNavAreaCount
+		NavMeshNG.SliceSeconds = saved.SliceSeconds
 		NS.MAX_AREAS = saved.MAX_AREAS
 
 		if NW then
@@ -120,16 +159,19 @@ return ({
 			end
 		},
 		{
-			name = "d. a send is paced: a begin, the areas in chunks, an end, no links, one timer a player",
+			name = "d. a send is paced and pinned bit by bit: a begin, the areas in chunks, an end, no links, every batch the size the wire format says, one timer a player",
 			func = function()
-				local timers, sent = captureTimers(), nil
-				sent = captureSends()
+				local timers = captureTimers()
+				local sent = captureSends()
 				local ply = fakePlayer(11, true)
 				local n = #navmesh.GetAllNavAreas()
 				expect(n > 0).to.beTrue()
 
 				local ok = NW.Start({ply})
 				expect(ok).to.beTrue()
+				expect(NW.Sending(ply)).to.beTrue() -- from the start of the snapshot to the last batch
+
+				build(timers)
 
 				local name = "navmeshng_navwave_send_11"
 				expect(timers[name]).to.exist()
@@ -137,23 +179,25 @@ return ({
 
 				local plan = NS.Plan(n, 0)
 				expect(timers[name].reps).to.equal(#plan)
-				expect(NW.Sending(ply)).to.beTrue()
 
 				runAll(timers, name)
 
 				expect(#sent).to.equal(#plan)
 				expect(NW.Sending(ply)).to.beFalse()
 
-				for _, b in ipairs(plan) do expect(b.kind ~= NS.K_LINKS).to.beTrue() end
-				for _, s in ipairs(sent) do expect(s.bytes < 65000).to.beTrue() end
+				-- every batch has the size of its kind: a wrong kind, a wrong bit width, an area twice or a links batch would not
+				for k, b in ipairs(plan) do
+					expect(b.kind ~= NS.K_LINKS).to.beTrue()
+					expect(sent[k].bits).to.equal(expectedBits(b))
+				end
 			end
 		},
 		{
-			name = "e. no area: nothing is sent, and the reason is given",
+			name = "e. no area: nothing is sent and the reason is given, even with nobody to send to",
 			func = function()
 				local timers = captureTimers()
 				local sent = captureSends()
-				navmesh.GetAllNavAreas = function() return {} end
+				navmesh.GetNavAreaCount = function() return 0 end
 
 				local ok, why = NW.Start({fakePlayer(12, true)})
 				expect(ok).to.beFalse()
@@ -161,7 +205,11 @@ return ({
 				expect(next(timers)).to.beNil()
 				expect(#sent).to.equal(0)
 
-				NW.Recipients = function() return {fakePlayer(12, true)} end
+				ok, why = NW.Start({}) -- the console on an empty map with no admin online: the same line, not "sent to 0"
+				expect(ok).to.beFalse()
+				expect(why).to.equal("the mesh has no area")
+
+				NW.Recipients = function() return {} end
 				local done, text = NW.RunCommand(NULL)
 				expect(done).to.beFalse()
 				expect(text).to.equal("the mesh has no area")
@@ -185,13 +233,14 @@ return ({
 			end
 		},
 		{
-			name = "g. a player who leaves during the send ends it, with no error",
+			name = "g. a player who leaves during the send ends it, with no error; one who leaves during the snapshot is never sent to",
 			func = function()
 				local timers = captureTimers()
-				captureSends()
+				local sent = captureSends()
 				local ply = fakePlayer(14, true)
 
 				NW.Start({ply})
+				build(timers)
 				local name = "navmeshng_navwave_send_14"
 				timers[name].fn() -- the begin
 				ply.valid = false
@@ -200,6 +249,17 @@ return ({
 				expect(ok).to.beTrue()
 				expect(err).to.beNil()
 				expect(NW.Sending(ply)).to.beFalse()
+
+				-- he leaves while the snapshot is still being built
+				timers = captureTimers()
+				sent = captureSends()
+				local gone = fakePlayer(19, true)
+				NW.Start({gone})
+				gone.valid = false
+				build(timers)
+				expect(timers["navmeshng_navwave_send_19"]).to.beNil()
+				expect(#sent).to.equal(0)
+				expect(NW.Sending(gone)).to.beFalse()
 			end
 		},
 		{
@@ -210,10 +270,12 @@ return ({
 				local ply = fakePlayer(15, true)
 
 				NW.Start({ply})
-				timers["navmeshng_navwave_send_15"].fn() -- the first send had begun
-				NW.Start({ply})
-
+				build(timers)
 				local name = "navmeshng_navwave_send_15"
+				timers[name].fn() -- the first send had begun
+				NW.Start({ply})
+				build(timers)
+
 				expect(timers[name].created).to.equal(2)
 
 				sent = captureSends() -- count from the second send only
@@ -222,19 +284,58 @@ return ({
 			end
 		},
 		{
-			name = "i. a mesh over the limit of the message is cut, and the begin says so",
+			name = "i. a mesh over the limit of the message is cut: the begin says so, and only the cut mesh is sent",
 			func = function()
 				local timers = captureTimers()
-				captureSends()
+				local sent = captureSends()
 				local n = #navmesh.GetAllNavAreas()
 				expect(n > 10).to.beTrue()
 				NS.MAX_AREAS = 10
 
 				NW.Start({fakePlayer(16, true)})
+				build(timers)
 				runAll(timers, "navmeshng_navwave_send_16")
 
 				expect(NW.lastBegin.cut).to.beTrue()
 				expect(NW.lastBegin.areas).to.equal(10)
+				expect(#sent).to.equal(3) -- a begin, one batch of 10 areas, an end
+				expect(sent[2].bits).to.equal(ENGINE_BITS + 3 + 10 + 8 * 18 * 10)
+			end
+		},
+		{
+			name = "l. a start while the snapshot is being built joins it: both players are sent the same mesh",
+			func = function()
+				local timers = captureTimers()
+				captureSends()
+				local a, b = fakePlayer(20, true), fakePlayer(21, true)
+
+				NW.Start({a})
+				NW.Start({b})
+				expect(NW.IsBuilding()).to.beTrue()
+				build(timers)
+
+				expect(timers["navmeshng_navwave_send_20"]).to.exist()
+				expect(timers["navmeshng_navwave_send_21"]).to.exist()
+				expect(NW.Sending(a)).to.beTrue()
+				expect(NW.Sending(b)).to.beTrue()
+			end
+		},
+		{
+			name = "m. the snapshot is built over frames: one step of the timer does not read a whole big mesh",
+			func = function()
+				local timers = captureTimers()
+				captureSends()
+				local n = #navmesh.GetAllNavAreas()
+				expect(n > 1000).to.beTrue()
+				NavMeshNG.SliceSeconds = function() return 0 end -- a slice of no time: each step still reads a few areas, never all of them
+
+				NW.Start({fakePlayer(22, true)})
+				timers[BUILD].fn()
+
+				expect(NW.IsBuilding()).to.beTrue()
+				build(timers)
+				expect(NW.IsBuilding()).to.beFalse()
+				expect(timers["navmeshng_navwave_send_22"]).to.exist()
 			end
 		},
 		{

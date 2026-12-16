@@ -38,25 +38,33 @@ util.AddNetworkString("navmeshng_navshow")
 
 -- The live mesh in flat arrays: x0, y0 (the north-west corner), x1, y1 (the south-east corner), the four corner heights, and the links as pairs of area numbers (every connection an area
 -- leaves by, so a two-way link is two rows). The number of an area is its place in navmesh.GetAllNavAreas().
--- `noLinks` (the shockwave, sv_navwave.lua, draws areas only): true skips the walk over every area's neighbours, which on a big mesh is the heavy part; links = {n = 0}. No argument: as always.
-function NS.Snapshot(noLinks)
+-- An empty snapshot of n areas, and the reading of ONE area into it: Snapshot below does all of them in one frame; the shockwave (sv_navwave.lua) reads them a few at a time over frames.
+function NS.NewSnapshot(n)
+	return {n = n, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, links = {n = 0, i = {}, j = {}}}
+end
+
+function NS.ReadArea(snap, a, i)
+	local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
+	snap.x0[i], snap.y0[i], snap.x1[i], snap.y1[i] = nw.x, nw.y, se.x, se.y
+	snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = nw.z, ne.z, se.z, sw.z
+end
+
+function NS.Snapshot()
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
-	local snap = {n = n, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, links = {n = 0, i = {}, j = {}}}
+	local snap = NS.NewSnapshot(n)
 	local index = {}
 
 	for i = 1, n do
 		local a = live[i]
-		local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
 		index[a:GetID()] = i
-		snap.x0[i], snap.y0[i], snap.x1[i], snap.y1[i] = nw.x, nw.y, se.x, se.y
-		snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = nw.z, ne.z, se.z, sw.z
+		NS.ReadArea(snap, a, i)
 	end
 
 	local L = snap.links
 	local k = 0
 
-	for i = 1, noLinks and 0 or n do
+	for i = 1, n do
 		for _, b in ipairs(live[i]:GetAdjacentAreas()) do
 			local j = index[b:GetID()]
 

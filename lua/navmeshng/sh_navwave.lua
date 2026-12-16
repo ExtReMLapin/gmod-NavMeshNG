@@ -15,7 +15,7 @@ NavMeshNG.NavWaveModel = M
 M.SPEED = 1500 -- units a second
 M.WIDTH = 400 -- units: the thickness of the ring
 M.MAX_RADIUS = 6000 -- units: where the wave is gone
-M.MAX_BAND = 600 -- most areas drawn at once (the viewer's 13 ms was for 1 500 areas and 4 500 links; this draws areas only)
+M.MAX_BAND = 400 -- most areas drawn at once. Measured in game on a 32 589-area mesh: 600 cost 0.66 ms on average and 2.95 ms at the worst frame, over the budget of about 2 ms; 400 keeps the worst frame near it
 M.BUCKET = 20 -- units
 
 local NB = math.ceil(M.MAX_RADIUS / M.BUCKET) -- the number of buckets: 0 .. NB - 1

@@ -4,7 +4,8 @@
 --   * What: the areas only (no links), on the viewer's wire format: a begin, the areas in chunks, an end, one batch every NavShow.INTERVAL seconds to each player (paced, like the viewer).
 --   * When: the end of a generation that built or restored a mesh (sv_navprep.lua's finish calls NW.OnGenerated), unless navmeshng_navwave is 0. The debug command navmeshng_navwave_now plays it on the
 --     live mesh at any time, with the switch at 0 too: the server console reaches every recipient, an admin in the game reaches himself.
--- It reads the mesh through NavShow.Snapshot(true) (no links) and writes an area with NavShow.WriteArea: nothing of the viewer is copied.
+-- The mesh is read ONCE per wave into a snapshot built over frames (a timer reads a few areas a step: measured, one frame for 32 589 areas took 83 to 105 ms) with NavShow.NewSnapshot / ReadArea; an
+-- area is written with NavShow.WriteArea: nothing of the viewer is copied. Players who ask while the snapshot is being built join it.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -21,7 +22,10 @@ NavMeshNG.AddCvar("navmeshng_navwave", "1", "1 = when a generation has built a n
 
 util.AddNetworkString("navmeshng_navwave")
 
-local sending = {} -- [timer name] = true while a send runs
+local sending = {} -- [timer name] = true from the start of the snapshot to the last batch of a player
+local pending = nil -- the players waiting for the snapshot being built: {{ply, name}, ...}
+local BUILD = "navmeshng_navwave_build"
+local CHECK_EVERY = 64 -- areas read between two looks at the clock
 
 NW.lastBegin = nil -- {areas, cut} of the last begin written (the tests read it)
 
@@ -53,6 +57,20 @@ end
 
 function NW.Sending(ply)
 	return sending[timerName(ply)] == true
+end
+
+function NW.IsBuilding()
+	return pending ~= nil
+end
+
+-- stops everything in flight: the snapshot, the sends (the tests call it between two cases)
+function NW.Cancel()
+	timer.Remove(BUILD)
+	pending = nil
+
+	for name in pairs(sending) do timer.Remove(name) end
+
+	sending = {}
 end
 
 local function sendTo(ply, snap, plan, cut)
@@ -96,25 +114,72 @@ local function sendTo(ply, snap, plan, cut)
 	end)
 end
 
--- Plays the wave for these players. Returns true and how many sends started, or false and the reason. One snapshot is shared by every player.
+local function blank(snap, i)
+	snap.x0[i], snap.y0[i], snap.x1[i], snap.y1[i] = 0, 0, 0, 0
+	snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = 0, 0, 0, 0
+end
+
+-- the snapshot, over frames: each step of the timer reads areas until its slice of time is spent (at least CHECK_EVERY of them); the last step hands it to every waiting player
+local function startBuild()
+	local live = navmesh.GetAllNavAreas()
+	local snap = NS.NewSnapshot(#live)
+	local i = 0
+
+	NavMeshNG.SafeTimer(BUILD, 0, 0, function()
+		local stop = SysTime() + NavMeshNG.SliceSeconds()
+		local read = 0
+
+		while i < snap.n do
+			i = i + 1
+			read = read + 1
+
+			if IsValid(live[i]) then NS.ReadArea(snap, live[i], i) else blank(snap, i) end -- an area removed meanwhile is a point
+
+			if read % CHECK_EVERY == 0 and SysTime() >= stop then break end
+		end
+
+		if i < snap.n then return end
+
+		timer.Remove(BUILD)
+
+		local waiting = pending
+		pending = nil
+
+		local plan, cut = NS.Plan(snap.n, 0)
+
+		if cut then
+			print("[navmeshng] navwave: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
+		end
+
+		for _, w in ipairs(waiting) do
+			if IsValid(w.ply) then sendTo(w.ply, snap, plan, cut) else sending[w.name] = nil end
+		end
+	end)
+end
+
+-- Plays the wave for these players. Returns true and how many are waiting for it, or false and the reason. The mesh is read once for all of them, over frames.
 function NW.Start(targets)
-	if #targets == 0 then return true, 0 end
-
-	if #navmesh.GetAllNavAreas() == 0 then return false, "the mesh has no area" end
-
-	local snap = NS.Snapshot(true)
-	local plan, cut = NS.Plan(snap.n, 0)
-
-	if cut then
-		print("[navmeshng] navwave: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
-	end
+	if navmesh.GetNavAreaCount() == 0 then return false, "the mesh has no area" end
 
 	local n = 0
+	local fresh = pending == nil
+
+	if fresh then pending = {} end
 
 	for _, ply in ipairs(targets) do
 		if IsValid(ply) then
-			sendTo(ply, snap, plan, cut)
+			local name = timerName(ply)
+			pending[#pending + 1] = {ply = ply, name = name}
+			sending[name] = true
 			n = n + 1
+		end
+	end
+
+	if fresh then
+		if n == 0 then
+			pending = nil -- nobody to send to: nothing is read
+		else
+			startBuild()
 		end
 	end
 
@@ -154,4 +219,4 @@ concommand.Add("navmeshng_navwave_now", NavMeshNG.Fault.Entry("navwave command",
 	else
 		print("[navmeshng] " .. text)
 	end
-end), nil, "play the shockwave now on the live navmesh, for every admin (server console) or for yourself (an admin in the game)")
+end), nil, "play the shockwave now on the live navmesh: every admin when run from the server console, the host of a listen server for themself; an admin in the game only when navmeshng_navboot_server_only is 0")
