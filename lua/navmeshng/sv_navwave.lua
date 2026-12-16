@@ -1,11 +1,13 @@
--- The shockwave, server half (the client half is cl_navwave.lua, the model is sh_navwave.lua). When a generation has just put a mesh in memory, every admin gets the whole mesh and plays a
--- ring that spreads from their own feet over the areas, then fades. Nothing is synchronised between players; nothing stays on the screen.
+-- The shockwave, server half (the client half is cl_navwave.lua, the model is sh_navwave.lua). When a generation has just put a mesh in memory, every admin gets the whole mesh and plays a wave
+-- that spreads from their own feet along the links of the mesh (it does not cross walls): an orange front, a cyan trail behind it, then everything fades. Nothing is synchronised between players.
 --   * Who: an admin (IsAdmin, superadmins included), the host of a listen server, anyone in single-player (NW.IsRecipient). Not a player who joins later.
---   * What: the areas only (no links), on the viewer's wire format: a begin, the areas in chunks, an end, one batch every NavShow.INTERVAL seconds to each player (paced, like the viewer).
+--   * What: the areas on the viewer's wire format (no links), each followed by 9 bits: the length of the path from the player's area to this one, in buckets of BUCKET units (511 = no path).
+--     A begin, the areas in chunks, an end, one batch every NavShow.INTERVAL seconds to each player (paced, like the viewer).
 --   * When: the end of a generation that built or restored a mesh (sv_navprep.lua's finish calls NW.OnGenerated), unless navmeshng_navwave is 0. The debug command navmeshng_navwave_now plays it on the
 --     live mesh at any time, with the switch at 0 too: the server console reaches every recipient, an admin in the game reaches himself.
 -- The mesh is read ONCE per wave into a snapshot built over frames (a timer reads a few areas a step: measured, one frame for 32 589 areas took 83 to 105 ms) with NavShow.NewSnapshot / ReadArea; an
--- area is written with NavShow.WriteArea: nothing of the viewer is copied. Players who ask while the snapshot is being built join it.
+-- area is written with NavShow.WriteArea: nothing of the viewer is copied. Then, still over frames, one path search a player (NW.NewGeodesic: Dial's algorithm, by buckets, along the links).
+-- Players who ask while this goes on join it.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -25,7 +27,8 @@ util.AddNetworkString("navmeshng_navwave")
 local sending = {} -- [timer name] = true from the start of the snapshot to the last batch of a player
 local pending = nil -- the players waiting for the snapshot being built: {{ply, name}, ...}
 local BUILD = "navmeshng_navwave_build"
-local CHECK_EVERY = 64 -- areas read between two looks at the clock
+local CHECK_EVERY = 64 -- areas read (or popped by the path search) between two looks at the clock
+local NO_PATH = 511 -- the 9-bit value of an area with no path from the player
 
 NW.lastBegin = nil -- {areas, cut} of the last begin written (the tests read it)
 
@@ -73,7 +76,7 @@ function NW.Cancel()
 	sending = {}
 end
 
-local function sendTo(ply, snap, plan, cut)
+local function sendTo(ply, snap, plan, cut, dist)
 	local name = timerName(ply)
 
 	timer.Remove(name) -- a new send restarts the old one
@@ -105,7 +108,10 @@ local function sendTo(ply, snap, plan, cut)
 		elseif b.kind == NS.K_AREAS then
 			net.WriteUInt(b.to - b.from + 1, 10)
 
-			for i = b.from, b.to do NS.WriteArea(snap, i) end
+			for i = b.from, b.to do
+					NS.WriteArea(snap, i)
+					net.WriteUInt(NW.Quantize(dist[i]), 9)
+				end
 		end
 
 		NW.Transmit(ply)
@@ -114,45 +120,186 @@ local function sendTo(ply, snap, plan, cut)
 	end)
 end
 
+-- the distance of the wire: whole buckets, NO_PATH when there is none
+function NW.Quantize(d)
+	if not d then return NO_PATH end
+
+	return math.min(NO_PATH - 1, math.floor(d / NavMeshNG.NavWaveModel.BUCKET))
+end
+
+-- the area of the snapshot that holds the point (or the nearest to it): the distance to its box on x and y, and to the height of its middle
+function NW.Nearest(snap, x, y, z)
+	local best, bestD = nil, math.huge
+
+	for i = 1, snap.n do
+		local ax, bx, ay, by = snap.x0[i], snap.x1[i], snap.y0[i], snap.y1[i]
+		local dx = math.max(math.min(ax, bx) - x, 0, x - math.max(ax, bx))
+		local dy = math.max(math.min(ay, by) - y, 0, y - math.max(ay, by))
+		local dz = z - (snap.zNW[i] + snap.zNE[i] + snap.zSE[i] + snap.zSW[i]) * 0.25
+		local d = dx * dx + dy * dy + dz * dz
+
+		if d < bestD then best, bestD = i, d end
+	end
+
+	return best
+end
+
+-- The length of the path along the links, from the area `src` to each area, up to MAX_RADIUS: Dial's algorithm (Dijkstra with buckets of BUCKET units, so no heap), resumable.
+--   S = {n, cx, cy, cz}   nbrs(i) -> the numbers of the areas one can walk to from i (or nil)   job:Step(count) -> true once done (`count` areas settled at most)   job.dist[i] = the length, nil when none
+local Geodesic = {}
+Geodesic.__index = Geodesic
+
+function NW.NewGeodesic(S, nbrs, src)
+	local g = setmetatable({S = S, nbrs = nbrs, dist = {}, settled = {}, buckets = {}, cur = 0, pos = 1}, Geodesic)
+
+	if src then
+		g.dist[src] = 0
+		g.buckets[0] = {src}
+	end
+
+	return g
+end
+
+function Geodesic:Step(count)
+	local M = NavMeshNG.NavWaveModel
+	local S, dist, settled, buckets = self.S, self.dist, self.settled, self.buckets
+	local last = math.ceil(M.MAX_RADIUS / M.BUCKET) - 1
+
+	while self.cur <= last do
+		local list = buckets[self.cur]
+
+		if not list then
+			self.cur = self.cur + 1
+			self.pos = 1
+		else
+			while self.pos <= #list do
+				if count <= 0 then return false end
+
+				local i = list[self.pos]
+				self.pos = self.pos + 1
+				count = count - 1
+
+				if not settled[i] then
+					settled[i] = true
+					local di = dist[i]
+
+					for _, j in ipairs(self.nbrs(i) or {}) do
+						if not settled[j] then
+							local dx, dy, dz = S.cx[j] - S.cx[i], S.cy[j] - S.cy[i], S.cz[j] - S.cz[i]
+							local nd = di + math.sqrt(dx * dx + dy * dy + dz * dz)
+
+							if nd < M.MAX_RADIUS and (dist[j] == nil or nd < dist[j]) then
+								dist[j] = nd
+								local b = math.floor(nd / M.BUCKET)
+								local l = buckets[b]
+
+								if not l then l = {} buckets[b] = l end
+
+								l[#l + 1] = j
+							end
+						end
+					end
+				end
+			end
+
+			buckets[self.cur] = nil -- done with: not kept
+			self.cur = self.cur + 1
+			self.pos = 1
+		end
+	end
+
+	return true
+end
+
 local function blank(snap, i)
 	snap.x0[i], snap.y0[i], snap.x1[i], snap.y1[i] = 0, 0, 0, 0
 	snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = 0, 0, 0, 0
 end
 
--- the snapshot, over frames: each step of the timer reads areas until its slice of time is spent (at least CHECK_EVERY of them); the last step hands it to every waiting player
+-- The work, over frames, by one timer: first the snapshot (each step reads areas until its slice of time is spent, at least CHECK_EVERY of them), then, for each waiting player in turn, the
+-- path search from his area; a player is sent to as soon as his search is done.
 local function startBuild()
 	local live = navmesh.GetAllNavAreas()
 	local snap = NS.NewSnapshot(#live)
+	snap.cx, snap.cy, snap.cz = {}, {}, {}
+	local idOf = {}
 	local i = 0
+	local plan, cut, job
+
+	local function nbrs(k)
+		local a = live[k]
+
+		if not IsValid(a) then return nil end
+
+		local out = {}
+
+		for _, other in ipairs(a:GetAdjacentAreas()) do
+			local j = idOf[other:GetID()]
+
+			if j then out[#out + 1] = j end
+		end
+
+		return out
+	end
 
 	NavMeshNG.SafeTimer(BUILD, 0, 0, function()
 		local stop = SysTime() + NavMeshNG.SliceSeconds()
-		local read = 0
 
-		while i < snap.n do
-			i = i + 1
-			read = read + 1
+		if i < snap.n then
+			local read = 0
 
-			if IsValid(live[i]) then NS.ReadArea(snap, live[i], i) else blank(snap, i) end -- an area removed meanwhile is a point
+			while i < snap.n do
+				i = i + 1
+				read = read + 1
 
-			if read % CHECK_EVERY == 0 and SysTime() >= stop then break end
+				if IsValid(live[i]) then
+					NS.ReadArea(snap, live[i], i)
+					idOf[live[i]:GetID()] = i
+				else
+					blank(snap, i) -- an area removed meanwhile is a point
+				end
+
+				snap.cx[i], snap.cy[i], snap.cz[i] = (snap.x0[i] + snap.x1[i]) * 0.5, (snap.y0[i] + snap.y1[i]) * 0.5, (snap.zNW[i] + snap.zNE[i] + snap.zSE[i] + snap.zSW[i]) * 0.25
+
+				if read % CHECK_EVERY == 0 and SysTime() >= stop then break end
+			end
+
+			if i < snap.n then return end
+
+			plan, cut = NS.Plan(snap.n, 0)
+
+			if cut then
+				print("[navmeshng] navwave: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
+			end
+
+			return
 		end
 
-		if i < snap.n then return end
+		repeat
+			local w = pending[1]
 
-		timer.Remove(BUILD)
+			if not w then break end
 
-		local waiting = pending
-		pending = nil
+			if not IsValid(w.ply) then
+				sending[w.name] = nil
+				table.remove(pending, 1)
+			else
+				if not job then
+					local p = w.ply:GetPos()
+					job = NW.NewGeodesic(snap, nbrs, NW.Nearest(snap, p.x, p.y, p.z))
+				end
 
-		local plan, cut = NS.Plan(snap.n, 0)
+				if job:Step(CHECK_EVERY) then
+					table.remove(pending, 1)
+					sendTo(w.ply, snap, plan, cut, job.dist)
+					job = nil
+				end
+			end
+		until SysTime() >= stop
 
-		if cut then
-			print("[navmeshng] navwave: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
-		end
-
-		for _, w in ipairs(waiting) do
-			if IsValid(w.ply) then sendTo(w.ply, snap, plan, cut) else sending[w.name] = nil end
+		if #pending == 0 then
+			timer.Remove(BUILD)
+			pending = nil
 		end
 	end)
 end

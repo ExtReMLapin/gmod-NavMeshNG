@@ -3,6 +3,7 @@
 --   a. the switch and the net message exist, the switch is on by default
 --   b. who is a recipient (an admin, the host of a listen server, anyone in single-player)
 --   c. Recipients keeps only recipients among the humans
+--   n. the path search (NW.NewGeodesic) along the links, o. the start area (NW.Nearest), p. the 9-bit length on the wire (NW.Quantize) and the search over frames
 --   d. a send is paced and pinned bit by bit: a begin, the areas in chunks, an end, no links; one timer a player
 --   m. the snapshot of the mesh is built over frames (never one long frame), l. a start during the build joins it
 --   e. no area: nothing is sent, and it says so
@@ -22,7 +23,8 @@ local function fakePlayer(id, admin)
 		IsValid = function(self) return self.valid end,
 		UserID = function() return id end,
 		IsAdmin = function() return admin == true end,
-		IsListenServerHost = function() return false end
+		IsListenServerHost = function() return false end,
+		GetPos = function() return navmesh.GetAllNavAreas()[1]:GetCenter() end -- where the wave starts: the first area of the mesh
 	}
 end
 
@@ -68,14 +70,14 @@ end
 -- the engine adds 3 bytes (24 bits) of its own to what net.BytesWritten reports (wiki: net.BytesWritten)
 local ENGINE_BITS = 24
 
--- the size of a batch, in bits, from the wire format of the design (not from the code under test): 3-bit kind; begin = 32 + 32 + 1 bits; areas = 10-bit count then 8 coordinates of 18 bits each; end = the kind alone
+-- the size of a batch, in bits, from the wire format of the design (not from the code under test): 3-bit kind; begin = 32 + 32 + 1 bits; areas = 10-bit count then, per area, 8 coordinates of 18 bits and the 9-bit path length; end = the kind alone
 local function expectedBits(b)
 	local bits = 3
 
 	if b.kind == NavMeshNG.NavShow.K_BEGIN then
 		bits = bits + 32 + 32 + 1
 	elseif b.kind == NavMeshNG.NavShow.K_AREAS then
-		bits = bits + 10 + 8 * 18 * (b.to - b.from + 1)
+		bits = bits + 10 + (8 * 18 + 9) * (b.to - b.from + 1)
 	end
 
 	return ENGINE_BITS + bits
@@ -299,7 +301,7 @@ return ({
 				expect(NW.lastBegin.cut).to.beTrue()
 				expect(NW.lastBegin.areas).to.equal(10)
 				expect(#sent).to.equal(3) -- a begin, one batch of 10 areas, an end
-				expect(sent[2].bits).to.equal(ENGINE_BITS + 3 + 10 + 8 * 18 * 10)
+				expect(sent[2].bits).to.equal(ENGINE_BITS + 3 + 10 + (8 * 18 + 9) * 10)
 			end
 		},
 		{
@@ -336,6 +338,112 @@ return ({
 				build(timers)
 				expect(NW.IsBuilding()).to.beFalse()
 				expect(timers["navmeshng_navwave_send_22"]).to.exist()
+			end
+		},
+		{
+			name = "n. the path search follows the links: a wall (no link) blocks it, a shortcut wins, MAX_RADIUS ends it, and it is resumable",
+			func = function()
+				-- 1 -- 2 -- 3 in a row, plus a direct link 1 -- 3, plus 4 next to 1 (50 u) with no link at all
+				local S = {n = 4, cx = {0, 100, 100, 50}, cy = {0, 0, 100, 0}, cz = {0, 0, 0, 0}}
+				local adj = {{2, 3}, {1, 3}, {2, 1}, {}}
+				local g = NW.NewGeodesic(S, function(i) return adj[i] end, 1)
+
+				expect(g:Step(1)).to.beFalse() -- resumable: one area settled
+				local guard = 0
+
+				while not g:Step(10) do
+					guard = guard + 1
+					if guard > 100 then error("the search never finished") end
+				end
+
+				expect(g.dist[1]).to.equal(0)
+				expect(g.dist[2]).to.beBetween(99.9, 100.1)
+				expect(g.dist[3]).to.beBetween(141, 142) -- the direct link, not 200 by the row
+				expect(g.dist[4]).to.beNil() -- 50 u away as the crow flies, no path
+
+				-- a chain whose third area lies at 6000 u: past MAX_RADIUS, no distance
+				local far = {n = 3, cx = {0, 3000, 6000}, cy = {0, 0, 0}, cz = {0, 0, 0}}
+				local chain = {{2}, {1, 3}, {2}}
+				local g2 = NW.NewGeodesic(far, function(i) return chain[i] end, 1)
+
+				while not g2:Step(10) do end
+
+				expect(g2.dist[2]).to.beBetween(2999, 3001)
+				expect(g2.dist[3]).to.beNil()
+
+				-- no start area: nothing is reached
+				local g3 = NW.NewGeodesic(far, function(i) return chain[i] end, nil)
+				expect(g3:Step(10)).to.beTrue()
+				expect(next(g3.dist)).to.beNil()
+			end
+		},
+		{
+			name = "o. the start area is the one that holds the player, not the one whose middle is nearest",
+			func = function()
+				local snap = {
+					n = 2,
+					x0 = {0, 1010}, x1 = {1000, 1030}, y0 = {0, 0}, y1 = {1000, 20},
+					zNW = {0, 0}, zNE = {0, 0}, zSE = {0, 0}, zSW = {0, 0}
+				}
+
+				-- (950, 10): inside the big area 1, though the middle of the small area 2 (1020, 10) is nearer than the middle of 1 (500, 500)
+				expect(NW.Nearest(snap, 950, 10, 0)).to.equal(1)
+				expect(NW.Nearest(snap, 1025, 10, 0)).to.equal(2)
+				expect(NW.Nearest({n = 0, x0 = {}, x1 = {}, y0 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}}, 0, 0, 0)).to.beNil()
+			end
+		},
+		{
+			name = "p. the wire carries each area's path length in 9 bits (511 = none), the start area is 0, and the search is spread over frames like the snapshot",
+			func = function()
+				expect(NW.Quantize(nil)).to.equal(511)
+				expect(NW.Quantize(0)).to.equal(0)
+				expect(NW.Quantize(19.9)).to.equal(0)
+				expect(NW.Quantize(20)).to.equal(1)
+				expect(NW.Quantize(5990)).to.equal(299)
+
+				local timers = captureTimers()
+				captureSends()
+				local written = {}
+				local realWrite = net.WriteUInt
+
+				net.WriteUInt = function(v, bits)
+					if bits == 9 then written[#written + 1] = v end
+
+					return realWrite(v, bits)
+				end
+
+				local n = #navmesh.GetAllNavAreas()
+				NavMeshNG.SliceSeconds = function() return 0 end
+
+				local steps = 0
+				NW.Start({fakePlayer(23, true)})
+				local b = timers[BUILD]
+
+				while NW.IsBuilding() do
+					b.fn()
+					steps = steps + 1
+					if steps > 100000 then error("never finished") end
+				end
+
+				-- reading n areas takes at least n / 64 steps; the search is spread over frames too
+				expect(steps > math.ceil(n / 64) + 10).to.beTrue()
+
+				local ok, err = pcall(runAll, timers, "navmeshng_navwave_send_23")
+				net.WriteUInt = realWrite
+				expect(ok).to.beTrue()
+				expect(err).to.beNil()
+
+				expect(#written).to.equal(n) -- one length an area
+				local lowest, some = 511, false
+
+				for _, v in ipairs(written) do
+					expect(v).to.beBetween(0, 511)
+					if v < lowest then lowest = v end
+					if v ~= 511 then some = true end
+				end
+
+				expect(lowest).to.equal(0) -- the area where the player stands
+				expect(some).to.beTrue()
 			end
 		},
 		{
