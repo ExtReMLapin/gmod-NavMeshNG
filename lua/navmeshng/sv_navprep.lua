@@ -1117,6 +1117,9 @@ local function finish(res, why)
 		NP.last.finishedAt = os.time()
 		if NP.OnGenerated then pcall(NP.OnGenerated, NP.last) end -- NAVNOTE: remembers on disk that a generation happened (a map reload forgets NP.last)
 
+		-- the shockwave: every admin sees the fresh mesh (sv_navwave.lua; also for a mesh restored from the cache). It never breaks a generation.
+		if NavMeshNG.NavWave then pcall(NavMeshNG.NavWave.OnGenerated, res) end
+
 		-- NAVGUI-1: a generation in place of the loaded mesh: the mesh in memory is no longer the engine's
 		if job.replace then NP.MarkReplaced("generator", res.areas) end
 	end

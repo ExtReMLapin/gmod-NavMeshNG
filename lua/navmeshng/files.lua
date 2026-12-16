@@ -55,6 +55,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_navrepair.lua", -- NM-18: the links the map's own navmesh lacks between touching areas, in memory, navmeshng_navrepair
 		"navmeshng/sv_navsliver.lua", -- NM-19: slivers the body does not fit in, ledges as narrow as a railing, steep links, in memory, navmeshng_navsliver / navmeshng_navsteep
 		"navmeshng/sv_navshow.lua", -- the navmesh viewer, server half: reads the live mesh and streams it to the client that asked (navmeshng_navshow, a cheat convar)
+		"navmeshng/sv_navwave.lua", -- the shockwave over a fresh mesh, server half: sends the areas to the admins at the end of a generation (navmeshng_navwave), navmeshng_navwave_now plays it by hand
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},
 }
