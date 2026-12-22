@@ -11,7 +11,7 @@
 --        Order: spawns, nodes, lattice (the engine floods from the first seed first).
 --   NavMeshNG.EngineSeeds.WorldBounds(above) / GridPoints(spacing, maxFloors, keepSkybox) / SkyboxBox()   the lattice box of the loaded map, its seeds
 --        (the 3D skybox left out) and the box of the 3D skybox (engine calls); spec.exclude = boxes whose lattice seeds are dropped
---   NavMeshNG.EngineSeeds.ShellBox(p, trace) -> box, sealed   NAVSKY1: the sealed room around a sky_camera at p, through the toy inside to the sky brush (SkyboxBox() = ShellBox at the camera)
+--   NavMeshNG.EngineSeeds.ShellBox(p, trace, void) -> box, sealed   NAVSKY1: the sealed room around a sky_camera at p, through the toy inside to the sky brush, never past the void (SkyboxBox() = ShellBox at the camera)
 --   NavMeshNG.EngineSeeds.Apply(seeds, nav) -> count   nav.ClearWalkableSeeds() then nav.AddWalkableSeed(Vector, up) for each (nav defaults to navmesh)
 NavMeshNG = NavMeshNG or {}
 
@@ -93,32 +93,67 @@ function ES.Plan(W, spec)
 	return seeds, st
 end
 
+local VOID = 256 -- u of void on a line that end the room: more than the hollow of a toy wall, less than the void between the room and the real map (gm_construct_rainy: 1 000)
+
+local function engineTrace(from, to)
+	return util.TraceLine({start = from, endpos = to, mask = MASK_NPCSOLID_BRUSHONLY, filter = function(e) return e:IsWorld() end})
+end
+
+-- outside of the world: solid for the engine, and in no brush
+local function engineVoid(q)
+	return bit.band(util.PointContents(q), CONTENTS_SOLID) ~= 0 and not engineTrace(q, q + Vector(0, 0, 1)).StartSolid
+end
+
+-- how far from p along v the world ends: the start of the first VOID u of void
+local function worldEnd(p, v, void)
+	local start
+
+	for d = 0, 32768, 32 do
+		if not void(p + v * d) then
+			start = nil
+		elseif not start then
+			start = d
+		elseif d - start >= VOID then
+			return start
+		end
+	end
+
+	return math.huge
+end
+
 -- The box of the 3D skybox: the sealed room around the sky_camera at p, found by six lines from it, each one going THROUGH what is inside the room (the toy's walls, buildings,
--- displacement terrain) to the sky brush (texture TOOLS/TOOLSSKYBOX, or TOOLS/TOOLSNODRAW for a floor) that closes it. NAVSKY1: the first wall of a line is not the room: on gm_construct the first wall was 300 u
+-- displacement terrain) to the sky brush (texture TOOLS/TOOLSSKYBOX) that closes it. NAVSKY1: the first wall of a line is not the room: on gm_construct the first wall was 300 u
 -- from the camera (a toy building) and the room is 30 000 u wide (x -15103..15615, y -15103..15103, z 10367..15231), the toy meshed 30 812 areas outside of that small box.
--- A line that meets no sky brush in 64 hits keeps its first wall that is not a displacement (the box of before). `trace(from, to)` is util.TraceLine's answer (Hit, HitPos, HitSky,
--- HitTexture); the engine one by default. Returns the box {x0, y0, z0, x1, y1, z1}, and `sealed` = all six lines ended on a sky brush; nil when a line meets nothing.
-function ES.ShellBox(p, trace)
-	trace = trace or function(from, to) return util.TraceLine({start = from, endpos = to, mask = MASK_NPCSOLID_BRUSHONLY}) end
+-- A line stops where the world ends (worldEnd): what it would meet after the void is the real map. Without a sky brush before that, the room is closed by a nodraw wall when it is the last one of the
+-- line, and at the bottom by any last floor (d3_breen_01: a painted one) or the first nodraw one (gm_flatgrass: a slab under the toy's displacement ground). A nodraw wall in the way is a hidden
+-- face of a toy building (gm_construct_rainy). Any other line keeps its first wall that is not a displacement, and the room is not sealed.
+-- `trace(from, to)` is util.TraceLine's answer (Hit, HitPos, HitSky, HitTexture), `void(q)` true outside of the world; the engine's by default (the world alone: a fog plane is a brush entity).
+-- Returns the box {x0, y0, z0, x1, y1, z1}, and `sealed` = all six lines ended on a wall that closes the room; nil when a line meets nothing.
+function ES.ShellBox(p, trace, void)
+	void = void or (trace and function() return false end or engineVoid)
+	trace = trace or engineTrace
 
 	local d = {}
 	local sealed = true
 
+	local function isSky(tr) return tr.HitSky or string.find(string.lower(tr.HitTexture or ""), "toolsskybox", 1, true) ~= nil end
+
 	for i, v in ipairs({Vector(-1, 0, 0), Vector(0, -1, 0), Vector(0, 0, -1), Vector(1, 0, 0), Vector(0, 1, 0), Vector(0, 0, 1)}) do
 		local from = p
-		local near, shell
+		local stop = worldEnd(p, v, void)
+		local near, last, shell
 
 		for _ = 1, 64 do
 			local tr = trace(from, p + v * 32768)
 
-			if not tr.Hit then break end
+			if not tr.Hit or (tr.HitPos - p):Dot(v) > stop then break end
 
 			local tex = tr.HitTexture or ""
+			local nodraw = string.lower(tex) == "tools/toolsnodraw"
 
-			-- the sky brush closes the room; so does a nodraw brush under it (gm_flatgrass: the room's floor is a nodraw slab under the toy's displacement ground, the lines to the sides end on TOOLSSKYBOX2D)
-			local low = string.lower(tex)
+			last = (nodraw or i == 3) and tex ~= "**empty**" and tr.HitPos or nil
 
-			if tr.HitSky or string.find(low, "toolsskybox", 1, true) or low == "tools/toolsnodraw" then
+			if isSky(tr) or nodraw and i == 3 then
 				shell = tr.HitPos
 
 				break
@@ -129,6 +164,14 @@ function ES.ShellBox(p, trace)
 			from = tr.HitPos + v * 2
 		end
 
+		-- a sky brush that a brush of the toy runs into has no face for a line that comes out of that brush (d2_coast_01): seen from the void behind it, it has one
+		if not shell and stop < math.huge then
+			local tr = trace(p + v * stop, p)
+
+			if tr.Hit and isSky(tr) then shell = tr.HitPos end
+		end
+
+		shell = shell or last
 		d[i] = shell or near
 
 		if not d[i] then return nil end

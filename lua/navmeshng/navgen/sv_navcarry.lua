@@ -2,16 +2,16 @@
 -- `navmeshng_nav_prepare generate replace` empties the loaded mesh (NG.ToNavMesh: navmesh.Reset) and builds ours from the floor: what a person or the engine put on the old areas that
 -- the floor does not show is lost. Three things can be put back from Lua, because they are tied to a PLACE, not to the shape of an area:
 --   * the place names (SetPlace: "Bridge", "Hall"... the names the CS bots and nav_edit show; the engine's Place directory keeps the names)
---   * the mapper's marks (nav_mark: AVOID, DONT_HIDE, WALK, RUN, STOP, PRECISE, NO_JUMP, STAND, TRANSIENT, NO_HOSTAGES: NavMeshNG.NavParity.MAPPER_BITS). The generator's own bits (CROUCH,
+--   * the mapper's marks (nav_mark: AVOID, DONT_HIDE, WALK, RUN, STOP, STAND, TRANSIENT, NO_HOSTAGES: NC.MAPPER; PRECISE and NO_JUMP, NC.SHARED, only from a mesh that is not ours). The generator's own bits (CROUCH,
 --     JUMP, STAIRS, CLIFF, OBSTACLE_TOP) describe the shape of the OLD area and are not carried: our generator computes its own (navmeshng_navgen_attributes)
 --   * the nav ladders (CNavLadder: its top, bottom, width and wall normal), re-made and joined to our nearest areas; a ladder our own pass already made (sv_navladder.lua,
 --     or the soldier's ladder pass when ours is off) is not made twice
 -- A new area takes the place and the marks of the old area under its centre (inside its XY rectangle, height within NC.Z_TOL). Behind navmeshng_navgen_carry (default 1: it only acts when
 -- OUR mesh replaces a loaded one, so an engine mesh is never touched, and it gives back data the replacement destroyed).
---   NC.Take(areas) -> snap                    the old mesh, plain numbers, BEFORE navmesh.Reset (only areas with a place or a mark, and the ladders)
+--   NC.Take(areas, ours) -> snap              the old mesh (ours: our generator made it), plain numbers, BEFORE navmesh.Reset (only areas with a place or a mark, and the ladders)
 --   NC.Match(snap, x, y, z) -> rec | nil      pure: the old record under a point
---   NC.GiveAreas(snap, areas) -> {places, marks}       SetPlace / AddAttributes on the new areas
---   NC.GiveLadders(snap, opt) -> {made, skipped}    the ladders, after the areas exist and after the ladder pass (opt.have: the ladders it made; nil: read from the mesh, a walk over every area)
+--   NC.GiveAreas(snap, areas) -> {places, marks}, added       SetPlace / AddAttributes on the new areas; added = {[area id] = the NC.SHARED marks it did not have} (NP.SaveCache leaves them out)
+--   NC.GiveLadders(snap, opt) -> {made, skipped, unjoined (made, with no area at one end)}    the ladders, after the areas exist and after the ladder pass (opt.have: the ladders it made; nil: read from the mesh, a walk over every area)
 --   NC.Index(snap)                            pure: builds the bucket grid of the records (NC.Match does it when needed)
 
 NavMeshNG = NavMeshNG or {}
@@ -25,7 +25,8 @@ NC.CELL = 256 -- side of a bucket of the record grid
 NC.Z_TOL = 40 -- a new area's centre must be within this height of the old area's floor
 NC.LADDER_SAME = 48 -- a ladder whose top and bottom are both this near an existing one is the same ladder
 
-local MAPPER = 4 + 8 + 16 + 32 + 64 + 128 + 256 + 512 + 1024 + 2048 -- NavMeshNG.NavParity.MAPPER_BITS (copied: this file may load first)
+NC.MAPPER = 16 + 32 + 64 + 128 + 256 + 512 + 1024 + 2048
+NC.SHARED = 4 + 8 -- PRECISE and NO_JUMP: a mapper sets them, the generator too (NG.ATTR), and nothing tells his from its own on a mesh it made
 
 local function key(cx, cy)
 	return cx * 65536 + cy
@@ -70,13 +71,23 @@ function NC.Match(snap, x, y, z)
 	return best
 end
 
-function NC.Take(areas)
+-- the point of an old area nearest to an end of a ladder: its centre can be a room away
+local function endAt(a, p)
+	if not IsValid(a) then return nil end
+
+	local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
+
+	return Vector(math.Clamp(p.x, nw.x, se.x), math.Clamp(p.y, nw.y, se.y), math.Clamp(p.z, math.min(nw.z, ne.z, se.z, sw.z), math.max(nw.z, ne.z, se.z, sw.z)))
+end
+
+function NC.Take(areas, ours)
+	local mask = ours and NC.MAPPER or NC.MAPPER + NC.SHARED
 	local snap = {areas = {}, ladders = {}}
 	local seen = {}
 
 	for _, a in ipairs(areas) do
 		local place = a:GetPlace() or ""
-		local marks = bit.band(a:GetAttributes() or 0, MAPPER)
+		local marks = bit.band(a:GetAttributes() or 0, mask)
 
 		if place ~= "" or marks ~= 0 then
 			local nw, se = a:GetCorner(0), a:GetCorner(2)
@@ -91,7 +102,7 @@ function NC.Take(areas)
 				seen[id] = true
 				local top, bottom = l:GetTopForwardArea() or l:GetTopLeftArea() or l:GetTopRightArea() or l:GetTopBehindArea(), l:GetBottomArea()
 				snap.ladders[#snap.ladders + 1] = {top = l:GetTop(), bottom = l:GetBottom(), width = l:GetWidth(), normal = l:GetNormal(),
-					topAt = IsValid(top) and top:GetCenter() or nil, bottomAt = IsValid(bottom) and bottom:GetCenter() or nil}
+					topAt = endAt(top, l:GetTop()), bottomAt = endAt(bottom, l:GetBottom())}
 			end
 		end
 	end
@@ -100,9 +111,9 @@ function NC.Take(areas)
 end
 
 function NC.GiveAreas(snap, areas)
-	local r = {places = 0, marks = 0}
+	local r, added = {places = 0, marks = 0}, {}
 
-	if #snap.areas == 0 then return r end
+	if #snap.areas == 0 then return r, added end
 
 	for _, a in ipairs(areas) do
 		if IsValid(a) then
@@ -115,6 +126,13 @@ function NC.GiveAreas(snap, areas)
 					r.places = r.places + 1
 				end
 
+				local shared = bit.band(rec.marks, NC.SHARED)
+
+				if shared ~= 0 then
+					shared = bit.band(shared, bit.bnot(a:GetAttributes()))
+					if shared ~= 0 then added[a:GetID()] = shared end
+				end
+
 				if rec.marks ~= 0 then
 					a:AddAttributes(rec.marks)
 					r.marks = r.marks + 1
@@ -123,7 +141,7 @@ function NC.GiveAreas(snap, areas)
 		end
 	end
 
-	return r
+	return r, added
 end
 
 -- the ladders that exist now
@@ -134,7 +152,7 @@ local function existing()
 		for _, l in ipairs(a:GetLadders() or {}) do
 			if not seen[l:GetID()] then
 				seen[l:GetID()] = true
-				list[#list + 1] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal()}
+				list[#list + 1] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal(), width = l:GetWidth()}
 			end
 		end
 	end
@@ -143,7 +161,7 @@ local function existing()
 end
 
 local function plain(l)
-	return {x = l.top.x, y = l.top.y, nx = l.normal.x, ny = l.normal.y, bottom = {l.bottom.x, l.bottom.y, l.bottom.z}, top = {l.top.x, l.top.y, l.top.z}}
+	return {x = l.top.x, y = l.top.y, width = l.width, nx = l.normal.x, ny = l.normal.y, bottom = {l.bottom.x, l.bottom.y, l.bottom.z}, top = {l.top.x, l.top.y, l.top.z}}
 end
 
 -- pure: is ladder `l` already among `have`: both ends near, or (with the normals) the same wall over the same heights: the engine and our pass do not end a ladder at the same height
@@ -156,8 +174,11 @@ function NC.SameLadder(l, have)
 	return false
 end
 
-local function nearest(pos)
-	return pos and navmesh.GetNearestNavArea(pos, false, 200, false, false) or nil
+-- our area at an end: where the old one was, else beside the ladder
+local function areaAt(old, beside)
+	local NL = NavMeshNG.Require("NavLadder")
+
+	return old and NL.AreaAt(old:Unpack()) or NL.AreaAt(beside:Unpack())
 end
 
 function NC.GiveLadders(snap, opt)
@@ -172,27 +193,21 @@ function NC.GiveLadders(snap, opt)
 		if NC.SameLadder(l, have) then
 			r.skipped = r.skipped + 1
 		else
-			local lad = NavMeshNG.Require("NavLadder").Create(l.top, l.bottom, l.width, l.normal)
+			local over = l.top - l.normal * 24
+			local top, bottom = areaAt(l.topAt, over), areaAt(l.bottomAt, l.bottom + l.normal * 24)
+
+			if top == bottom then top = nil end -- one floor at both ends: that is no way up
+
+			-- one that no area holds would stay in the engine, and in the file, for ever
+			local lad = (top or bottom) and NavMeshNG.Require("NavLadder").Create(l.top, l.bottom, l.width, l.normal)
 
 			if lad then
 				r.made = r.made + 1
-				have[#have + 1] = {top = l.top, bottom = l.bottom, normal = l.normal}
-				local top = nearest(l.topAt or (l.top - l.normal * 24))
-				local bottom = nearest(l.bottomAt or (l.bottom + l.normal * 24))
+				have[#have + 1] = {top = l.top, bottom = l.bottom, normal = l.normal, width = l.width}
+				NavMeshNG.Require("NavLadder").Join(lad, bottom, top)
 
-				if IsValid(top) then
-					lad:SetTopForwardArea(top)
-					lad:ConnectTo(top)
-					top:ConnectTo(lad)
-				end
-
-				if IsValid(bottom) then
-					lad:SetBottomArea(bottom)
-					lad:ConnectTo(bottom)
-					bottom:ConnectTo(lad)
-				end
-
-				if not (IsValid(top) and IsValid(bottom)) then r.unjoined = r.unjoined + 1 end
+				if top then NavMeshNG.Bridge.LadderLanding(lad:GetID(), top:GetClosestPointOnArea(over)) end
+				if not (top and bottom) then r.unjoined = r.unjoined + 1 end
 			end
 		end
 

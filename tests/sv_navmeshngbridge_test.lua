@@ -13,8 +13,8 @@ local CVARS = {
 	navfallback_jumps = "gsol_navfallback_jumps"
 }
 
--- the modules of the soldier the bridge asks for (GSOL.<Name> = ... in the soldier addon; all nine exist there)
-local MODULES = {"Brain", "Ladder", "CoverGeo", "PlaceMemory", "NavObstacle", "NavProps", "NavBad", "NavVis", "NavFallback"}
+-- the modules of the soldier the bridge asks for (GSOL.<Name> = ... in the soldier addon; all eight exist there). Not NavProps: what a wall of the mesh is, this addon decides alone (sv_navobstacle_test.lua)
+local MODULES = {"Brain", "Ladder", "CoverGeo", "PlaceMemory", "NavObstacle", "NavBad", "NavVis", "NavFallback"}
 
 local saved
 
@@ -186,7 +186,7 @@ return ({
 			end
 		},
 		{
-			name = "the modules the bridge asks the host for are the nine of the soldier (Brain, Ladder, CoverGeo, PlaceMemory, NavObstacle, NavProps, NavBad, NavVis, NavFallback)",
+			name = "the modules the bridge asks the host for are the eight of the soldier (Brain, Ladder, CoverGeo, PlaceMemory, NavObstacle, NavBad, NavVis, NavFallback)",
 			func = function()
 				local host = fakeHost()
 				NavMeshNG.Host = host
@@ -234,7 +234,6 @@ return ({
 				expect(B.SetJumpEdges({}, 0)).to.beFalse()
 				expect(B.AddHidingSpots({})).to.equal(0)
 				expect(B.Fallback().NavUnreadable()).to.beFalse()
-				expect(B.Fallback().ParseAin()).to.equal(nil)
 
 				local ok = B.Fallback().RetryRead()
 

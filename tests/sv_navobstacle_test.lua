@@ -151,7 +151,50 @@ return ({
 			end
 		},
 		{
-			name = "the bridge: this addon's rule without the soldier addon, the soldier's when he is there",
+			name = "a breakable that something carries: a wall like any other when the carrier stays where it is (a frame that is a fixed prop or a func_brush), and still glass there; what its carrier is when that one moves or is locked",
+			func = function()
+				local pane = function(parent) return NO.KindOf(fake("func_breakable", {parent = parent})) end
+				expect(pane(fake("prop_dynamic"))).to.equal("glass")
+				expect(pane(fake("func_brush"))).to.equal("glass")
+				expect(NO.KindOf(fake("func_breakable", {name = "w", parent = fake("prop_dynamic")}))).to.equal("breakable")
+				expect(NO.KindOf(fake("func_brush", {parent = fake("prop_dynamic")}))).to.equal("fixed")
+				expect(pane(fake("prop_dynamic", {parent = fake("func_door")}))).to.equal(nil)
+				expect(pane(fake("func_door"))).to.equal(nil)
+				expect(pane(fake("func_door", {locked = true}))).to.equal("locked")
+			end
+		},
+		{
+			name = "a func_physbox is a wall when the mapper froze it, never when a player did, when it moves or when a script made it",
+			func = function()
+				for _, class in ipairs({"func_physbox", "func_physbox_multiplayer"}) do
+					expect(NO.IsFixed(fake(class, {motion = false, flags = 32768}))).to.beTrue()
+					expect(NO.IsFixed(fake(class, {motion = false}))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {motion = false, flags = 8}))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {flags = 32768}))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {motion = false, flags = 32768, map = false}))).to.beFalse()
+				end
+			end
+		},
+		{
+			name = "the sliver pass sees what the generation saw: with navmeshng_navgen_entities 0 (the brushes alone) a fixed prop is not in its way",
+			func = function()
+				local c = GetConVar("navmeshng_navgen_entities")
+				local was = c:GetString()
+				undo[#undo + 1] = function() c:SetString(was) end
+				local at = sky()
+				local z = at.z - 45
+				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				stub(FindMetaTable("Entity"), "CreatedByMap", function() return true end)
+
+				for mode, free in pairs({[0] = true, [1] = false, [2] = false}) do
+					c:SetString(tostring(mode))
+					expect(mode .. tostring(NG.TraceWorld({entities = mode}).fits(at.x, at.y, z))).to.equal(mode .. tostring(free))
+					expect(mode .. tostring(NavMeshNG.NavSliver.State.World().fits(at.x, at.y, z, 12))).to.equal(mode .. tostring(free))
+				end
+			end
+		},
+		{
+			name = "the bridge: this addon's rule decides, with the soldier addon or without it (the saved mesh and the cache are the same file for both)",
 			func = function()
 				expect(B.ObstacleKind(fake("func_wall"))).to.equal("fixed")
 				expect(B.ObstacleKind(fake("func_door"))).to.equal(nil)
@@ -160,11 +203,8 @@ return ({
 
 				local modules = {NavObstacle = {KindOf = function() return "his" end}, NavProps = {IsFixed = function() return true end}}
 				NavMeshNG.Host = {Module = function(name) return modules[name] end}
-				expect(B.ObstacleKind(fake("func_door"))).to.equal("his")
-				expect(B.PropFixed(fake("prop_physics"))).to.beTrue()
-
-				-- a host without these modules: ours
-				modules = {}
+				expect(B.ObstacleKind(fake("func_door"))).to.equal(nil)
+				expect(B.PropFixed(fake("prop_physics"))).to.beFalse()
 				expect(B.ObstacleKind(fake("func_wall"))).to.equal("fixed")
 				expect(B.PropFixed(fake("prop_dynamic"))).to.beTrue()
 			end
@@ -231,7 +271,7 @@ return ({
 		{
 			name = "a cache made before this rule is built again (GEN_VERSION moved)",
 			func = function()
-				expect(NavMeshNG.NavPrep.GEN_VERSION >= 14).to.beTrue()
+				expect(NavMeshNG.NavPrep.GEN_VERSION >= 15).to.beTrue()
 			end
 		}
 	}

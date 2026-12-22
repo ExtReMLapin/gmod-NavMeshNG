@@ -7,12 +7,13 @@
 -- areas) and a file written by navmesh.Save(): both end exactly at the last byte.
 --
 --   NR.Parse(data) -> mesh | nil, reason     {version, subVersion, bspSize, analyzed, places = {name...}, areas = {...}, ladders = {...}}
---       an area: {id, attr, nw = {x,y,z}, se = {x,y,z}, neZ, swZ, out = {ids it leads to}, spots = {{x,y,z,flags}...}, place (id, 0 = none), ladders = {ids}}
+--       an area: {id, attr, nw = {x,y,z}, se = {x,y,z}, neZ, swZ, out = {ids it leads to}, side = {the side of each: 0 -y, 1 +x, 2 +y, 3 -x}, spots = {{x,y,z,flags}...}, place (id, 0 = none), ladders = {ids}}
 --       a ladder: {id, width, top = {x,y,z}, bottom = {x,y,z}, length, dir, slots = {topForward, topLeft, topRight, topBehind, bottom}}
---   NR.Rebuild(mesh, opt) -> {areas, links, ladders, spots, failed, unlinked}  navmesh.Reset() first; `unlinked` = links ConnectTo did not make; visibility, encounter paths are not in the
+--   NR.Rebuild(mesh, opt) -> {areas, links, ladders, spots, failed, unlinked}  navmesh.Reset() first; each link on its side (NG.Reconnect); `unlinked` = links the engine did not make; visibility, encounter paths are not in the
 --                                                                  file's data we can set (see NR.LOST). The blocked marks are asked of the engine at the end (console command nav_update_blocked, one frame
 --                                                                  later; opt.keepBlocked = true: not asked)
 --   NR.Counts(mesh) -> {areas, links, ladders, spots}
+--   NR.Attributes(data, yield) -> {[area id] = attributes} | nil, reason     no area is kept; yield() every 64 areas
 --   NR.Header(data) -> {version, subVersion, bspSize, analyzed, places, areas (the count)} | nil, reason     NAVGMA1: the header only, no area is parsed
 --
 -- Not read back into the mesh (the Lua API cannot set them): the visibility data of version 16, the encounter paths (older versions), the light
@@ -135,11 +136,11 @@ local function parseArea(r, version)
 	a.nw = {r.f32(), r.f32(), r.f32()}
 	a.se = {r.f32(), r.f32(), r.f32()}
 	a.neZ, a.swZ = r.f32(), r.f32()
-	a.out = {}
+	a.out, a.side = {}, {}
 
-	for _ = 0, 3 do
+	for d = 0, 3 do
 		for _ = 1, r.u32() do
-			a.out[#a.out + 1] = r.u32()
+			a.out[#a.out + 1], a.side[#a.side + 1] = r.u32(), d
 		end
 	end
 
@@ -246,6 +247,26 @@ function NR.Header(data)
 	return res
 end
 
+function NR.Attributes(data, yield)
+	local out = {}
+
+	local ok, why = pcall(function()
+		local r = reader(data)
+		local version = parseHeader(r).version
+
+		for i = 1, r.u32() do
+			local a = parseArea(r, version)
+			out[a.id] = a.attr
+
+			if yield and i % 64 == 0 then yield() end
+		end
+	end)
+
+	if not ok then return nil, tostring(why) end
+
+	return out
+end
+
 function NR.Counts(mesh)
 	local c = {areas = #mesh.areas, ladders = #mesh.ladders, links = 0, spots = 0}
 
@@ -269,9 +290,9 @@ end
 -- opt.yield: called every few hundred areas (a job passes job.step); opt.noLadders; opt.waitFrame + opt.fitGrid: the old mesh goes and the engine's grid is sized as in NG.ClearMesh (sv_navgen.lua)
 function NR.Rebuild(mesh, opt)
 	opt = opt or {}
-	local NG = opt.waitFrame and NavMeshNG.Require("NavGen")
+	local NG = NavMeshNG.Require("NavGen")
 
-	if NG then
+	if opt.waitFrame then
 		local add = NG.NewExtent()
 
 		for _, r in ipairs(mesh.areas) do
@@ -286,7 +307,7 @@ function NR.Rebuild(mesh, opt)
 
 	NavMeshNG.Bridge.Changed("navread rebuild") -- roomkey1 (B9): this path reset no cache at all before
 	local res = {areas = 0, links = 0, ladders = 0, spots = 0, failed = 0, unlinked = 0}
-	local byId = {}
+	local byId, box = {}, {}
 
 	for i, r in ipairs(mesh.areas) do
 		local a = navmesh.CreateNavArea(vec(r.nw), vec(r.se))
@@ -311,6 +332,7 @@ function NR.Rebuild(mesh, opt)
 			end
 
 			byId[r.id] = a
+			box[r.id] = {r.nw[1], r.nw[2], r.se[1], r.se[2], r.nw[3], r.neZ, r.se[3], r.swZ}
 			res.areas = res.areas + 1
 		else
 			res.failed = res.failed + 1
@@ -325,11 +347,11 @@ function NR.Rebuild(mesh, opt)
 		local a = byId[r.id]
 
 		if a then
-			for _, id in ipairs(r.out) do
+			for k, id in ipairs(r.out) do
 				if byId[id] then
-					a:ConnectTo(byId[id])
+					NG.Reconnect(a, byId[id], r.side and r.side[k], box[r.id], box[id])
 
-					-- the engine refuses a few links that only touch at a corner (gm_construct: 2 of 11 446): counted, not hidden
+					-- a link the engine refuses is counted, not hidden (ConnectTo alone refused those between areas that only touch at a corner, gm_construct: 2 of 11 446)
 					if a:IsConnected(byId[id]) then
 						res.links = res.links + 1
 					else
@@ -348,7 +370,7 @@ function NR.Rebuild(mesh, opt)
 
 	for _, l in ipairs(mesh.ladders) do
 		local n = DIR_NORMAL[l.dir] or DIR_NORMAL[0]
-		local lad = navmesh.CreateNavLadder(vec(l.top), vec(l.bottom), l.width, Vector(n[1], n[2], n[3]), 0)
+		local lad = NavMeshNG.Require("NavLadder").Create(vec(l.top), vec(l.bottom), l.width, Vector(n[1], n[2], n[3]))
 
 		if lad then
 			ladderById[l.id] = lad
@@ -358,10 +380,7 @@ function NR.Rebuild(mesh, opt)
 			for k, setter in ipairs(setters) do
 				local area = byId[l.slots[k]]
 
-				if area then
-					lad[setter](lad, area)
-					lad:ConnectTo(area)
-				end
+				if area then lad[setter](lad, area) end -- not lad:ConnectTo(area): the engine then chooses the slot itself, by the side the area is on
 			end
 		end
 	end

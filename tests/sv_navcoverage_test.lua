@@ -203,6 +203,39 @@ return ({
 			end
 		},
 		{
+			name = "T10 EdgeReach: along a brink the body stands beside the line of the area; a side goes no further where that line has no floor",
+			func = function()
+				-- the floor starts at y = 5 up to x = 100, at the wall after it: the cells of the row y = 0 hold the body at y = 6.5 there, on their centre further on
+				local W = world(ring(0, -60, 260, 104), nil, {{-100, -100, 100, 5}})
+				local G = NG.Sample(W, {{180, 52, 0}}, {cell = 26, nudge = true})
+				local R = NG.Rectangles(G, {})
+				local L = NG.Links(G, R, {})
+				local nudged, bad = 0, {}
+
+				for c = 1, G.count do nudged = nudged + (G.oy[c] and 1 or 0) end
+
+				expect(nudged).to.beGreaterThan(0)
+				NG.EdgeReach(W, G, R, L, {})
+
+				for i = 1, R.count do
+					for d = 1, 4 do
+						local e = R.rch[(i - 1) * 4 + d]
+
+						for c = 1, e and G.count or 0 do
+							local out = ({R.x1[i], R.x0[i], R.y1[i], R.y0[i]})[d]
+
+							if R.id[c] == i and (d <= 2 and G.ix[c] or G.iy[c]) == out then
+								local x, y = (G.ix[c] + ({1, -1, 0, 0})[d] * e) * 26, (G.iy[c] + ({0, 0, 1, -1})[d] * e) * 26
+								if W.floor(x, y, 0) == nil then bad[#bad + 1] = x .. " " .. y end
+							end
+						end
+					end
+				end
+
+				expect(#bad .. ": " .. tostring(bad[1])).to.equal("0: nil")
+			end
+		},
+		{
 			name = "NM-15 EdgeReach: a side over a drop, and a side with a cell beyond it (a partial neighbour), are left where they were",
 			func = function()
 				-- a pad 0..130 x 0..104 at 0 inside a room whose floor beyond x = 130 is a hole (a drop): the east side of the pad must not reach over the void

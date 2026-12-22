@@ -4,9 +4,12 @@
 -- A ladder is used twice in a build: BEFORE the areas, its two ends (the foot, the landing at the top) are seeds and a link of the generator (NG.LadderLinks), so a roof only a ladder reaches is meshed and
 -- kept; AFTER, the nav ladder is created and joined both ways to the area at each end. A ladder with no area at one end is not made: no path could use it.
 -- All the reading goes through the generator's world seam W (NG.TraceWorld; floor, below, fits, sweep), so the tests run it on made-up worlds.
---   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, x, y (on the wall), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points
+--   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, x, y (on the wall), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points;
+--                                         an inclined one: x, y, sx, sy are those of its upper end, bx, by its wall at the lower end
 --   NL.Make(list, opt) -> stats           the nav ladders, on the areas in memory: {made, same, unjoined, oneWay, ladders}; opt.have = ladders that are there already
 --   NL.Create(top, bottom, width, normal) -> CNavLadder    joined to nothing
+--   NL.Join(ladder, low, high)            joins it both ways to its two areas (either may be nil)
+--   NL.AreaAt(x, y, z) -> CNavArea | nil  the area an end is joined to
 --   NL.Same(a, b)                         pure: the same ladder?
 --   NL.Wanted()                           the switch navmeshng_navgen_ladders
 
@@ -21,8 +24,13 @@ NL.STAND = 18 -- u: the climber's centre in front of a ladder brush
 NL.FOOT_DROP = 64 -- a ladder may begin this high over the floor: a player reaches it with a jump
 NL.MIN_RISE = 24 -- less than this between the two floors is a step, not a ladder
 NL.DISMOUNT_REACH = 100 -- an info_ladder_dismount this near the top of the line is one of this ladder
+NL.DISMOUNT_EDGE = 16 -- half a player: one whose centre is this far past the edge of a floor rests on that floor
+NL.DISMOUNT_DROP = 48 -- a floor farther than this under a dismount comes after the floors behind and beside the ladder
 NL.WALL_REACH = 80 -- the wall behind the line of a func_useableladder is looked for this far
-NL.SAME = 48 -- two ladders this near (seen from above), over the same heights, are one
+NL.WALL_FAR = 48 -- a wall farther than this from the line is not what the ladder hangs on: it stands free
+NL.CORNER = 12 -- in a corner the ladder may hang on a wall this much farther than the nearest one
+NL.SAME = 48 -- two ladders this near (seen from above), side by side by less than their width, over the same heights, are one
+NL.LINE = 32 -- a ladder brush this near the line of a func_useableladder is that ladder, whatever side is climbed
 NL.AREA_REACH = 40 -- an end is joined to an area this near it (seen from above)
 NL.AREA_Z = 30 -- and within this height
 
@@ -35,21 +43,36 @@ function NL.Wanted()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
--- Candidates: {kind, x, y (the wall), sx, sy (the climber), nx, ny, z0, z1 (the ends of the ladder), width}
+-- Candidates: {kind, x, y (the wall), sx, sy (the climber), nx, ny, z0, z1 (the ends of the ladder), width}; an inclined one: bx, by (the wall) and fx, fy (the climber) at its lower end;
+-- sides = {{nx, ny, x, y, bx, by}...}: the walls it may hang on, the nearest first; free: it hangs on none, its side is a guess until its landing is known
 
--- the nearest wall around the middle of a line: the direction from it to the climber and its distance (the order of the entity's local axes does not tell the side)
-local function findWall(mid)
-	local best, bestDist
+-- the walls around the middle of the line a (top) -> b (the order of the entity's local axes does not tell the side): {n (from the wall to the climber), dist, near}, the nearest first.
+-- near: the least distance at any height: the wall may come forward lower down, and the engine cuts a nav ladder where it is in a solid
+local function findWalls(a, b)
+	local list = {}
 
 	for _, d in ipairs({Vector(1, 0, 0), Vector(-1, 0, 0), Vector(0, 1, 0), Vector(0, -1, 0)}) do
-		local tr = util.TraceLine({start = mid, endpos = mid + d * NL.WALL_REACH, mask = MASK_SOLID_BRUSHONLY})
+		local function distAt(t)
+			local p = b + (a - b) * t
+			local tr = util.TraceLine({start = p, endpos = p + d * NL.WALL_REACH, mask = MASK_SOLID_BRUSHONLY})
 
-		if tr.Hit and not tr.StartSolid and (not bestDist or tr.Fraction * NL.WALL_REACH < bestDist) then
-			best, bestDist = -d, tr.Fraction * NL.WALL_REACH
+			return tr.Hit and not tr.StartSolid and tr.Fraction * NL.WALL_REACH or nil
+		end
+
+		local dist = distAt(0.5)
+
+		if dist then
+			local wall = {n = -d, dist = dist, near = dist}
+
+			for _, t in ipairs({0.05, 0.2, 0.35, 0.65, 0.8, 0.95}) do wall.near = min(wall.near, distAt(t) or dist) end
+
+			list[#list + 1] = wall
 		end
 	end
 
-	return best, bestDist
+	table.sort(list, function(u, v) return u.dist < v.dist end)
+
+	return list
 end
 
 local function cardinal(v)
@@ -70,13 +93,24 @@ function NL.FromEntity(ent)
 
 	if a.z < b.z then a, b = b, a end
 
-	local n, dist = findWall((a + b) / 2)
+	local walls = findWalls(a, b)
 
-	if not n then n, dist = cardinal(ent:LocalToWorld(Vector(0, -1, 0)) - ent:GetPos()), NL.STAND end
+	local free = not walls[1] or walls[1].near > NL.WALL_FAR
 
-	local mins, maxs = ent:OBBMins(), ent:OBBMaxs()
+	if not walls[1] then walls[1] = {n = cardinal(ent:LocalToWorld(Vector(0, -1, 0)) - ent:GetPos()), dist = NL.STAND, near = NL.STAND} end
 
-	return {kind = "entity", x = a.x - n.x * dist, y = a.y - n.y * dist, sx = a.x, sy = a.y, nx = n.x, ny = n.y, z0 = b.z, z1 = a.z, width = max(maxs.x - mins.x, 16)}
+	local sides = {}
+
+	for _, w in ipairs(walls) do
+		if w.dist <= walls[1].dist + NL.CORNER then
+			local n, d = w.n, free and NL.STAND or w.near - 1
+			sides[#sides + 1] = {nx = n.x, ny = n.y, x = a.x - n.x * d, y = a.y - n.y * d, bx = b.x - n.x * d, by = b.y - n.y * d}
+		end
+	end
+
+	local s, mins, maxs = sides[1], ent:OBBMins(), ent:OBBMaxs()
+
+	return {kind = "entity", x = s.x, y = s.y, bx = s.bx, by = s.by, sx = a.x, sy = a.y, fx = b.x, fy = b.y, nx = s.nx, ny = s.ny, z0 = b.z, z1 = a.z, width = max(maxs.x - mins.x - abs(a.x - b.x), 16), sides = sides, free = free}
 end
 
 -- pure: the pieces of one ladder (boxes that touch, on the same face) become one box
@@ -150,22 +184,22 @@ end
 -- the floor under the climber, seen from the middle of the ladder (a brush may be sunk in the floor)
 local function footOf(W, c)
 	for d = 0, 20, 10 do
-		local x, y = c.sx + c.nx * d, c.sy + c.ny * d
+		local x, y = (c.fx or c.sx) + c.nx * d, (c.fy or c.sy) + c.ny * d
 		local z, walkable = W.below(x, y, (c.z0 + c.z1) / 2)
 
 		if z and walkable and z >= c.z0 - NL.FOOT_DROP and stands(W, x, y, z) then return {x, y, z} end
 	end
 end
 
--- where the climber steps off: a dismount of the map beyond the wall, another one, then the floor behind the wall, beside the ladder, behind the climber (a hatch)
+-- where the climber steps off: a dismount of the map beyond the wall, another one, then the floor behind the wall, beside the ladder, behind the climber (a hatch), what a body at a dismount rests on
 local function landingOf(W, c, foot, dismounts)
-	local function land(x, y)
-		local z = W.floor(x, y, c.z1 + 4)
+	local function land(x, y, zHint, carried)
+		local z = W.floor(x, y, zHint or c.z1 + 4)
 
 		if not z or z - foot[3] < NL.MIN_RISE or not stands(W, x, y, z) then return nil end
 
 		-- the way over: level with that floor, or over the end of the ladder that goes on above it
-		if passes(W, c.sx, c.sy, z, x, y, z) or (c.z1 > z and passes(W, c.sx, c.sy, c.z1, x, y, c.z1)) then return {x, y, z} end
+		if carried or passes(W, c.sx, c.sy, z, x, y, z) or (c.z1 > z and passes(W, c.sx, c.sy, c.z1, x, y, c.z1)) then return {x, y, z} end
 	end
 
 	local near = {}
@@ -174,15 +208,17 @@ local function landingOf(W, c, foot, dismounts)
 		local d = ((p[1] - c.sx) ^ 2 + (p[2] - c.sy) ^ 2 + (p[3] - c.z1) ^ 2) ^ 0.5
 		local beyond = (p[1] - c.x) * c.nx + (p[2] - c.y) * c.ny < 0
 
-		if d < NL.DISMOUNT_REACH then near[#near + 1] = {p, d + (beyond and 0 or NL.DISMOUNT_REACH)} end
+		-- the height counts twice: a dismount part of the way up is not the top
+		if d < NL.DISMOUNT_REACH then near[#near + 1] = {p, d + abs(p[3] - c.z1) + (beyond and 0 or NL.DISMOUNT_REACH)} end
 	end
 
 	table.sort(near, function(a, b) return a[2] < b[2] end)
 
 	for _, e in ipairs(near) do
-		local p = land(e[1][1], e[1][2])
+		local p = land(e[1][1], e[1][2], e[1][3]) or land(e[1][1], e[1][2]) -- it may be over or under the end of the line
 
-		if p then return p end
+		-- a floor far under the dismount is not where the game puts the player: the body rests on the rim over it (gm_fork, -14848 9312: a ledge 64 u under)
+		if p and p[3] >= e[1][3] - NL.DISMOUNT_DROP then return p end
 	end
 
 	-- behind the wall, then between the wall and the climber (a ledge that comes out of it, 20 u or more from him: nearer, it is the edge of a thin fence)
@@ -209,10 +245,41 @@ local function landingOf(W, c, foot, dismounts)
 
 		if p then return p end
 	end
+
+	-- the floor a body at the dismount rests on: the highest under it, a step less at most. The dismount may be over or under the end of the line, its centre past the edge of a small ledge
+	local function rest(p, carried)
+		local points, high = {}, nil
+
+		for _, r in ipairs({0, NL.DISMOUNT_EDGE / 2, NL.DISMOUNT_EDGE}) do
+			for a = 0, r > 0 and 7 or 0 do
+				local dx, dy = math.Round(math.cos(a * math.pi / 4)) * r, math.Round(math.sin(a * math.pi / 4)) * r
+				local z = W.floor(p[1] + dx, p[2] + dy, p[3])
+
+				if z then
+					points[#points + 1] = {p[1] + dx, p[2] + dy, z}
+					high = max(high or z, z)
+				end
+			end
+		end
+
+		for _, q in ipairs(points) do
+			local l = q[3] >= high - 18 and land(q[1], q[2], q[3], carried)
+
+			if l then return l end
+		end
+	end
+
+	-- last, a place that only the game goes to: it moves a player to a dismount without collision, over the rail or the end of the ladder's own model (gm_adit, 4123 -3624 8)
+	for _, carried in ipairs({false, true}) do
+		for _, e in ipairs(near) do
+			local p = rest(e[1], carried)
+
+			if p then return p end
+		end
+	end
 end
 
--- the ladder of a candidate, or nil and why
-function NL.Ends(W, c, dismounts)
+local function endsOf(W, c, dismounts)
 	local foot = footOf(W, c)
 
 	if not foot then return nil, "no floor at the foot" end
@@ -224,17 +291,62 @@ function NL.Ends(W, c, dismounts)
 	-- a brush does not say which side is climbed: the one where a body goes up
 	if c.strict and not passes(W, c.sx, c.sy, foot[3], c.sx, c.sy, top[3]) then return nil, "no room to climb" end
 
-	return {kind = c.kind, x = c.x, y = c.y, nx = c.nx, ny = c.ny, width = c.width, sx = c.sx, sy = c.sy, bottom = foot, top = top}
+	return {kind = c.kind, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = c.sx, sy = c.sy, bottom = foot, top = top}
 end
 
--- pure: near seen from above, over the same heights (half of the shorter one), facing the same way
-function NL.Same(a, b, anySide)
-	if (a.x - b.x) ^ 2 + (a.y - b.y) ^ 2 > NL.SAME ^ 2 then return false end
-	if not anySide and a.nx * b.nx + a.ny * b.ny < 0.5 then return false end
+-- the ladder of a candidate, or nil and why. One that stands free faces away from its landing. In a corner: the wall the landing is behind (of two, the one whose landing is nearer the height of the upper end), else the nearest one
+function NL.Ends(W, c, dismounts)
+	if c.free then
+		local l, w = endsOf(W, c, dismounts)
 
+		if l then
+			local n = cardinal(Vector(c.sx - l.top[1], c.sy - l.top[2], 0))
+			l.nx, l.ny, l.x, l.y, l.bx, l.by = n.x, n.y, c.sx - n.x * NL.STAND, c.sy - n.y * NL.STAND, c.fx - n.x * NL.STAND, c.fy - n.y * NL.STAND
+		end
+
+		return l, w
+	end
+
+	if not c.sides or #c.sides < 2 then return endsOf(W, c, dismounts) end
+
+	local first, best, bestDz, why
+
+	for _, s in ipairs(c.sides) do
+		local l, w = endsOf(W, setmetatable(s, {__index = c}), dismounts)
+		why = why or w
+		first = first or l
+
+		if l and (l.top[1] - l.x) * l.nx + (l.top[2] - l.y) * l.ny < 0 then
+			local dz = abs(l.top[3] - c.z1)
+
+			if not best or dz < bestDz then best, bestDz = l, dz end
+		end
+	end
+
+	return best or first, why
+end
+
+-- over the same heights (half of the shorter one)
+local function level(a, b)
 	local a0, a1, b0, b1 = a.bottom[3], a.top[3], b.bottom[3], b.top[3]
 
 	return min(a1, b1) - max(a0, b0) >= min(a1 - a0, b1 - b0) / 2
+end
+
+-- pure: near seen from above, not side by side, over the same heights, facing the same way
+function NL.Same(a, b)
+	local dx, dy = a.x - b.x, a.y - b.y
+
+	if dx ^ 2 + dy ^ 2 > NL.SAME ^ 2 or a.nx * b.nx + a.ny * b.ny < 0.5 then return false end
+
+	return abs(dx * a.ny - dy * a.nx) < ((a.width or 32) + (b.width or 32)) / 2 and level(a, b)
+end
+
+-- pure: is the ladder l of the brush box b the func_useableladder e: its line runs in front of that brush
+local function onLine(b, l, e)
+	local dx, dy = max(b[1] - e.sx, e.sx - b[4], 0), max(b[2] - e.sy, e.sy - b[5], 0)
+
+	return dx ^ 2 + dy ^ 2 <= NL.LINE ^ 2 and level(l, e)
 end
 
 -- the ladders of the loaded map. opt.entities (candidates), opt.boxes, opt.dismounts ({x, y, z}) replace the map's (tests); opt.yield hands the frame back
@@ -296,7 +408,7 @@ function NL.Find(W, opt)
 		local same = false
 
 		for i = 1, l and #list or 0 do
-			if NL.Same(l, list[i], i <= fromEntities) then same = true break end
+			if NL.Same(l, list[i]) or i <= fromEntities and onLine(b, l, list[i]) then same = true break end
 		end
 
 		if same then
@@ -321,7 +433,7 @@ end
 local ENDS = {"GetBottomArea", "GetTopForwardArea", "GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}
 
 -- navmesh.CreateNavLadder joins the ladder by itself to the nearest area, however far (measured on gm_construct: 3 600 u away, on another floor): those joins are taken off
-function NL.Create(top, bottom, width, normal)
+local function createAlone(top, bottom, width, normal)
 	local lad = navmesh.CreateNavLadder(top, bottom, width, normal, 0)
 
 	if not lad then return nil end
@@ -347,9 +459,27 @@ function NL.Create(top, bottom, width, normal)
 	return lad
 end
 
--- the area whose floor is at the point p, or nil
-local function areaAt(p)
-	local at = Vector(p[1], p[2], p[3])
+-- The engine moves each end to the first height where 32 u are free in front of the ladder. On the very face of a ladder brush none is (the line starts in the brush): the nav ladder had no height at all
+-- (measured on gm_construct: 0 u of 80; whole at 0.03 u from the face). A ladder that is cut is made again 1 u out of the wall.
+function NL.Create(top, bottom, width, normal)
+	local lad = createAlone(top, bottom, width, normal)
+
+	if lad and lad:GetLength() < top:Distance(bottom) - 1 then
+		local out = createAlone(top + normal, bottom + normal, width, normal)
+
+		if out and out:GetLength() > lad:GetLength() then lad, out = out, lad end
+		if out then out:Remove() end
+	end
+
+	-- the engine numbers the ladders again after a reset: what the soldier knew of the old one with this number is not of this one
+	if lad then NavMeshNG.Bridge.LadderLanding(lad:GetID(), nil) end
+
+	return lad
+end
+
+-- the area whose floor is at the point, or nil
+function NL.AreaAt(x, y, z)
+	local at = Vector(x, y, z)
 	local reach = Vector(NL.AREA_REACH, NL.AREA_REACH, NL.AREA_Z)
 	local best, bestD
 
@@ -361,6 +491,19 @@ local function areaAt(p)
 	end
 
 	return best
+end
+
+-- not ladder:ConnectTo(area): the engine then chooses the slot itself, by the side the area is on
+function NL.Join(lad, low, high)
+	if low then
+		lad:SetBottomArea(low)
+		low:ConnectTo(lad)
+	end
+
+	if high then
+		lad:SetTopForwardArea(high) -- the slot every path search follows, wherever the floor is around the top
+		high:ConnectTo(lad)
+	end
 end
 
 local function has(list, lad)
@@ -384,20 +527,17 @@ function NL.Make(list, opt)
 
 		local low, high
 
-		if not same then low, high = areaAt(l.bottom), areaAt(l.top) end
+		if not same then low, high = NL.AreaAt(unpack(l.bottom)), NL.AreaAt(unpack(l.top)) end
 
 		if same then
 			st.same = st.same + 1
 		elseif not low or not high or low == high then
 			st.unjoined = st.unjoined + 1
 		else
-			local lad = NL.Create(Vector(l.x, l.y, l.top[3]), Vector(l.x, l.y, l.bottom[3]), l.width, Vector(l.nx, l.ny, 0))
+			local lad = NL.Create(Vector(l.x, l.y, l.top[3]), Vector(l.bx or l.x, l.by or l.y, l.bottom[3]), l.width, Vector(l.nx, l.ny, 0))
 
 			if lad then
-				lad:SetBottomArea(low)
-				lad:SetTopForwardArea(high) -- the slot every path search follows, wherever the floor is around the top
-				low:ConnectTo(lad)
-				high:ConnectTo(lad)
+				NL.Join(lad, low, high)
 				-- the engine files a ladder under "up" or "down" of an area by the height of the area's CENTRE: on a long slope that can be the wrong list
 				if not (has(low:GetLaddersAtSide(0), lad) and has(high:GetLaddersAtSide(1), lad)) then st.oneWay = st.oneWay + 1 end
 

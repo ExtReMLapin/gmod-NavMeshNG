@@ -10,6 +10,7 @@
 --   NB.Schedule()                             arms the run (the first Think after the map's start, a hook that removes itself; called by NavMeshNG.MapReady at the load)
 --   NB.Working() -> bool                      a run is building, saving or reloading the mesh (from the decision to the end message): the other passes of the map's start leave the mesh alone
 --   NB.SaveMesh(NSW) -> ok, result | false, why    the existing writer of sv_navsave.lua (backup first, verified, then navmesh.Save, read back) over its own world seam NSW
+--   NB.PutStairs(data, areas, yield) -> n     the STAIRS marks of the file on the areas the engine loaded from it (the engine drops those it does not find itself)
 --   NB.Announce(code) -> text                 the end message: on the console, a net message with the code to every player (navmeshng_navboot_progress)
 --   NB.Allowed(ply, serverOnly) / NB.Wrap(name) / NB.WrapAll() / NB.COMMANDS     the server-only rule for the console commands
 --
@@ -50,8 +51,9 @@ function NB.Release()
 	return NavMeshNG.Cvar("navmeshng_navboot") == 1
 end
 
+-- a protection: any value but 0 keeps it on
 function NB.ServerOnly()
-	return NavMeshNG.Cvar("navmeshng_navboot_server_only") == 1
+	return NavMeshNG.Cvar("navmeshng_navboot_server_only") ~= 0
 end
 
 -- the bar goes to every player: asked for by the convar, and only in the release (the boot flow, or the commands reserved to the server)
@@ -220,6 +222,28 @@ local function afterBuild(W, plan, res, why)
 	end
 end
 
+-- the bytes of the .nav and the areas the engine made of it: at the load the engine puts the STAIRS mark (4096) by its own test and takes ours away (gm_construct: 21 of 25). Returns the areas changed.
+function NB.PutStairs(data, areas, yield)
+	local attrs = NavMeshNG.NavRead.Attributes(data, yield)
+	local n = 0
+
+	for _, a in ipairs(attrs and areas or {}) do
+		local want = IsValid(a) and attrs[a:GetID()]
+
+		if want then
+			local at = a:GetAttributes()
+			local new = bit.bor(bit.band(at, bit.bnot(4096)), bit.band(want, 4096))
+
+			if new ~= at then
+				a:SetAttributes(new)
+				n = n + 1
+			end
+		end
+	end
+
+	return n
+end
+
 local function generate(W, plan)
 	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save)
 end
@@ -235,7 +259,7 @@ function NB.Gather(W)
 	if inp.busy then return inp end
 
 	local v = W.verify()
-	inp.action, inp.verdict, inp.reason = v.action, v.verdict, v.reason
+	inp.action, inp.verdict, inp.reason, inp.ours, inp.gen = v.action, v.verdict, v.reason, v.ours, v.gen
 	inp.shippedOn = W.cvar("navmeshng_navgen_shipped") ~= 0
 	inp.save = W.cvar("navmeshng_navboot_save") ~= 0
 
@@ -258,13 +282,24 @@ function NB.Run(W)
 	if plan.act == "off" or plan.act == "done" or plan.act == "busy" then return plan end
 
 	NB.ranFor = inp.map
-	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time()}
+	-- ours, gen: who made the loaded mesh (NP.MeshOrigin). NavRepair leaves ours alone, the carry takes no ladder of it; NavSliver runs on every mesh, ours too
+	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time(), ours = inp.ours, gen = inp.gen}
 
 	-- ONE console line at the start: the verdict and the plan (the end of the run has one more, NB.Announce)
 	local what = plan.act == "keep" and "nothing to do" or plan.install and "installing the mesh this addon ships" or "building the mesh" .. (plan.save and ", then saving it to maps/" or " (not saved: navmeshng_navboot_save 0)")
 	line(W, string.format("%s (%s): %s. Plan: %s.", tostring(inp.verdict), tostring(inp.action), tostring(inp.reason), what))
 
-	if plan.act == "keep" then return plan end
+	if plan.act == "keep" then
+		local now = NavMeshNG.NavPrep.GEN_VERSION
+
+		if inp.ours and (inp.gen or 0) < now then
+			line(W, "this mesh was made by an older version of the generator (" .. (inp.gen or "not noted") .. ", now " .. now .. ") and is kept. To rebuild it: navmeshng_nav_prepare generate replace, then, once it has ended, navmeshng_nav_save confirm")
+		end
+
+		if W.stairs then W.stairs() end
+
+		return plan
+	end
 
 	working = true
 
@@ -275,6 +310,7 @@ function NB.Run(W)
 				local st = W.readState() or {}
 				st[inp.map] = {installed = inp.shipped.sha, at = os.time()}
 				W.writeState(st)
+				NB.last.ours, NB.last.gen = true, inp.shipped.entry and inp.shipped.entry.gen
 				local done = {areas = inp.shipped.entry and inp.shipped.entry.areas or inp.shipped.areas, seconds = seconds}
 
 				if plan.save then
@@ -302,6 +338,27 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The real world
+
+-- work(yield) over frames: a coroutine resumed by a timer that lives only while it runs, the budget of NavMeshNG.SliceSeconds(). done(result) or done(nil, error) at the end.
+local function overFrames(name, work, done)
+	local sliceEnd = 0
+
+	local co = coroutine.create(function()
+		return work(function()
+			if SysTime() > sliceEnd then coroutine.yield() end
+		end)
+	end)
+
+	NavMeshNG.SafeTimer(name, 0, 0, function()
+		sliceEnd = SysTime() + NavMeshNG.SliceSeconds()
+		local ok, res = coroutine.resume(co)
+
+		if ok and coroutine.status(co) ~= "dead" then return end
+
+		timer.Remove(name)
+		done(ok and res or nil, not ok and tostring(res) or nil)
+	end)
+end
 
 function NB.RealWorld()
 	local W = {}
@@ -353,8 +410,17 @@ function NB.RealWorld()
 		file.Write(NB.STATE_FILE, util.TableToJSON(st))
 	end
 
-	-- the shipped mesh rebuilt in memory from its bytes (the copy into maps/ is the writer's: Lua cannot copy bytes there). Over frames: a coroutine resumed by a timer that lives only while it runs
-	-- (the rebuild of 11 140 areas is 2.7 s in one call), the budget of NavMeshNG.SliceSeconds(). cb(ok, why) at the end.
+	-- the areas are listed now: a mesh that replaces this one while the file is read is not touched
+	function W.stairs()
+		local data, areas = file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas()
+
+		overFrames("navmeshng_navboot_stairs", function(yield) return NB.PutStairs(data, areas, yield) end, function(_, why)
+			if why then MsgN("[NavMeshNG] the stairs marks of the mesh could not be put back: " .. why) end
+		end)
+	end
+
+	-- the shipped mesh rebuilt in memory from its bytes (the copy into maps/ is the writer's: Lua cannot copy bytes there). Over frames (the rebuild of 11 140 areas is 2.7 s in one call).
+	-- cb(ok, why) at the end.
 	function W.install(shipped, cb, save)
 		local NR = NavMeshNG.NavRead
 		local mesh, why = NR.Parse(shipped.bytes)
@@ -363,16 +429,10 @@ function NB.RealWorld()
 
 		if #mesh.areas ~= shipped.entry.areas then return cb(false, "it has " .. #mesh.areas .. " areas, the manifest says " .. shipped.entry.areas) end
 
-		local t0, sliceEnd = SysTime(), 0
+		local t0 = SysTime()
 
-		local co = coroutine.create(function()
-			return NR.Rebuild(mesh, {waitFrame = coroutine.yield, fitGrid = save and NB.KeepOriginal or nil, yield = function()
-				if SysTime() > sliceEnd then coroutine.yield() end
-			end})
-		end)
-
-		local function finish(res)
-			timer.Remove("navmeshng_navboot_install")
+		local function finish(res, err)
+			if err then return cb(false, "the rebuild raised an error: " .. err) end
 
 			if not res or (res.failed or 0) > 0 or res.areas ~= #mesh.areas then return cb(false, "only " .. tostring(res and res.areas) .. " of " .. #mesh.areas .. " areas could be rebuilt") end
 
@@ -388,17 +448,9 @@ function NB.RealWorld()
 			cb(true, nil, SysTime() - t0) -- the end line is the announce of the run (its seconds are these)
 		end
 
-		NavMeshNG.SafeTimer("navmeshng_navboot_install", 0, 0, function()
-			sliceEnd = SysTime() + NavMeshNG.SliceSeconds()
-			local ok, res = coroutine.resume(co)
-
-			if not ok then
-				timer.Remove("navmeshng_navboot_install")
-				cb(false, "the rebuild raised an error: " .. tostring(res))
-			elseif coroutine.status(co) == "dead" then
-				finish(res)
-			end
-		end)
+		overFrames("navmeshng_navboot_install", function(yield)
+			return NR.Rebuild(mesh, {waitFrame = coroutine.yield, fitGrid = save and NB.KeepOriginal or nil, yield = yield})
+		end, finish)
 	end
 
 	-- the product's generation: the fine grid (navmeshng_fallback_generate_cell), the cache of the mesh when its signature fits, the 26 u grid once when the cap refuses the fine one
@@ -429,7 +481,7 @@ function NB.RealWorld()
 			if not ok then done(nil, why) end
 		end
 
-		go(NavMeshNG.Cvar("navmeshng_fallback_generate_cell") or NP.FINE_CELL)
+		go(NP.FallbackCell())
 	end
 
 	function W.save() return NB.SaveMesh() end

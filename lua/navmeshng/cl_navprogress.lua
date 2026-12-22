@@ -24,7 +24,8 @@ local function paint()
 
 	if not s then return end
 
-	if s.state ~= 0 and RealTime() - s.at > V.LINGER then
+	-- over, or hidden by the player during the run (set back to 1, the next message shows it again)
+	if not show:GetBool() or s.state ~= 0 and RealTime() - s.at > V.LINGER then
 		V.state = nil
 		hook.Remove("HUDPaint", V.HOOK)
 		hooked = false

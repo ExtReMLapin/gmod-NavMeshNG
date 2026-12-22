@@ -25,15 +25,7 @@ NS.LINKS_PER_MSG = 700 -- 700 links of two 18-bit numbers: about 3.2 KB a messag
 NS.INTERVAL = 0.1 -- seconds between two batches to one player
 NS.MAX_AREAS = 2 ^ Sel.ID_BITS - 1 -- 262 143: the biggest area number of the message
 
-local CHEAT = bit.bor(FCVAR_REPLICATED, FCVAR_CHEAT, FCVAR_NOTIFY) -- not archived: a cheat switch starts at 0 every session
-local PLAIN = FCVAR_REPLICATED
-
-NavMeshNG.AddCvar("navmeshng_navshow", "0", "1 = draw the live navmesh around you (needs sv_cheats 1; set on the server console of a dedicated server). 0 = nothing", CHEAT)
-NavMeshNG.AddCvar("navmeshng_navshow_radius", "2500", "navmesh viewer: only the areas this close to the player are drawn, units, the same distance up, down and sideways (500 to 20000)", PLAIN)
-NavMeshNG.AddCvar("navmeshng_navshow_max_draw", "1500", "navmesh viewer: most areas drawn at once, the nearest first (50 to 20000); the links are drawn up to three times this", PLAIN)
-NavMeshNG.AddCvar("navmeshng_navshow_lift", "4", "navmesh viewer: the drawing floats this many units above the floor so that it does not sink into it (0 to 30)", PLAIN)
-NavMeshNG.AddCvar("navmeshng_navshow_fast", "1", "navmesh viewer: 1 = the drawing is batched into a few meshes rebuilt when the selection changes (about 20 times lighter); 0 = one call per line", PLAIN)
-
+-- the convars of the viewer are in sh_navshowsel.lua: they are replicated, so the client declares them too
 util.AddNetworkString("navmeshng_navshow")
 
 -- The live mesh in flat arrays: x0, y0 (the north-west corner), x1, y1 (the south-east corner), the four corner heights, and the links as pairs of area numbers (every connection an area
@@ -167,6 +159,8 @@ function NS.Send(ply)
 		step = step + 1
 		local b = plan[step]
 
+		if step >= steps then sending[name] = nil end
+
 		net.Start("navmeshng_navshow")
 
 		if step == 1 then
@@ -198,8 +192,6 @@ function NS.Send(ply)
 		end
 
 		net.Send(ply)
-
-		if step >= steps then sending[name] = nil end
 	end)
 
 	return true
@@ -209,17 +201,23 @@ function NS.Sending(ply)
 	return sending[timerName(ply)] == true
 end
 
--- the client asks when its switch goes on, and when it joins with the switch already on
+-- The client asks when its switch goes on, and when it joins with the switch already on. A request during a send to that player is ignored: he is getting the mesh, and each send reads all of it.
 net.Receive("navmeshng_navshow", NavMeshNG.Fault.Entry("navshow request", function(_, ply)
-	if not IsValid(ply) or not switchOn() then return end
+	if not IsValid(ply) or not switchOn() or NS.Sending(ply) then return end
 
 	NS.Send(ply)
 end))
 
 -- The switch going on: the server sends by itself to every human it may send to (the client's own change callback does not fire for the host of a listen server, where the convar is one object).
--- Returns how many sends started. 0 (off) sends nothing.
+-- Returns how many sends started. 0 (off) sends nothing and stops the sends in progress.
 function NS.OnSwitch(value)
-	if (tonumber(value) or 0) <= 0 then return 0 end
+	if (tonumber(value) or 0) <= 0 then
+		for name in pairs(sending) do timer.Remove(name) end
+
+		sending = {}
+
+		return 0
+	end
 
 	local n = 0
 

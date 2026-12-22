@@ -530,6 +530,13 @@ function NP.MeshSeeds()
 	return seeds, surface
 end
 
+-- navmeshng_fallback_generate_cell; 0 or less is no grid (the sampling would never end): the fine one
+function NP.FallbackCell()
+	local side = NavMeshNG.Cvar("navmeshng_fallback_generate_cell")
+
+	return side and side > 0 and side or NP.FINE_CELL
+end
+
 function NP.AreaCount()
 	return navmesh.GetNavAreaCount()
 end
@@ -602,23 +609,37 @@ function NP.SkyboxFor(opts, trusted)
 	return NP.SkyboxBoxes(box, trusted)
 end
 
+-- The ground nodes of a node graph (maps/graphs/<map>.ain, read through a file handle): {{x, y, z}, ...}. A node is 61 bytes: x, y, z, the yaw, the offsets of the 10 hulls, the type (2 = ground), two shorts.
+function NP.GroundNodes(f)
+	local version, _, count = f:ReadLong(), f:ReadLong(), f:ReadLong()
+	local nodes = {}
+
+	if version ~= 37 or not count or count > 100000 then return nodes end
+
+	for _ = 1, count do
+		local x, y, z = f:ReadFloat(), f:ReadFloat(), f:ReadFloat()
+		f:Skip(44)
+		local kind = f:ReadByte()
+		f:Skip(4)
+
+		if not kind then break end -- the file is cut short
+
+		if kind == 2 then nodes[#nodes + 1] = {x, y, z} end
+	end
+
+	return nodes
+end
+
 -- What the engine knows about the map, as the generator's spec (read once, in the caller's frame).
 function NP.CollectSpec(opts)
 	opts = opts or {}
 	local spawns, nodes = NP.SpawnPoints(), {}
 
-	local NF = NavMeshNG.Bridge.Fallback()
-	local f = not opts.noAin and NF and file.Open("maps/graphs/" .. game.GetMap() .. ".ain", "rb", "GAME")
+	local f = not opts.noAin and file.Open("maps/graphs/" .. game.GetMap() .. ".ain", "rb", "GAME")
 
 	if f then
-		local graph = NF.ParseAin(f)
+		nodes = NP.GroundNodes(f)
 		f:Close()
-
-		for _, n in ipairs(graph and graph.nodes or {}) do
-			if n.type == 2 then
-				nodes[#nodes + 1] = {n.pos.x, n.pos.y, n.pos.z}
-			end
-		end
 	end
 
 	local mn, mx = game.GetWorld():GetModelBounds()
@@ -747,7 +768,7 @@ local function ladderPass(r, list, found, yield)
 	local st = NL.Make(list, {yield = yield})
 	local have = {}
 
-	for i, l in ipairs(st.ladders) do have[i] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal()} end
+	for i, l in ipairs(st.ladders) do have[i] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal(), width = l:GetWidth()} end
 
 	r.ladders = {found = found.usable + found.refused, entities = found.entities, brushes = found.brushes, refused = found.refused, why = found.why, made = st.made, unjoined = st.unjoined, oneWay = st.oneWay}
 
@@ -757,6 +778,22 @@ local function ladderPass(r, list, found, yield)
 	end
 
 	r.ladders.ms = math.floor((SysTime() - t0) * 1000 + 0.5)
+end
+
+-- NAV-PARITY NM-3/4/5 (fmatrix, sv_navcarry.lua): what a person put on the loaded mesh (place names, nav_mark marks, ladders), read BEFORE it is emptied; nil when nothing is carried.
+-- The ladders of a mesh our generator made are not a person's: they were found in the map by the version that made it, and are found again.
+function NP.TakeCarry(opts)
+	local NC = NavMeshNG.Require("NavCarry")
+
+	if not (opts.replace and navmesh.GetNavAreaCount() > 0 and NC) then return nil end
+	if not (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true) then return nil end
+
+	local ours = NP.MeshOrigin() == "generator"
+	local snap = NC.Take(navmesh.GetAllNavAreas(), ours)
+
+	if ours then snap.ladders = {} end
+
+	return snap
 end
 
 -- Builds the mesh in memory. opts: cell, cap, tick(head, count, phase), replace (empty the loaded mesh first: the caller says so, never the default), world/spec
@@ -798,10 +835,7 @@ function NP.Generate(opts)
 	end
 
 	if opts.tick then opts.tick(0, 1, "areas") end
-	-- NAV-PARITY NM-3/4/5 (fmatrix, sv_navcarry.lua): what a person put on the loaded mesh (place names, nav_mark marks, ladders), read BEFORE NG.ToNavMesh empties it
-	local NC = NavMeshNG.Require("NavCarry")
-	local carry = opts.replace and before > 0 and NC and (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true)
-	local carrySnap = carry and NC.Take(navmesh.GetAllNavAreas()) or nil
+	local carrySnap = NP.TakeCarry(opts) -- before NG.ToNavMesh empties it
 	-- E7: the soldier jumps at the take-off of a climb or gap link (NF.JumpAhead), with gsol_navfallback_jumps as for the node-graph mesh
 	-- COVER-G (sv_covergeo.lua): hideSpots = the hiding spots beside the walls, as the engine's analysis makes (not on the synthetic world of a test)
 	-- FNAVHIDE: the engine-rule port (NavMeshNG.NavHiding, navmeshng_navgen_hiding_spots) is THE source of a generated mesh's spots, run below in the same job; when it is on the geometry spots
@@ -815,7 +849,7 @@ function NP.Generate(opts)
 	local r = plan.stats
 
 	if carrySnap then
-		r.carry = NC.GiveAreas(carrySnap, navmesh.GetAllNavAreas())
+		r.carry, r.carriedMarks = NavMeshNG.Require("NavCarry").GiveAreas(carrySnap, navmesh.GetAllNavAreas())
 		r.carrySnap = carrySnap -- the ladders are given back in ladderPass, after ours (no ladder made twice); in NP.finish when navmeshng_navgen_ladders is 0
 	end
 
@@ -860,9 +894,7 @@ function NP.GenerateFromCache(opts, snap)
 	local t0 = SysTime()
 	local before = navmesh.GetNavAreaCount()
 	local tick = opts.tick
-	local NC = NavMeshNG.Require("NavCarry")
-	local carry = opts.replace and before > 0 and NC and (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true)
-	local carrySnap = carry and NC.Take(navmesh.GetAllNavAreas()) or nil
+	local carrySnap = NP.TakeCarry(opts)
 
 	if tick then tick(0, 1, "areas") end
 
@@ -905,15 +937,7 @@ function NP.GenerateFromCache(opts, snap)
 		end
 	end
 
-	for i, a in ipairs(snap.areas) do
-		if tick and i % 256 == 0 then tick(i, n, "areas") end
-
-		if made[i] then
-			for _, j in ipairs(a.to) do
-				if made[j] then made[i]:ConnectTo(made[j]) end
-			end
-		end
-	end
+	NP.LinkSnapshot(snap, made, tick)
 
 	local stats = {created = created, failed = failed}
 	local links = opts.links
@@ -945,7 +969,7 @@ function NP.GenerateFromCache(opts, snap)
 	local r = {fromCache = true, cacheAt = snap.at, cacheNote = NP.CacheNote(snap), created = created, failed = failed, jumpList = stats.jumpList}
 
 	if carrySnap then
-		r.carry = NC.GiveAreas(carrySnap, navmesh.GetAllNavAreas())
+		r.carry = NavMeshNG.Require("NavCarry").GiveAreas(carrySnap, navmesh.GetAllNavAreas())
 		r.carrySnap = carrySnap
 	end
 
@@ -1018,6 +1042,14 @@ local replaced
 
 function NP.MarkReplaced(source, areas)
 	replaced = {source = source or "generator", areas = areas or navmesh.GetNavAreaCount(), at = os.time()}
+
+	-- what was built or kept before is gone, also once this one is written (NP.ClearReplaced)
+	if replaced.source ~= "generator" then
+		local boot = NavMeshNG.NavBoot and NavMeshNG.NavBoot.last
+		NavMeshNG.Bridge.Fallback().builtFor = nil
+
+		if boot then boot.ours, boot.gen = nil, nil end
+	end
 end
 
 function NP.ClearReplaced()
@@ -1028,7 +1060,7 @@ function NP.Replaced()
 	return replaced
 end
 
--- where the walking mesh in memory comes from: "engine" (the .nav the engine loaded), "generator" (ours), "restore" (a backup rebuilt), "fallback" (the node graph), "none"
+-- where the walking mesh in memory comes from: "engine" (the .nav the engine loaded), "generator" (ours, built now or loaded from the file the boot flow keeps), "restore" (a backup rebuilt), "fallback" (the node graph), "none"
 function NP.MeshSource()
 	if navmesh.GetNavAreaCount() == 0 then
 		return "none"
@@ -1046,13 +1078,36 @@ function NP.MeshSource()
 		return (src == "generator" or src == "generator cache") and "generator" or "fallback"
 	end
 
+	local boot = NavMeshNG.NavBoot and NavMeshNG.NavBoot.last
+
+	if boot and boot.ours and boot.map == game.GetMap() then return "generator" end
+
 	return "engine"
+end
+
+-- who made the mesh in memory -> "generator", the version of our generator (nil: not noted) | the other answers of NP.MeshSource. A shipped mesh is our generator's; with no boot flow (navmeshng_navboot 0) the records are read.
+function NP.MeshOrigin()
+	local source, made = NP.MeshSource(), NavMeshNG.NavBoot and NavMeshNG.NavBoot.last
+
+	if made and made.map ~= game.GetMap() then made = nil end
+
+	if source == "engine" and not made then
+		made = NavMeshNG.NavSnap.Verify()
+
+		if made.ours then source = "generator" end
+	end
+
+	if source == "shipped" then source = "generator" end
+	if source ~= "generator" then return source end
+	if replaced and replaced.source == "generator" or NavMeshNG.Bridge.Fallback().builtFor == game.GetMap() then return source, NP.GEN_VERSION end
+
+	return source, made and made.gen
 end
 
 -- O3: the progress bar of the clients (cl_navprogress.lua): the asker when he is a superadmin or the listen host, else every superadmin; at most every NPG.SEND_INTERVAL
 -- (`force`: the start and the end). The message is NPG.Encode's table, bounded (a phase name, three small numbers, a text of 160 characters at most).
 -- NAVRELEASE1: a job started by the boot flow (opts.everyone), or any job while the release rule is on (NavMeshNG.NavBoot.ProgressForAll: navmeshng_navboot_progress 1 and the release behaviour or
--- the server-only commands), goes to EVERY connected player, and a player who joins during the run gets the current state at once (PlayerFullLoad, a hook that exists only while such a job runs).
+-- the server-only commands), goes to EVERY connected player, and a player who joins during the run gets the current state at once (PlayerInitialSpawn, a hook that exists only while such a job runs).
 util.AddNetworkString("navmeshng_navprep_progress")
 
 function NP.Humans()
@@ -1080,12 +1135,14 @@ function NP.NetSend(m, targets)
 	net.Send(targets)
 end
 
+-- once a run is shown to everybody it stays so until its end: navmeshng_navboot_progress set to 0 in the middle would leave the bar on the screen of the players who are not told the end
 function NP.EveryoneSees(job)
 	if job.everyone then return true end
 
 	local NB = NavMeshNG.NavBoot
+	job.everyone = NB ~= nil and NB.ProgressForAll() or false
 
-	return NB ~= nil and NB.ProgressForAll() or false
+	return job.everyone
 end
 
 -- A message only when what the bar shows changed (the phase, the whole percent or the state): never the same twice in a row, so a run sends about one message per percent at the most (owner,
@@ -1138,7 +1195,7 @@ local function finish(res, why)
 	local job = running
 	running = nil
 	hook.Remove("Think", "navmeshng_navprep_run")
-	hook.Remove("PlayerFullLoad", "navmeshng_navprep_late")
+	hook.Remove("PlayerInitialSpawn", "navmeshng_navprep_late")
 	NP.lastFail = (not res) and {why = tostring(why), at = os.time(), cancelled = why == "cancelled"} or nil
 
 	-- O3: the bar ends (green when built, red with the reason when not) and the clients remove it 3 s later
@@ -1250,7 +1307,7 @@ function NP.Start(opts, onDone)
 
 		job.onDone = function(res, why)
 			if res and not res.fromCache then
-				local ok, path, n = pcall(NP.SaveCache, NP.CacheSig({cell = res.cell}), {jumpEdges = res.jumpList})
+				local ok, path, n = pcall(NP.SaveCache, NP.CacheSig({cell = res.cell}), {jumpEdges = res.jumpList, carried = res.carriedMarks})
 				res.cacheSaved = ok and path and (path .. " (" .. tostring(n) .. " areas)") or nil
 				res.cacheSaveError = (not ok and tostring(path)) or (ok and not path and tostring(n)) or nil
 			end
@@ -1263,7 +1320,7 @@ function NP.Start(opts, onDone)
 		NP.cacheMiss = nil
 
 		if opts.cacheRead then
-			local snap, why = NP.ReadCache(NP.CacheSig({cell = opts.cell}))
+			local snap, why = NP.ReadCache(NP.CacheSig({cell = opts.cell, yield = function() opts.tick(0, 1, "sampling") end}))
 
 			-- a cache made with no soldier (no climb links known) is not read by one that needs them
 			if snap and NavMeshNG.Bridge.JumpEdgesWanted() and (opts.links == nil and NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 or opts.links) and not snap.jumpsKnown then
@@ -1285,7 +1342,7 @@ function NP.Start(opts, onDone)
 	running = job
 	-- NAVRELEASE1: the hook of the player who joins during the run exists only while a job for everyone runs
 	if NP.EveryoneSees(job) then
-		NavMeshNG.Fault.Hook("PlayerFullLoad", "navmeshng_navprep_late", function(ply)
+		NavMeshNG.Fault.Hook("PlayerInitialSpawn", "navmeshng_navprep_late", function(ply)
 			NP.SendProgressTo(ply)
 		end)
 	end
@@ -1315,7 +1372,7 @@ function NP.StartFallback()
 	end
 
 	NP.attempted = game.GetMap()
-	local cell = NavMeshNG.Cvar("navmeshng_fallback_generate_cell")
+	local cell = NP.FallbackCell()
 
 	-- O3 E6 (navmeshng_nav_cache): the mesh built at an earlier load of this map, read back instead of built again when its signature matches
 	-- (the fine grid first; a map too big for it was built on the 26 u grid and cached under that one)
@@ -1401,7 +1458,7 @@ local function unpackList(s)
 	return list
 end
 
--- areas: {id, c = 12 numbers (the 4 corners x, y, z), to = ids it leads to, attr = the attribute bits (O3, optional)}
+-- areas: {id, c = 12 numbers (the 4 corners x, y, z), to = ids it leads to, side = the side of each link of `to` (0 to 3, NG.Reconnect; optional: files made before it was kept), attr = the attribute bits (O3, optional)}
 -- NAVSPEED4: the cache keeps the engine's float32 exactly (nine significant digits), the snapshot file of NP.Save one decimal as before
 local function packPrecise(list)
 	local parts = {}
@@ -1414,8 +1471,8 @@ local function packPrecise(list)
 end
 
 function NP.EncodeSnapshot(snap, info)
-	local ids, corners, links, index, attrs = {}, {}, {}, {}, {}
-	local anyAttr = false
+	local ids, corners, links, sides, index, attrs = {}, {}, {}, {}, {}, {}
+	local anyAttr, anySide = false, false
 
 	for i, a in ipairs(snap.areas) do
 		index[a.id] = i
@@ -1429,21 +1486,23 @@ function NP.EncodeSnapshot(snap, info)
 	end
 
 	for i, a in ipairs(snap.areas) do
-		for _, to in ipairs(a.to) do
+		for k, to in ipairs(a.to) do
 			if index[to] then
 				links[#links + 1] = i
 				links[#links + 1] = index[to]
+				sides[#sides + 1] = a.side and a.side[k] or -1
+				anySide = anySide or sides[#sides] >= 0
 			end
 		end
 	end
 
-	return {format = 1, map = info and info.map, bspSize = info and info.bspSize, ids = ids, corners = corners, links = links, attrs = anyAttr and attrs or nil}
+	return {format = 1, map = info and info.map, bspSize = info and info.bspSize, ids = ids, corners = corners, links = links, sides = anySide and sides or nil, attrs = anyAttr and attrs or nil}
 end
 
 -- FIX-2: the file of NP.Save, format 2: the encoded snapshot with its number lists written as text, one string each ("1,2.5,-3"), which util.JSONToTable gives back whole
 -- (format 1 kept them as JSON arrays and came back cut at 15 000 items: a mesh of more than 1 250 areas lost its corners). NP.DecodeSnapshot reads both.
 function NP.TextSnapshot(e)
-	return {format = 2, map = e.map, bspSize = e.bspSize, ids = pack(e.ids), corners = pack(e.corners), links = pack(e.links), attrs = pack(e.attrs or {})}
+	return {format = 2, map = e.map, bspSize = e.bspSize, ids = pack(e.ids), corners = pack(e.corners), links = pack(e.links), sides = pack(e.sides or {}), attrs = pack(e.attrs or {})}
 end
 
 function NP.DecodeSnapshot(t)
@@ -1451,7 +1510,7 @@ function NP.DecodeSnapshot(t)
 
 	-- FIX-2: format 2 keeps each number list as one text (util.JSONToTable gives back at most 15 000 items of an array); format 1 (arrays) is still read
 	if isstring(t.corners) then
-		t = {map = t.map, bspSize = t.bspSize, ids = unpackList(t.ids), corners = unpackList(t.corners), links = unpackList(t.links), attrs = isstring(t.attrs) and #t.attrs > 0 and unpackList(t.attrs) or nil}
+		t = {map = t.map, bspSize = t.bspSize, ids = unpackList(t.ids), corners = unpackList(t.corners), links = unpackList(t.links), sides = unpackList(t.sides or ""), attrs = isstring(t.attrs) and #t.attrs > 0 and unpackList(t.attrs) or nil}
 	end
 
 	for i, id in ipairs(t.ids) do
@@ -1461,12 +1520,14 @@ function NP.DecodeSnapshot(t)
 			c[k] = t.corners[(i - 1) * 12 + k]
 		end
 
-		snap.areas[i] = {id = id, c = c, to = {}, attr = t.attrs and t.attrs[i] or 0}
+		snap.areas[i] = {id = id, c = c, to = {}, side = {}, attr = t.attrs and t.attrs[i] or 0}
 	end
 
 	for i = 1, #t.links, 2 do
 		local a = snap.areas[t.links[i]]
+		local side = t.sides and t.sides[(i + 1) / 2]
 		a.to[#a.to + 1] = t.links[i + 1]
+		a.side[#a.to] = side and side >= 0 and side or nil
 	end
 
 	return snap
@@ -1483,26 +1544,48 @@ function NP.Snapshot()
 			c[#c + 1], c[#c + 2], c[#c + 3] = p.x, p.y, p.z
 		end
 
-		local to = {}
+		local to, side = {}, {}
 
-		for _, n in ipairs(a:GetAdjacentAreas()) do
-			to[#to + 1] = n:GetID()
+		for d = 0, 3 do
+			for _, n in ipairs(a:GetAdjacentAreasAtSide(d)) do
+				to[#to + 1], side[#side + 1] = n:GetID(), d
+			end
 		end
 
-		list[i] = {id = a:GetID(), c = c, to = to, attr = a:GetAttributes()}
+		list[i] = {id = a:GetID(), c = c, to = to, side = side, attr = a:GetAttributes()}
 	end
 
 	return {areas = list}
 end
 
+-- the links of a decoded snapshot (`to` = indexes) between the areas made from it (made[i] = CNavArea or nil), each on the side it had. tick: called every 256 areas
+function NP.LinkSnapshot(snap, made, tick)
+	local NG, box = loadNG(), {}
+
+	for i, a in ipairs(snap.areas) do
+		local c = a.c
+		box[i] = {c[1], c[2], c[7], c[8], c[3], c[6], c[9], c[12]}
+	end
+
+	for i, a in ipairs(snap.areas) do
+		if tick and i % 256 == 0 then tick(i, #snap.areas, "areas") end
+
+		if made[i] then
+			for k, j in ipairs(a.to) do
+				if made[j] then NG.Reconnect(made[i], made[j], a.side and a.side[k], box[i], box[j]) end
+			end
+		end
+	end
+end
+
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- O3 E6 (SOTA_GAP_AUDIT_2 E6: the json was written and never read back): navmeshng_nav_cache. The mesh our generator built for a map with neither a .nav nor an .ain is written
--- to data/navmeshng_nav/<map>_cache.json with a SIGNATURE (the format, the generator's version, the size of the .bsp, the options that change the mesh) and a check sum of the
+-- to data/navmeshng_nav/<map>_cache.json with a SIGNATURE (the format, the generator's version, the size of the .bsp and the hash of its geometry, the options that change the mesh) and a check sum of the
 -- payload; at the next load of the map NP.StartFallback reads it back (one frame, no trace) instead of building it again (6 s to 100+ s). Any difference refuses the file
 -- (it is then built and written again): another .bsp, another generator version, other options, a file cut short or edited. Never maps/.
 
 NP.CACHE_FORMAT = 2 -- 2 (NAVSPEED4): the corners keep the engine's float (nine digits, not one decimal), the climb links and the time of the build are in the file
-NP.GEN_VERSION = 14 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14)
+NP.GEN_VERSION = 15 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14, the .ain ground nodes are seeds without him too / the edge cases of the obstacle rule and the ladders of a map that were missed or badly placed / narrow doors, treads of 12 u, the side and the length of a link, edges of nudged cells, the toy room of a 3D skybox left out on more maps = 15)
 
 NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 
@@ -1510,7 +1593,7 @@ function NP.CachePath(map)
 	return NP.SAVE_DIR .. "/" .. string.gsub(tostring(map), "[^%w_%-]", "_") .. "_cache.json"
 end
 
--- the signature of a mesh our generator builds now on this map; opt = {cell, map, bsp (tests)}
+-- the signature of a mesh our generator builds now on this map; opt = {cell, map, bsp (tests), yield (the hash of the map, read once a session)}
 -- NAV-CROUCHGATE: the free air over the body the generator asks for (navmeshng_navgen_headroom, 0 to 6 u; `override` = a caller's value, tests and jobs)
 function NP.Headroom(override)
 	return math.Clamp(tonumber(override) or tonumber(NavMeshNG.Cvar("navmeshng_navgen_headroom")) or 2, 0, 6)
@@ -1524,6 +1607,7 @@ function NP.CacheSig(opt)
 	return {
 		format = NP.CACHE_FORMAT, gen = NP.GEN_VERSION, map = map,
 		bsp = opt.bsp or file.Size("maps/" .. map .. ".bsp", "GAME"),
+		hash = NavMeshNG.NavSnap and (NavMeshNG.NavSnap.MapHash({map = map, yield = opt.yield})) or nil, -- a map can be updated with no change of size; nil: it could not be read
 		cell = tonumber(opt.cell) or NP.COARSE_CELL, decomp = opt.decomp or NP.Decomp(),
 		-- NAVSPEED4: the options that change the mesh and had no letter in nm16 (a cache is read by `generate replace` now, so none may be missing): what the body traces see (entities), the BSP floor seeds,
 		-- the open sides that reach the last body position, the nudge through narrow doors, the step sweep, the stair flights
@@ -1540,11 +1624,16 @@ end
 function NP.SigEqual(a, b)
 	if type(a) ~= "table" or type(b) ~= "table" then return false end
 
-	for _, k in ipairs({"format", "gen", "map", "bsp", "cell", "decomp", "links", "attributes", "nm16", "opts"}) do
+	for _, k in ipairs({"format", "gen", "map", "bsp", "hash", "cell", "decomp", "links", "attributes", "nm16", "opts"}) do
 		if a[k] ~= b[k] then return false, k end
 	end
 
 	return true
+end
+
+-- the check sum of the packed lists; a cache written before the sides of the links were kept has none, and the sum of the others
+local function cacheSum(P)
+	return util.CRC(P.ids .. "|" .. P.corners .. "|" .. P.links .. "|" .. P.attrs .. "|" .. P.jumps .. (P.sides and "|" .. P.sides or ""))
 end
 
 -- the file's table for a snapshot and a signature (pure but for util.CRC). extra = {jumps = {{i, j}, ...} (the climb links, by index in the snapshot; a table, even empty, says they are known),
@@ -1559,8 +1648,8 @@ function NP.EncodeCache(snap, sig, extra)
 	end
 
 	local t = {sig = sig, at = extra.at or os.time(), jumpsKnown = extra.jumps ~= nil,
-		packed = {ids = packPrecise(e.ids), corners = packPrecise(e.corners), links = packPrecise(e.links), attrs = packPrecise(e.attrs or {}), jumps = packPrecise(flat)}}
-	t.sum = util.CRC(t.packed.ids .. "|" .. t.packed.corners .. "|" .. t.packed.links .. "|" .. t.packed.attrs .. "|" .. t.packed.jumps)
+		packed = {ids = packPrecise(e.ids), corners = packPrecise(e.corners), links = packPrecise(e.links), attrs = packPrecise(e.attrs or {}), jumps = packPrecise(flat), sides = packPrecise(e.sides or {})}}
+	t.sum = cacheSum(t.packed)
 
 	return t
 end
@@ -1573,7 +1662,7 @@ function NP.CheckCache(t, sig)
 
 	local P = t.packed
 
-	if not (isstring(P.ids) and isstring(P.corners) and isstring(P.links) and isstring(P.attrs) and isstring(P.jumps)) then
+	if not (isstring(P.ids) and isstring(P.corners) and isstring(P.links) and isstring(P.attrs) and isstring(P.jumps) and (P.sides == nil or isstring(P.sides))) then
 		return nil, "not a cache"
 	end
 
@@ -1583,7 +1672,7 @@ function NP.CheckCache(t, sig)
 		return nil, "signature: " .. tostring(field0)
 	end
 
-	if t.sum ~= util.CRC(P.ids .. "|" .. P.corners .. "|" .. P.links .. "|" .. P.attrs .. "|" .. P.jumps) then
+	if t.sum ~= cacheSum(P) then
 		return nil, "check sum"
 	end
 
@@ -1593,7 +1682,7 @@ function NP.CheckCache(t, sig)
 
 	for i = 1, #flat - 1, 2 do jumps[#jumps + 1] = {flat[i], flat[i + 1]} end
 
-	t = {sig = t.sig, ids = unpackList(P.ids), corners = unpackList(P.corners), links = unpackList(P.links), attrs = unpackList(P.attrs)}
+	t = {sig = t.sig, ids = unpackList(P.ids), corners = unpackList(P.corners), links = unpackList(P.links), sides = unpackList(P.sides or ""), attrs = unpackList(P.attrs)}
 
 	if #t.attrs == 0 then t.attrs = nil end
 
@@ -1628,12 +1717,15 @@ function NP.SaveCache(sig, extra)
 		return nil, "no walking areas in memory"
 	end
 
-	extra = extra or {}
+	extra = extra or {} -- carried: {[area id] = the PRECISE / NO_JUMP marks NavCarry added}
 	local file_extra = {at = extra.at or os.time()}
 
-	-- the blocked marks are computed again after a read (NG.MarkBlocked), as after a build: the bit that MarkAsBlocked sets (NavBlocked.NAV_BLOCKER) is not part of the mesh
+	-- the blocked marks are computed again after a read (NG.MarkBlocked), as after a build: the bit that MarkAsBlocked sets (NavBlocked.NAV_BLOCKER) is not part of the mesh; nor are the marks
+	-- of a mapper: each read carries those of the mesh it replaces (NavCarry)
+	local keep = bit.bnot(65536 + NavMeshNG.Require("NavCarry").MAPPER)
+
 	for _, a in ipairs(snap.areas) do
-		a.attr = bit.band(a.attr or 0, bit.bnot(65536))
+		a.attr = bit.band(a.attr or 0, keep, bit.bnot(extra.carried and extra.carried[a.id] or 0))
 	end
 
 	if extra.jumpEdges then
@@ -1707,13 +1799,7 @@ function NP.ApplySnapshot(snap, opts)
 		end
 	end
 
-	for i, a in ipairs(snap.areas) do
-		if made[i] then
-			for _, j in ipairs(a.to) do
-				if made[j] then made[i]:ConnectTo(made[j]) end
-			end
-		end
-	end
+	NP.LinkSnapshot(snap, made)
 
 	local NBK = NavMeshNG.Require("NavBlocked")
 

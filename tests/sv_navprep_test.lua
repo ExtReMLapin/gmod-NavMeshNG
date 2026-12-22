@@ -89,6 +89,38 @@ return ({
 	end,
 	cases = {
 		{
+			name = "the ground nodes of an .ain (NP.GroundNodes): type 2 alone, at their place; another version, a silly count and a file cut short give what is there, never an error",
+			func = function()
+				local function ain(version, count, nodes)
+					local v = {version, 7, count}
+
+					for _, n in ipairs(nodes) do
+						for i = 1, 3 do v[#v + 1] = n[i] end -- x, y, z, then the yaw and the 10 hull offsets (skipped)
+
+						v[#v + 1] = n[4]
+					end
+
+					local r = reader(v)
+					local skipped = 0
+					function r.Skip(_, n) skipped = skipped + n end
+
+					return r, function() return skipped end
+				end
+
+				local r, skipped = ain(37, 3, {{1, 2, 3, 2}, {4, 5, 6, 3}, {7, 8, 9, 2}})
+				local nodes = NP.GroundNodes(r)
+				expect(#nodes).to.equal(2)
+				expect(table.concat(nodes[1], " ") .. ", " .. table.concat(nodes[2], " ")).to.equal("1 2 3, 7 8 9")
+				expect(skipped()).to.equal(3 * 48) -- 61 bytes a node: 12 read before, 44 skipped, the type, 4 skipped
+
+				expect(#NP.GroundNodes((ain(36, 1, {{1, 2, 3, 2}})))).to.equal(0)
+				expect(#NP.GroundNodes((ain(37, -1, {})))).to.equal(0)
+				expect(#NP.GroundNodes((ain(37, 2000000000, {{1, 2, 3, 2}})))).to.equal(0)
+				expect(#NP.GroundNodes((ain(37, 5, {{1, 2, 3, 2}})))).to.equal(1)
+				expect(#NP.GroundNodes((ain(nil, nil, {})))).to.equal(0)
+			end
+		},
+		{
 			-- NAVREVIEW1-c: gm_construct with attributes ON, generated: 4 areas STAIRS (the engine 19), none of the 8 real flights; the flights are now marked after the areas are made
 			name = "NAVREVIEW1-c MarkStairFlights: the treads of a staircase get STAIRS, a hillside does not, a second call marks nothing new, navmeshng_navgen_stairs_flights 0 marks nothing",
 			func = function()

@@ -104,10 +104,7 @@ function NS.RealWorld()
 
 		for _, a in ipairs(navmesh.GetAllNavAreas()) do
 			c.links = c.links + a:GetAdjacentCount() -- not #a:GetAdjacentAreas(): see NG.CountLinks
-
-			for _, f in ipairs({1, 2, 4, 8}) do
-				c.spots = c.spots + #(a:GetHidingSpots(f) or {})
-			end
+			c.spots = c.spots + #(a:GetHidingSpots(15) or {}) -- the four flags in one mask: a spot with two of them is one spot
 
 			for _, l in ipairs(a:GetLadders() or {}) do
 				if not seen[l:GetID()] then
@@ -128,6 +125,7 @@ function NS.RealWorld()
 	function W.find(pattern) return (file.Find(pattern, "DATA")) end
 	function W.sha256(s) return util.SHA256(s) end
 	function W.mapHash() return NavMeshNG.NavSnap and (NavMeshNG.NavSnap.MapHash({map = game.GetMap()})) or nil end -- the identity of the map (kept for the session)
+	function W.meshOrigin() if NavMeshNG.NavPrep then return NavMeshNG.NavPrep.MeshOrigin() end end -- who made the mesh in memory, the version of our generator
 	function W.json(t) return util.TableToJSON(t, true) end
 	function W.unjson(s) return util.JSONToTable(s) end
 	function W.save() navmesh.Save() end
@@ -342,6 +340,9 @@ function NS.Run(W, plan, ctx)
 		-- NAVGUI-1: the mesh in memory is now the backup's, rebuilt: not the engine's (the window's orange banner)
 		if NavMeshNG.NavPrep and NavMeshNG.NavPrep.MarkReplaced then NavMeshNG.NavPrep.MarkReplaced("restore", res.areas) end
 	end
+
+	-- who made it, asked while the file it was loaded from is still there: only a mesh of our generator is ours at the next starts (NavSnap.SavedHashes)
+	if W.meshOrigin then manifest.source, manifest.gen = W.meshOrigin() end
 
 	-- 4. the write
 	local ok, err = pcall(W.save)
@@ -586,7 +587,7 @@ function NS.Command(ply, kind, args, W)
 	end
 
 	if (plan.unlinked or 0) > 0 then
-		say(plan.unlinked .. " links of the backup could not be re-created (links that only touch at a corner: the engine's ConnectTo refuses them), so the file has that many fewer links than the backup.")
+		say(plan.unlinked .. " links of the backup could not be re-created (the engine refused them), so the file has that many fewer links than the backup.")
 	end
 
 	say("the engine will load this file the next time the map loads (the mesh in memory is not replaced now).")

@@ -13,7 +13,7 @@
 --   NM.Check(cells, capMB) -> true | false, message      NM.Advice(cells, mb, capMB) -> the message (what to do)
 --   (the memory of the model of ROOMS, R.RoomsEstimateMB / gsol_rooms_mem_mb, is the soldier's, not the generator's)
 -- THE DISK: what our tools write in data/ (backups of .nav files 7 MB each, navdiff snapshots, navdumps, benches, caches; with the soldier addon also its journals and node-graph caches) only grows. navmeshng_nav_cleanup lists
--- (and with `confirm` deletes) OUR files older than navmeshng_nav_cleanup_days, keeping the navmeshng_nav_keep_backups newest backups of each map whatever their age; the caches
+-- (and with `confirm` deletes) OUR files older than navmeshng_nav_cleanup_days, keeping the navmeshng_nav_keep_backups newest backups of each map, and the record (.json) of its newest save, whatever their age; the caches
 -- (navmeshng_nav, and the soldier's node-graph tiles: they make the next load of a map fast) only with the word `caches`. It never touches garrysmod/maps or anything outside our folders.
 --   NM.OUR_DIRS / NM.Dirs()                  {dir, kind}: "backup" | "file" | "cache" (Dirs adds the soldier addon's folders, from the bridge)
 --   NM.CleanupPlan(files, now, opt) -> {delete = {files}, keep = {files}, bytes}      (pure) files = {{path, time, size}}, opt = {days, keepBackups, caches}
@@ -166,13 +166,16 @@ function NM.CleanupPlan(files, now, opt)
 	local plan = {delete = {}, keep = {}, bytes = 0}
 
 	-- the newest keepN backups of each map are kept (by the stamp in the name; the manifest goes with its .nav.dat)
-	local byMap, protected = {}, {}
+	-- and the newest record (.json) of each map that ends with a saved mesh (f.saved ~= false): it says that the .nav in use is ours, without it the next map start would build the mesh again
+	local byMap, protected, newest = {}, {}, {}
 
 	for _, f in ipairs(files) do
 		local d = dirOf(f.path)
 
 		if d and d.kind == "backup" then
 			local map, base = backupKey(f.path)
+
+			if map and f.saved ~= false and base > (newest[map] or "") then newest[map] = base end
 
 			if map and string.sub(f.path, -8) == ".nav.dat" then
 				byMap[map] = byMap[map] or {}
@@ -195,8 +198,8 @@ function NM.CleanupPlan(files, now, opt)
 
 		if d and (f.time or now) < limit then
 			if d.kind == "backup" then
-				local _, base = backupKey(f.path)
-				del = base ~= nil and not protected[base]
+				local map, base = backupKey(f.path)
+				del = base ~= nil and not protected[base] and not (newest[map] == base and string.sub(f.path, -5) == ".json")
 			elseif d.kind == "cache" then
 				del = opt.caches == true
 			else
@@ -237,6 +240,17 @@ function NM.ListOurFiles()
 		listDir(d.dir, out, 2)
 	end
 
+	-- a save or a restore that failed leaves a record with no saved mesh
+	for _, f in ipairs(out) do
+		local d = dirOf(f.path)
+		local _, base = backupKey(f.path)
+
+		if base and d and d.kind == "backup" then
+			local m = util.JSONToTable(file.Read(d.dir .. "/" .. base .. ".json", "DATA") or "")
+			f.saved = istable(m) and istable(m.saved) and isstring(m.saved.sha256)
+		end
+	end
+
 	return out
 end
 
@@ -273,6 +287,12 @@ function NM.Cleanup(ply, args)
 		elseif a == "days" and tonumber(args[i + 1]) then opt.days = tonumber(args[i + 1]) end
 	end
 
+	if not (opt.days >= 0) then
+		say("refused: the age in days must be 0 or more (" .. tostring(opt.days) .. " asked). Nothing was deleted.")
+
+		return lines
+	end
+
 	local files = NM.ListOurFiles()
 	local byDir = {}
 
@@ -305,7 +325,7 @@ function NM.Cleanup(ply, args)
 		confirm and "deleted" or "would delete", #plan.delete, plan.bytes / NM.MB, opt.days, opt.keepBackups, opt.caches and "" or "; caches kept: add `caches` to include them"))
 
 	if not confirm and #plan.delete > 0 then
-		say("to do it: navmeshng_nav_cleanup confirm" .. (opt.caches and " caches" or ""))
+		say("to do it: navmeshng_nav_cleanup confirm" .. (opt.caches and " caches" or "") .. " days " .. opt.days)
 	end
 
 	return lines

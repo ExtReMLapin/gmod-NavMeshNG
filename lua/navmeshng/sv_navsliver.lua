@@ -9,9 +9,9 @@
 -- (a soldier walks across each of them), so nothing here changes them: the job says so and walks a soldier across each.
 --
 -- (1) SLIVER (navmeshng_navsliver, a bug fix, default 1). Narrow (a side under 32 u, the hull of the brief) AND the 24 u body (26 with 1 u of give, the world and the fixed props counted: windows
---     with bars, a machine) fits at 0 to 2 of the nine places (the centre, the corners, the edge middles, each pulled in by half the body):
---       isolate  the body fits NOWHERE and a sweep of the body along the long axis is blocked, and the area's neighbours still join each other by another way of at most 6 links (an area that
---                is the only bridge between two parts of the mesh is never cut): every link to it is taken away (an area nothing reaches is not walked to);
+--     with bars, a machine) fits at 0 to 2 of the nine places (the centre, the corners, the edge middles, each pulled in by half the body). An area marked CROUCH is asked with the crouched body:
+--       isolate  the body fits NOWHERE and a sweep of the body along the long axis is blocked, and the area's neighbours still join each other by another way of at most 6 links, in the direction of the
+--                links and past no area cut off before (an area that is the only bridge between two parts of the mesh is never cut): every link to it is taken away (an area nothing reaches is not walked to);
 --       precise  the others (a tight place, or a bridge): the area is marked "sliver" in sv_navbad.lua's set: the path cost of entering it is multiplied by 8 (gsol_nav_bad_areas 1), a goal
 --                inside it still has a path. The generator's own rule (NG.Keep) only drops small CONNECTED GROUPS (under 16 cells), never a sliver beside a big floor; merging two areas is not
 --                done at run time (an engine area is a fixed rectangle: a merge renumbers the links that sv_navbad, sv_navclear, sv_navobstacle and sv_navrepair hold by id).
@@ -25,12 +25,12 @@
 --   NSL.Narrow(w, l) -> bool                        NSL.JudgeArea(f) -> "isolate" | "precise" | nil      f = {w, l, fit (places of nine the body fits), along (sweep passes)}   (pure)
 --   NSL.JudgePerch(f) -> "perch" | nil              f = {rise, w, l (the high area), stair (both areas of one flight)}                                                      (pure)
 --   NSL.JudgeSteep(f) -> "steep" | nil              f = {dz, gap, solid (the body starts in the world at one of the three places)}                                         (pure)
---   NSL.Points(A, half) -> {{x, y}, ...}            NSL.WayRound(neigh, skip, hops) -> bool   (pure) the neighbours of `skip` still join each other without it
+--   NSL.Points(A, half) -> {{x, y}, ...}            NSL.WayRound(out, skip, hops, into, gone) -> bool   (pure) every way through `skip` exists without it
 --   NSL.PlanMesh(areas, yield [, {all = true}]) -> plan   the plan of a mesh read by NavRepair.Read on the live world (nothing touched; all: the convars are not asked)
---   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand}, opt.stairEdge(a, b), opt.yield
+--   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ}, opt.stairEdge(a, b), opt.yield
 --   NSL.Run(opt) -> res     NSL.Start() -> bool, why     NSL.Undo() -> n     NSL.Marked(id) -> bool     NSL.Links() -> list     NSL.Count() -> n     NSL.Result() -> res     NSL.Line() -> string | nil
 --   NSL.Summary(res) -> string     NSL.Reset()
--- Test seams: NSL.State.Areas() -> list, .Source() -> "engine" | ..., .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b), .Disconnect(a, b), .Print(line), .Repairing() -> bool.
+-- Test seams: NSL.State.Areas() -> list, .Source() -> "engine" | ..., .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -43,6 +43,7 @@ NavMeshNG.NavSliver = NSL
 NSL.BODY = 26 -- u: the soldier's width (a perch is narrower than this)
 NSL.HULL = 32 -- u: a side under this makes an area narrow (the hull of the brief)
 NSL.HALF = 12 -- u: the half width of the hull tried (the 26 u body with 1 u of give)
+NSL.LOW = 45 -- u: the top of the crouched body, for the areas marked CROUCH (NG.CROUCH_HEIGHT of the generator that makes them)
 NSL.STEP = 18 -- u: a soldier steps up this much
 NSL.RIDGE = 2 -- places of three along a perch that have void on both long sides
 NSL.FEW = 2 -- places of nine: a narrow area the body fits at no more than this many is a sliver
@@ -63,7 +64,7 @@ local abs, min, max, floor, sqrt = math.abs, math.min, math.max, math.floor, mat
 local noop = function() end
 
 local marksSig -- the identity (the bridge's Key) of the mesh the marks are about
-local links, marks, count = {}, {}, 0 -- links: {from, to, kind} taken away; marks: [id] = true (precise)
+local links, marks, count = {}, {}, 0 -- links: {from, to, kind, sides} taken away; marks: [id] = true (precise)
 local done, result, run
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
@@ -124,26 +125,29 @@ function NSL.Points(A, half)
 	return list
 end
 
--- neigh[i] = array of the indices linked to i (either way). Do the neighbours of `skip` still reach each other, in at most `hops` links, when `skip` is gone?
-function NSL.WayRound(neigh, skip, hops)
-	local ring = neigh[skip] or {}
+-- Can `skip` go? out[i] / into[i] = arrays of the indices i links to / that link to i (into: out when every link is both ways), gone = {[i] = true} the areas cut off already. True when each area
+-- that enters `skip` still reaches each area it leaves for, in at most `hops` links: then no area of the mesh loses a way to another.
+local function reaches(out, from, skip, hops, gone)
+	local want, left = {}, 0
 
-	if #ring < 2 then return true end
+	for _, q in ipairs(out[skip] or {}) do
+		if q ~= from and not gone[q] then
+			want[q] = true
+			left = left + 1
+		end
+	end
 
-	local want = {}
+	if left == 0 then return true end
 
-	for k = 2, #ring do want[ring[k]] = true end
-
-	local left = #ring - 1
-	local seen = {[skip] = true, [ring[1]] = true}
-	local frontier = {ring[1]}
+	local seen = {[skip] = true, [from] = true}
+	local frontier = {from}
 
 	for _ = 1, hops do
 		local nextFrontier = {}
 
 		for _, v in ipairs(frontier) do
-			for _, w in ipairs(neigh[v] or {}) do
-				if not seen[w] then
+			for _, w in ipairs(out[v] or {}) do
+				if not seen[w] and not gone[w] then
 					seen[w] = true
 					nextFrontier[#nextFrontier + 1] = w
 
@@ -162,7 +166,17 @@ function NSL.WayRound(neigh, skip, hops)
 		if #frontier == 0 then break end
 	end
 
-	return left == 0
+	return false
+end
+
+function NSL.WayRound(out, skip, hops, into, gone)
+	gone = gone or {}
+
+	for _, p in ipairs((into or out)[skip] or {}) do
+		if not gone[p] and not reaches(out, p, skip, hops, gone) then return false end
+	end
+
+	return true
 end
 
 local function zAt(A, x, y)
@@ -204,7 +218,12 @@ local function inward(A, px, py, into)
 	return px + dx * t, py + dy * t
 end
 
--- The plan for a list of lint areas (NavMeshNG.NavLint's shape). opt.world = {fits(x, y, z, half) -> bool, sweep(ax, ay, az, bx, by, bz, half) -> bool, stand(x, y, z) -> bool (the body starts in the world), floorZ(x, y, z) -> z | nil},
+local function crouched(A)
+	return bit.band(A.attr or 0, NAV_MESH_CROUCH) ~= 0
+end
+
+-- The plan for a list of lint areas (NavMeshNG.NavLint's shape). opt.world = {fits(x, y, z, half, low) -> bool, sweep(ax, ay, az, bx, by, bz, half, low) -> bool, stand(x, y, z, low) -> bool (the body starts in the
+-- world), floorZ(x, y, z) -> z | nil}, low = the crouched body (NSL.LOW),
 -- opt.stairEdge(a, b) -> bool, opt.sliver / opt.perch / opt.steep = false to leave one rule out, opt.yield().
 function NSL.Plan(areas, opt)
 	opt = opt or {}
@@ -216,23 +235,17 @@ function NSL.Plan(areas, opt)
 	local n = #areas
 	local st = {areas = n, under26 = 0, under32 = 0, openStrips = 0, tight = 0, isolate = 0, precise = 0, bridge = 0, perch = 0, steep = 0, steepCandidates = 0, links = 0}
 	local plan = {isolate = {}, precise = {}, perch = {}, steep = {}, stats = st}
-	local neigh, seenPair = {}, {}
+	local out, into, gone = {}, {}, {} -- the links from and to each area; the areas cut off
 
-	for i = 1, n do neigh[i] = {} end
+	for i = 1, n do out[i], into[i] = {}, {} end
 
 	for i = 1, n do
 		if i % 128 == 0 then yield() end
 
 		for j in pairs(areas[i].to) do
 			st.links = st.links + 1
-
-			local key = min(i, j) * 4194304 + max(i, j)
-
-			if not seenPair[key] then
-				seenPair[key] = true
-				neigh[i][#neigh[i] + 1] = j
-				neigh[j][#neigh[j] + 1] = i
-			end
+			out[i][#out[i] + 1] = j
+			into[j][#into[j] + 1] = i
 		end
 	end
 
@@ -249,11 +262,11 @@ function NSL.Plan(areas, opt)
 		if mn < NSL.HULL then
 			st.under32 = st.under32 + 1
 
-			if opt.sliver ~= false and W and #neigh[i] > 0 then
-				local fit = 0
+			if opt.sliver ~= false and W and #out[i] + #into[i] > 0 then
+				local fit, low = 0, crouched(A)
 
 				for _, p in ipairs(NSL.Points(A, NSL.HALF)) do
-					if W.fits(p[1], p[2], zAt(A, p[1], p[2]), NSL.HALF) then
+					if W.fits(p[1], p[2], zAt(A, p[1], p[2]), NSL.HALF, low) then
 						fit = fit + 1
 
 						if fit > NSL.FEW then break end
@@ -276,17 +289,18 @@ function NSL.Plan(areas, opt)
 						ax0, ax1, ay0, ay1 = (A.x0 + A.x1) / 2, (A.x0 + A.x1) / 2, A.y0 + h, A.y1 - h
 					end
 
-					along = W.sweep(ax0, ay0, zAt(A, ax0, ay0), ax1, ay1, zAt(A, ax1, ay1), NSL.HALF)
+					along = W.sweep(ax0, ay0, zAt(A, ax0, ay0), ax1, ay1, zAt(A, ax1, ay1), NSL.HALF, low)
 
 					local verdict = NSL.JudgeArea({w = w, l = l, fit = fit, along = along})
 
-					if verdict == "isolate" and not NSL.WayRound(neigh, i, NSL.HOPS) then
+					if verdict == "isolate" and not NSL.WayRound(out, i, NSL.HOPS, into, gone) then
 						verdict = "precise"
 						st.bridge = st.bridge + 1
 					end
 
 					if verdict == "isolate" then
 						plan.isolate[#plan.isolate + 1] = i
+						gone[i] = true
 						st.isolate = st.isolate + 1
 					elseif verdict == "precise" then
 						plan.precise[#plan.precise + 1] = i
@@ -298,11 +312,8 @@ function NSL.Plan(areas, opt)
 	end
 
 	-- (2) perches and (3) steep slopes: the links
-	local gone = {}
 	local ridgeOf = {} -- [area index] = places of three with void on both long sides
 	local seenSteep = {}
-
-	for _, i in ipairs(plan.isolate) do gone[i] = true end
 
 	local function ridge(j)
 		local r = ridgeOf[j]
@@ -371,7 +382,7 @@ function NSL.Plan(areas, opt)
 
 					local pax, pay = inward(A, xa, ya, NSL.INTO)
 					local pbx, pby = inward(B, xb, yb, NSL.INTO)
-					local solid = W.stand(pax, pay, zAt(A, pax, pay)) and W.stand(pbx, pby, zAt(B, pbx, pby))
+					local solid = W.stand(pax, pay, zAt(A, pax, pay), crouched(A)) and W.stand(pbx, pby, zAt(B, pbx, pby), crouched(B))
 
 					if NSL.JudgeSteep({dz = dz, gap = run_, solid = solid}) == "steep" then
 						plan.steep[#plan.steep + 1] = {i, j}
@@ -414,8 +425,21 @@ NSL.State.Budget = function()
 	return NavMeshNG.SliceSeconds()
 end
 
-NSL.State.Connect = function(a, b)
-	a:ConnectTo(b)
+NSL.State.Connect = function(a, b, side)
+	NavMeshNG.Require("NavGen").Reconnect(a, b, side)
+end
+
+-- the sides of a the link to b is on (a pair can be linked by more than one)
+NSL.State.Sides = function(a, b)
+	local list = {}
+
+	for d = 0, 3 do
+		for _, o in ipairs(a:GetAdjacentAreasAtSide(d)) do
+			if o == b then list[#list + 1] = d end
+		end
+	end
+
+	return list
 end
 
 NSL.State.Disconnect = function(a, b)
@@ -426,28 +450,32 @@ NSL.State.Print = function(line)
 	print(line)
 end
 
--- the body's three questions to the world: it stops at the world and at the entities the mesh treats as obstacles (a locked door, a pane, a fixed prop: window bars, a machine)
+-- the body's three questions to the world: it stops at the world and at the entities the mesh treats as obstacles (a locked door, a pane, a fixed prop: window bars, a machine), as navmeshng_navgen_entities
+-- says for the generation (1: not at a pane; 0: at no prop): the pass must not take away what the generation just made
 NSL.State.World = function()
 	local out = {}
 	local from, to = Vector(0, 0, 0), Vector(0, 0, 0)
 	local Bridge = NavMeshNG.Bridge
+	local mode = NavMeshNG.Cvar("navmeshng_navgen_entities")
 
 	local function filter(ent)
 		if ent:IsWorld() then return true end
 
-		if Bridge.ObstacleKind(ent) ~= nil then return true end
+		local kind = Bridge.ObstacleKind(ent)
 
-		return Bridge.PropFixed(ent)
+		if kind then return kind ~= "glass" or mode ~= 1 end
+
+		return mode ~= 0 and Bridge.PropFixed(ent)
 	end
 
 	local mins, maxs = Vector(0, 0, NSL.STEP), Vector(0, 0, 72)
 	local tr = {start = from, endpos = to, mask = MASK_NPCSOLID, filter = filter, output = out, mins = mins, maxs = maxs}
 
-	local function hull(ax, ay, az, bx, by, bz, half, base)
+	local function hull(ax, ay, az, bx, by, bz, half, low)
 		from:SetUnpacked(ax, ay, az + 1)
 		to:SetUnpacked(bx, by, bz + 1)
-		mins:SetUnpacked(-half, -half, base)
-		maxs:SetUnpacked(half, half, 72)
+		mins:SetUnpacked(-half, -half, NSL.STEP)
+		maxs:SetUnpacked(half, half, low and NSL.LOW or 72)
 		util.TraceHull(tr)
 
 		return not (out.StartSolid or out.Hit)
@@ -466,14 +494,14 @@ NSL.State.World = function()
 
 			return r.Hit and not r.StartSolid and r.HitPos.z or nil
 		end,
-		fits = function(x, y, z, half) return hull(x, y, z, x, y, z, half, NSL.STEP) end,
-		sweep = function(ax, ay, az, bx, by, bz, half) return hull(ax, ay, az, bx, by, bz, half, NSL.STEP) end,
+		fits = function(x, y, z, half, low) return hull(x, y, z, x, y, z, half, low) end,
+		sweep = hull,
 		-- standing: from 2 u over the floor (the feet) to the head; started inside the world = the point is in a slope or a wall
-		stand = function(x, y, z)
+		stand = function(x, y, z, low)
 			from:SetUnpacked(x, y, z)
 			to:SetUnpacked(x, y, z)
 			mins:SetUnpacked(-NSL.HALF, -NSL.HALF, 2)
-			maxs:SetUnpacked(NSL.HALF, NSL.HALF, 72)
+			maxs:SetUnpacked(NSL.HALF, NSL.HALF, low and NSL.LOW or 72)
 			util.TraceHull(tr)
 
 			return out.StartSolid == true
@@ -562,12 +590,17 @@ local function execute(opt)
 		local from, to = list[a], list[b]
 
 		if IsValid(from) and IsValid(to) and areas[a].to[b] then
-			NSL.State.Disconnect(from, to)
+			local sides = NSL.State.Sides(from, to)
+
+			for _ = 1, max(1, #sides) do NSL.State.Disconnect(from, to) end -- the engine takes one side away at a time
+
 			areas[a].to[b] = nil
-			links[#links + 1] = {from = areas[a].id, to = areas[b].id, kind = kind}
+			links[#links + 1] = {from = areas[a].id, to = areas[b].id, kind = kind, sides = sides}
 			count = count + 1
 		end
 	end
+
+	if marksSig ~= NSL.State.MeshSig() then marks = {} end -- those of another mesh: its ids name other areas here
 
 	for k, i in ipairs(plan.isolate) do
 		if k % 32 == 0 then yield() end
@@ -679,7 +712,8 @@ function NSL.Undo()
 		local from, to = byId[l.from], byId[l.to]
 
 		if from and to and IsValid(from) and IsValid(to) then
-			NSL.State.Connect(from, to)
+			for k = 1, max(1, #l.sides) do NSL.State.Connect(from, to, l.sides[k]) end
+
 			n = n + 1
 		end
 	end
@@ -764,6 +798,14 @@ function NSL.Reset()
 	epoch = epoch + 1
 	run, links, marks, count, done, result, marksSig = nil, {}, {}, 0, nil, nil, nil
 end
+
+-- the mesh was replaced (a restore, a generation): the cuts recorded are about areas that are gone, and their ids name other areas now. The marks know their mesh (marksSig): the same one loaded again
+-- has them back. The start planned after the map load stays planned.
+NavMeshNG.Bridge.OnChanged("navsliver", function()
+	if run then finish(nil) end
+
+	links, count, done, result = {}, 0, nil, nil
+end)
 
 NavMeshNG.MapReady.Add("NavMeshNG navsliver", function()
 	NSL.Reset()

@@ -22,6 +22,7 @@
 --   stale_map     the file is the shipped one, or one we saved, but the map's hash is NOT the stored one (the author updated the map): the mesh is not trusted: regenerate
 --   foreign       a mesh that is not ours (the map's own, another addon's, a hand edit): regenerate (the release may keep it by its own setting)
 --   none          garrysmod/maps holds no .nav for the map (the engine has no mesh, or an addon's): generate
+-- result.ours: our generator made it (shipped, or saved here; a restored mesh or one of the map's author saved by hand is kept but is not ours), result.gen: with which version (nil: not noted)
 -- navmeshng_navgen_shipped 0 turns the trust off: whatever the verdict, the action is "regenerate".
 --
 -- WHAT THE MAP HASH COVERS (decided from the reading of navgen/sv_navbsp.lua, which parses the same file): the header (BSP version, map revision) and the GEOMETRY lumps only, each by its
@@ -257,7 +258,7 @@ end
 -- The boot check
 
 -- input: {map, nav = the bytes of the file the engine loads (nil: none), entry = the manifest's entry of the map (nil: none), saved = list of SHA-256 of meshes this addon saved for the map,
--- mapHash = the map's hash (nil: could not be computed), enabled = navmeshng_navgen_shipped (default true), liveAreas, gameNav = what a GAME-path read gives (the mounted addon's file), sha = function}
+-- savedMaps, savedMade = the other answers of NS.SavedHashes, mapHash = the map's hash (nil: could not be computed), enabled = navmeshng_navgen_shipped (default true), liveAreas, gameNav = what a GAME-path read gives (the mounted addon's file), sha = function}
 function NS.Judge(inp)
 	local sha = inp.sha or util.SHA256
 	local map = tostring(inp.map)
@@ -290,6 +291,8 @@ function NS.Judge(inp)
 	local e = inp.entry
 
 	if e and e.sha256 == r.sha256 then
+		r.ours, r.gen = true, e.gen
+
 		if not inp.mapHash then
 			return done("stale_map", "regenerate", "the mesh is the one shipped for " .. map .. " but the map's hash could not be computed: it is not trusted")
 		end
@@ -308,6 +311,8 @@ function NS.Judge(inp)
 	for _, s in ipairs(inp.saved or {}) do
 		if s == r.sha256 then
 			local maps = inp.savedMaps and inp.savedMaps[s]
+			local made = inp.savedMade and inp.savedMade[s]
+			r.ours, r.gen = made ~= nil, made and made.gen
 
 			-- the map was updated since the save. A save with no map hash (an older version of this addon) and a map that cannot be hashed now are trusted: else the mesh would be built at each load
 			if maps and #maps > 0 and inp.mapHash and not table.HasValue(maps, inp.mapHash) then
@@ -331,16 +336,17 @@ function NS.Judge(inp)
 	return done("foreign", "regenerate", why)
 end
 
--- the SHA-256 of every mesh this addon saved for `map` on this server (the manifests of data/navmeshng_navbackup, field `saved`), and {sha256 = list of the hashes of the maps it was saved on}
+-- the SHA-256 of every mesh this addon saved for `map` on this server (the manifests of data/navmeshng_navbackup, field `saved`), {sha256 = list of the hashes of the maps it was saved on},
+-- and {sha256 = {gen}} for those our generator made (field `source`; a record of the first published version has none: the boot flow saved only our meshes, a command any mesh)
 function NS.SavedHashes(map, W)
-	local list, maps = {}, {}
+	local list, maps, made = {}, {}, {}
 	local NSV = NavMeshNG.NavSave
 
-	if not (NSV and NSV.List and (W or NSV.RealWorld)) then return list, maps end
+	if not (NSV and NSV.List and (W or NSV.RealWorld)) then return list, maps, made end
 
 	local ok, entries = pcall(function() return NSV.List(W or NSV.RealWorld()) end)
 
-	if not ok then return list, maps end
+	if not ok then return list, maps, made end
 
 	for _, e in ipairs(entries or {}) do
 		local m = e.manifest
@@ -353,10 +359,15 @@ function NS.SavedHashes(map, W)
 				maps[s] = maps[s] or {}
 				maps[s][#maps[s] + 1] = m.mapHash
 			end
+
+			if m.source == "generator" or m.source == nil and m.by == "navboot" and not m.restoredFrom then
+				made[s] = made[s] or {}
+				made[s].gen = made[s].gen or tonumber(m.gen)
+			end
 		end
 	end
 
-	return list, maps
+	return list, maps, made
 end
 
 -- the boot check on the real server. opt overrides an input by name (tests); opt.yield for the hash
@@ -375,9 +386,9 @@ function NS.Verify(opt)
 		inp.entry = NS.ManifestEntry(map, {text = opt.manifestText})
 	end
 
-	inp.saved, inp.savedMaps = opt.saved, opt.savedMaps
+	inp.saved, inp.savedMaps, inp.savedMade = opt.saved, opt.savedMaps, opt.savedMade
 
-	if not inp.saved then inp.saved, inp.savedMaps = NS.SavedHashes(map) end
+	if not inp.saved then inp.saved, inp.savedMaps, inp.savedMade = NS.SavedHashes(map) end
 
 	inp.liveAreas = opt.liveAreas or navmesh.GetNavAreaCount()
 

@@ -10,7 +10,7 @@
 --   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
 --   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
---   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
+--   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
 
@@ -306,8 +306,36 @@ function NB.FloorPoints(bsp, opt)
 	return pts, st
 end
 
+-- the brushes of the brush entities (the models but the world, 0), as {brush index = true}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf), that name their LEAFBRUSHES
+local function modelBrushes(read, header)
+	local models, nodes, leafs, list = lumpOf(read, header, NB.LUMP.MODELS), lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, 17)
+
+	if not (models and nodes and leafs and list) then return nil, "a model lump could not be read (or decompressed)" end
+
+	local size = i32(header, 5) >= 20 and 32 or 56 -- of a leaf: before version 20 it holds its light
+	local set = {}
+
+	for m = 1, floor(#models / 48) - 1 do
+		local stack = {i32(models, m * 48 + 37)}
+
+		while #stack > 0 do
+			local n = table.remove(stack)
+
+			if n >= 0 then
+				stack[#stack + 1], stack[#stack + 2] = i32(nodes, n * 32 + 5), i32(nodes, n * 32 + 9)
+			else
+				local o = (-1 - n) * size + 25
+
+				for k = u16(leafs, o), u16(leafs, o) + u16(leafs, o + 2) - 1 do set[u16(list, k * 2 + 1)] = true end
+			end
+		end
+	end
+
+	return set
+end
+
 -- The ladder brushes: func_ladder and the invisible-ladder texture leave no entity in a compiled map, only a brush with CONTENTS_LADDER. The box comes from the axial planes, which the compiler gives every
--- brush (its own, or bevels).
+-- brush (its own, or bevels). Not those of a brush entity (a grate of a lift, a func_illusionary, a func_physbox): they are stored around its origin, and most of them move or stop nobody.
 function NB.LadderBoxes(read, opt)
 	local header, why = headerOf(read)
 
@@ -318,12 +346,16 @@ function NB.LadderBoxes(read, opt)
 
 	if not (brushes and sides and planes) then return nil, "a brush lump could not be read (or decompressed)" end
 
+	local owned, whyNot = modelBrushes(read, header)
+
+	if not owned then return nil, whyNot end
+
 	local boxes = {}
 
 	for k = 0, floor(#brushes / 12) - 1 do
 		local o = k * 12 + 1
 
-		if band(i32(brushes, o + 8), CONTENTS_LADDER) ~= 0 then
+		if band(i32(brushes, o + 8), CONTENTS_LADDER) ~= 0 and not owned[k] then
 			local first, count = i32(brushes, o), i32(brushes, o + 4)
 			local b = {}
 

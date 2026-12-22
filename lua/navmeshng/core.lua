@@ -1,7 +1,7 @@
 -- NavMeshNG core (NAVSEP1, 2026-12-13, owner: "everything must really be separate, entirely"): the small shared base of the navmesh addon (navmeshng, folder nav/ of the repository).
 -- It needs NOTHING of the soldier addon. What the soldier addon used to give the nav files is here, small and its own:
 --   NavMeshNG.Cvar(name)                     the cached value of a convar of this addon (a number when it reads as one), the same contract as the soldier addon's settings, which it does not use
---   NavMeshNG.AddCvar(name, default, help, flags)   registers one (server: CreateConVar, archived and announced by default; client: the default), in NavMeshNG.CONVARS = {{name, default, help}, ...}
+--   NavMeshNG.AddCvar(name, default, help, flags)   registers one (server: CreateConVar, archived and announced by default; client: the default, and CreateConVar for a replicated one), in NavMeshNG.CONVARS = {{name, default, help}, ...}
 --   NavMeshNG.Fault                          Report / Call / Entry / Hook / Step / SafeTimer: an error in a hook or a repeating timer is reported ONCE per distinct message and never reaches the engine
 --   NavMeshNG.SafeTimer(name, delay, repetitions, fn)    timer.Create that survives an error in fn (the engine would remove a repeating timer whose function throws)
 --   NavMeshNG.Chat.Split / Print / Console   chat and console lines cut under the engine's 255-byte limit
@@ -88,8 +88,10 @@ local index = {}
 
 for i, c in ipairs(G.CONVARS) do index[c[1]] = i end
 
+-- a setting whose default is a number is always a number: a text (empty, a word) reads as its default, so no reader has to stand a text
 local function store(name, value)
-	cache[name] = tonumber(value) or value
+	local row = G.CONVARS[index[name]]
+	cache[name] = tonumber(value) or row and tonumber(row[2]) or value
 end
 
 function G.Cvar(name)
@@ -141,6 +143,9 @@ function G.AddCvar(name, default, help, flags)
 		store(name, cv:GetString())
 		cvars.AddChangeCallback(name, function(n, _, new) store(n, new) end, "navmeshng_cache")
 	else
+		-- a replicated convar must exist on the client too, or a remote player has none to read (the server's value comes to it; the host of a listen server gets the server's own object)
+		if bit.band(G.CvarFlagsOf[name], FCVAR_REPLICATED) ~= 0 then CreateConVar(name, default, flags, help) end
+
 		store(name, default)
 	end
 

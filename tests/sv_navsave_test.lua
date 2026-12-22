@@ -717,6 +717,7 @@ return ({
 					Reset = function() calls[#calls + 1] = "reset" end,
 					GetNavAreaCount = function() return #made end, -- NM-13: NavMeshNG.NavBlocked.Ask (called by Rebuild) counts the areas
 					CreateNavArea = newArea,
+					FindInBox = function() return {} end, -- NL.Create takes off the joins the engine made by itself: this one makes none
 					CreateNavLadder = function(top, bottom, width, normal, kind)
 						assert(isvector(top) and isvector(bottom) and isnumber(width) and isvector(normal) and isnumber(kind))
 						ladder = {top = top, bottom = bottom, width = width, normal = normal, set = {}, links = {}}
@@ -726,6 +727,10 @@ return ({
 						ladder.SetTopBehindArea = function(self, a) self.set.topBehind = a end
 						ladder.SetBottomArea = function(self, a) assert(istable(a)) self.set.bottom = a end
 						ladder.ConnectTo = function(self, a) self.links[#self.links + 1] = a end
+						ladder.GetID = function() return 5 end
+						ladder.GetLength = function() return top:Distance(bottom) end
+
+						for _, k in ipairs({"Bottom", "TopForward", "TopLeft", "TopRight", "TopBehind"}) do ladder["Get" .. k .. "Area"] = function() end end
 
 						return ladder
 					end

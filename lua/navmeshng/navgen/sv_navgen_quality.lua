@@ -896,9 +896,11 @@ function NG.TouchLinks(W, G, R, L, keep, opt)
 									end
 								elseif dz < 0 and needAB and walks(ax, ay, az, qx, qy, qz) then
 									drop[a][b] = true
+									NG.LeaveBy(L, a, b, axis == "y" and (sa < 0 and 1 or 2) or sa < 0 and 3 or 4)
 									made = made + 1
 								elseif dz > 0 and needBA and walks(qx, qy, qz, ax, ay, az) then
 									drop[b][a] = true
+									NG.LeaveBy(L, b, a, axis == "y" and (sa < 0 and 2 or 1) or sa < 0 and 4 or 3)
 									made = made + 1
 								end
 							end

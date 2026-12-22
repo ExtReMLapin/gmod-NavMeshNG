@@ -387,6 +387,27 @@ return ({
 			end
 		},
 		{
+			name = "boot check, who made the mesh: r.ours and r.gen, for a shipped mesh and for the saves of our generator, kept or stale; not for a save of another mesh",
+			func = function()
+				local inp = shippedInput()
+				expect(NS.Judge(inp).ours).to.beTrue()
+				expect(NS.Judge(inp).gen).to.equal(inp.entry.gen)
+
+				local nav = navFile(4)
+				local sha = util.SHA256(nav)
+
+				for _, hash in ipairs({HASH_A, HASH_B}) do
+					local made = {map = "m", nav = nav, saved = {sha}, savedMaps = {[sha] = {HASH_A}}, mapHash = hash, savedMade = {[sha] = {gen = 7}}}
+					expect(NS.Judge(made).ours).to.beTrue()
+					expect(NS.Judge(made).gen).to.equal(7)
+					made.savedMade = {}
+					expect(NS.Judge(made).ours).to.beFalse()
+				end
+
+				expect(NS.Judge({map = "m", nav = nav}).ours).toNot.beTrue()
+			end
+		},
+		{
 			name = "boot check, no file in garrysmod/maps but a mesh in memory: the reason says that it comes from an addon",
 			func = function()
 				local r = NS.Judge({map = "m", nav = nil, liveAreas = 2174})

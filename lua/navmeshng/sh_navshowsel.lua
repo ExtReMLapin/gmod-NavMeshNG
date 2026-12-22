@@ -15,6 +15,16 @@ NavMeshNG = NavMeshNG or {}
 local Sel = {}
 NavMeshNG.NavShowSel = Sel
 
+-- the convars of the viewer, in this shared file because a replicated convar must be declared in the two realms
+local CHEAT = bit.bor(FCVAR_REPLICATED, FCVAR_CHEAT, FCVAR_NOTIFY) -- not archived: a cheat switch starts at 0 every session
+local PLAIN = FCVAR_REPLICATED
+
+NavMeshNG.AddCvar("navmeshng_navshow", "0", "1 = draw the live navmesh around you (needs sv_cheats 1; set on the server console of a dedicated server). 0 = nothing", CHEAT)
+NavMeshNG.AddCvar("navmeshng_navshow_radius", "2500", "navmesh viewer: only the areas this close to the player are drawn, units, the same distance up, down and sideways (500 to 20000)", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_max_draw", "1500", "navmesh viewer: most areas drawn at once, the nearest first (50 to 20000); the links are drawn up to three times this", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_lift", "4", "navmesh viewer: the drawing floats this many units above the floor so that it does not sink into it (0 to 30)", PLAIN)
+NavMeshNG.AddCvar("navmeshng_navshow_fast", "1", "navmesh viewer: 1 = the drawing is batched into a few meshes rebuilt when the selection changes (about 20 times lighter); 0 = one call per line", PLAIN)
+
 -- the width in bits of the number of an area in the links of the net message: 18 bits hold up to 262 143 (gm_boreas has 66 989; a 16-bit number made a link to area 66 988 arrive as 1 452)
 Sel.ID_BITS = 18
 -- a coordinate travels as a signed 18-bit number of half units

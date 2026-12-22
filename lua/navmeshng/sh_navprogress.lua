@@ -52,12 +52,12 @@ function NPG.EndText(info)
 
 		if why == "" then return "The navmesh could not be built." end
 
-		return "The navmesh could not be built: " .. string.sub(why, 1, 120) .. "."
+		return "The navmesh could not be built: " .. NavMeshNG.Chat.Split(why, 120)[1] .. "." -- cut between two letters, never inside one
 	end
 
 	local n = info.areas or 0
 	local head = "The navmesh is ready (" .. n .. (n == 1 and " area" or " areas") .. ") and applied now. "
-	local path = "maps/" .. string.sub(tostring(info.map or "<map>"), 1, 32) .. ".nav"
+	local path = "maps/" .. string.sub(tostring(info.map or "<map>"), 1, 64) .. ".nav"
 
 	if info.saved == "saved" then return head .. "It was saved to " .. path .. "." end
 

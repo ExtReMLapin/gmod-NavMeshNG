@@ -1,0 +1,626 @@
+-- T09: what a PLAYER sees (the progress bar, the shockwave, the navmesh viewer), run without a game client. GLuaTest format, server realm.
+-- The production files of the client are loaded for real, through the real autorun, in a sandbox that plays the client: only the files the server sent with AddCSLuaFile exist there, and the engine's
+-- screen (draw, surface, render), clock, hooks and convars are recorders. The messages are the real ones: what the server's code writes with net.Write* is recorded with its type and its number of
+-- bits, then read back by the client's own net.Receive functions; a read that does not match the write (type, bits, order, too many, too few) is an error.
+-- What only a real client shows (pixels, frame time, what the engine does with a replicated convar) is in tests/jobs/t09_client_live_job.lua.
+
+local undo = {}
+
+local function later(fn) undo[#undo + 1] = fn end
+
+local function replace(t, k, v)
+	local old = t[k]
+	later(function() t[k] = old end)
+	t[k] = v
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The wire: the server's writes recorded, then read back by the client
+
+local function record(fn)
+	local msgs, cur = {}, nil
+
+	local function op(kind, v, bits)
+		cur.ops[#cur.ops + 1] = {kind = kind, v = v, bits = bits}
+	end
+
+	local real = {}
+
+	for _, k in ipairs({"Start", "WriteUInt", "WriteInt", "WriteBool", "WriteString", "Send"}) do real[k] = net[k] end
+
+	net.Start = function(name) cur = {name = name, ops = {}} return true end
+	net.WriteUInt = function(v, bits)
+		if v ~= math.floor(v) or v < 0 or v >= 2 ^ bits then error("WriteUInt(" .. tostring(v) .. ", " .. bits .. ") does not fit") end
+
+		op("UInt", v, bits)
+	end
+	net.WriteInt = function(v, bits)
+		if v ~= math.floor(v) or v < -2 ^ (bits - 1) or v >= 2 ^ (bits - 1) then error("WriteInt(" .. tostring(v) .. ", " .. bits .. ") does not fit") end
+
+		op("Int", v, bits)
+	end
+	net.WriteBool = function(v) op("Bool", v and true or false) end
+	net.WriteString = function(v) op("String", v) end
+	net.Send = function(to) cur.to = to msgs[#msgs + 1] = cur cur = nil end
+
+	local ok, err = pcall(fn)
+
+	for k, f in pairs(real) do net[k] = f end
+
+	if not ok then error(err, 0) end
+
+	return msgs
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The client
+
+-- what the server sends: the real autorun with SERVER on, its includes and its AddCSLuaFile recorded (files.lua is the only file it runs)
+local function sentFiles()
+	local sent = {["autorun/navmeshng_init.lua"] = true}
+	local env = {CLIENT = false, SERVER = true}
+
+	env.AddCSLuaFile = function(path) if path then sent[path] = true end end
+	env.include = function(path)
+		if path == "navmeshng/files.lua" then
+			local fn = CompileString(NavMeshNG.Read(path), path)
+			setfenv(fn, env)
+			fn()
+			env.NavMeshNG.Include = function() end
+			env.NavMeshNG.Require = function() end
+		end
+	end
+	setmetatable(env, {__index = function(_, k) if k ~= "NavMeshNG" then return _G[k] end end})
+
+	local fn = CompileString(NavMeshNG.Read("autorun/navmeshng_init.lua"), "autorun/navmeshng_init.lua")
+	setfenv(fn, env)
+	fn()
+
+	return sent
+end
+
+-- opts.convars = {name = number}: convars of the server this client sees too (the host of a listen server shares them)
+local function newClient(opts)
+	opts = opts or {}
+	local C = {now = 100, hooks = {}, receivers = {}, convars = {}, errors = {}, asked = {}, quads = {}, lines = 0, texts = {}, rects = {}, boxes = {}, missing = {}, timers = {}}
+	local sent = sentFiles()
+	local env = {CLIENT = true, SERVER = false}
+	C.env, C.sent = env, sent
+
+	setmetatable(env, {__index = function(_, k) if k ~= "NavMeshNG" then return _G[k] end end})
+
+	local function convar(name, value)
+		local c = {value = tostring(value)}
+
+		function c:GetInt() return math.floor(tonumber(self.value) or 0) end
+		function c:GetFloat() return tonumber(self.value) or 0 end
+		function c:GetBool() return (tonumber(self.value) or 0) ~= 0 end
+		function c:GetString() return self.value end
+		C.convars[name] = c
+
+		return c
+	end
+
+	for name, v in pairs(opts.convars or {}) do convar(name, v) end
+
+	env.CreateClientConVar = function(name, default) return C.convars[name] or convar(name, default) end
+	env.CreateConVar = env.CreateClientConVar
+	env.GetConVar = function(name) return C.convars[name] end
+	env.include = function(path)
+		if not sent[path] then C.missing[#C.missing + 1] = path error("the server never sent " .. path) end
+
+		local fn = CompileString(NavMeshNG.Read(path), path)
+		setfenv(fn, env)
+
+		return fn()
+	end
+	env.file = setmetatable({Exists = function(path, where) return where == "LUA" and sent[path] == true end}, {__index = file})
+	env.hook = {
+		Add = function(ev, id, fn) C.hooks[ev] = C.hooks[ev] or {} C.hooks[ev][id] = fn end,
+		Remove = function(ev, id) if C.hooks[ev] then C.hooks[ev][id] = nil end end,
+		Run = function() end,
+		GetTable = function() return C.hooks end
+	}
+	env.cvars = {AddChangeCallback = function() end, RemoveChangeCallback = function() end}
+	env.timer = {Create = function(n, _, _, fn) C.timers[n] = fn end, Simple = function() end, Remove = function(n) C.timers[n] = nil end}
+	env.ErrorNoHalt = function(...) C.errors[#C.errors + 1] = table.concat({...}, "") end
+	env.print = function() end
+	env.RealTime = function() return C.now end
+	env.ScrW = function() return 1280 end
+	env.ScrH = function() return 720 end
+	env.EyePos = function() return C.eye or Vector(-500, 50, 64) end
+	env.EyeAngles = function() return C.angles or Angle(0, 0, 0) end
+	env.LocalPlayer = function() return {IsValid = function() return true end, GetFOV = function() return 90 end, GetPos = function() return C.eye or Vector(-500, 50, 0) end} end
+	env.CreateMaterial = function() return {} end
+
+	-- the reader of the wire
+	local reading
+
+	local function take(kind, bits)
+		reading.at = reading.at + 1
+		local o = reading.ops[reading.at]
+
+		if not o then error("the client reads past the end of the message") end
+		if o.kind ~= kind or o.bits ~= bits then error("the client reads " .. kind .. " " .. tostring(bits) .. ", the server wrote " .. o.kind .. " " .. tostring(o.bits)) end
+
+		return o.v
+	end
+
+	env.net = {
+		Receive = function(name, fn) C.receivers[name] = fn end,
+		ReadUInt = function(bits) return take("UInt", bits) end,
+		ReadInt = function(bits) return take("Int", bits) end,
+		ReadBool = function() return take("Bool") end,
+		ReadString = function() return take("String") end,
+		Start = function(name) C.asked[#C.asked + 1] = name end,
+		SendToServer = function() end
+	}
+
+	-- partial = true: a client that ignores a message may leave it unread
+	function C.deliver(msgs, partial)
+		for _, m in ipairs(msgs) do
+			local fn = C.receivers[m.name]
+
+			if not fn then error("the client has no receiver for " .. m.name) end
+
+			reading = {ops = m.ops, at = 0}
+			fn(#m.ops, nil)
+
+			if not partial and reading.at ~= #m.ops then error("the client left " .. (#m.ops - reading.at) .. " values unread") end
+		end
+	end
+
+	-- the screen
+	local color
+
+	env.surface = {
+		SetDrawColor = function(r, g, b) if istable(r) then color = {r = r.r, g = r.g, b = r.b} else color = {r = r, g = g, b = b} end end,
+		DrawRect = function(x, y, w, h) C.rects[#C.rects + 1] = {x = x, y = y, w = w, h = h, r = color.r, g = color.g, b = color.b} end
+	}
+	env.draw = {
+		RoundedBox = function(_, x, y, w, h) C.boxes[#C.boxes + 1] = {x = x, y = y, w = w, h = h} end,
+		SimpleText = function(text) C.texts[#C.texts + 1] = text end
+	}
+	env.render = {
+		SetColorMaterial = function() end,
+		SetMaterial = function() end,
+		CullMode = function(mode) C.cull = mode end,
+		DrawQuad = function(a, b, c, _, col) C.quads[#C.quads + 1] = {x = (a.x + b.x) / 2, y = (a.y + c.y) / 2, z = a.z, r = col.r, g = col.g, b = col.b, a = col.a} end,
+		DrawLine = function() C.lines = C.lines + 1 end
+	}
+	env.MATERIAL_CULLMODE_CCW, env.MATERIAL_CULLMODE_NONE, env.MATERIAL_QUADS, env.MATERIAL_LINES = 0, 2, 7, 1
+
+	-- one frame of an event
+	function C.frame(ev, ...)
+		C.quads, C.lines, C.texts, C.rects, C.boxes = {}, 0, {}, {}, {}
+
+		local run = {}
+
+		for id, fn in pairs(C.hooks[ev] or {}) do run[id] = fn end
+		for _, fn in pairs(run) do fn(...) end
+	end
+
+	function C.count(ev) return table.Count(C.hooks[ev] or {}) end
+
+	env.include("autorun/navmeshng_init.lua")
+
+	return C
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The server side of a wave or of the viewer: a made-up mesh, a made-up admin, the timers run by hand
+
+local function player1(x, y)
+	return {IsValid = function() return true end, UserID = function() return 9001 end, IsAdmin = function() return true end, IsSuperAdmin = function() return true end,
+		IsListenServerHost = function() return false end, GetPos = function() return Vector(x or 50, y or 50, 0) end}
+end
+
+-- areas = {{x, y, size, z, links = {numbers}}...}: x, y = the low corner
+local function useMesh(areas)
+	local list = {}
+
+	for i, a in ipairs(areas) do
+		local x, y, s, z = a[1], a[2], a[3], a[4] or 0
+		local corners = {[0] = Vector(x, y, z), Vector(x + s, y, z), Vector(x + s, y + s, z), Vector(x, y + s, z)}
+		local o = {}
+		o.IsValid = function() return true end
+		o.GetID = function() return 7000 + i end
+		o.GetCorner = function(_, c) return corners[c] end
+		o.GetAdjacentAreas = function()
+			local out = {}
+
+			for _, j in ipairs(a.links or {}) do out[#out + 1] = list[j] end
+
+			return out
+		end
+		list[i] = o
+	end
+
+	replace(navmesh, "GetAllNavAreas", function() return list end)
+	replace(navmesh, "GetNavAreaCount", function() return #list end)
+end
+
+-- a row of n squares of 100 u along +x, linked both ways, then one square beside the first with no link (behind a wall)
+local function row(n)
+	local areas = {}
+
+	for i = 1, n do areas[i] = {(i - 1) * 100, 0, 100, links = {i > 1 and i - 1 or nil}} end
+	for i = 1, n - 1 do table.insert(areas[i].links, i + 1) end
+
+	areas[n + 1] = {200, 150, 100, links = {}}
+
+	return areas
+end
+
+local function sendWave(ply)
+	local NW = NavMeshNG.NavWave
+
+	return record(function()
+		local timers = {}
+		local real = NavMeshNG.SafeTimer
+		NavMeshNG.SafeTimer = function(name, _, reps, fn) timers[name] = {reps = reps, fn = fn} end
+
+		local ok, err = pcall(function()
+			if not NW.Start({ply}) then error("the wave did not start") end
+
+			local guard = 0
+
+			while NW.IsBuilding() do
+				timers["navmeshng_navwave_build"].fn()
+				guard = guard + 1
+				if guard > 100000 then error("the snapshot never ended") end
+			end
+
+			local t = timers["navmeshng_navwave_send_9001"]
+
+			for _ = 1, t.reps do t.fn() end
+		end)
+
+		NavMeshNG.SafeTimer = real
+		NW.Cancel()
+
+		if not ok then error(err, 0) end
+	end)
+end
+
+local WAVE = "PostDrawTranslucentRenderables"
+
+local function bar(phase, pct, state)
+	return record(function() NavMeshNG.NavPrep.NetSend({phase = phase, pct = pct, state = state}, {player1()}) end)
+end
+
+local function noErrors(C)
+	expect(table.concat(C.errors, " | ")).to.equal("")
+end
+
+return ({
+	groupName = "NavMeshNG client view: bar, shockwave, viewer (T09, client files in a sandbox)",
+	afterEach = function()
+		for i = #undo, 1, -1 do undo[i]() end
+
+		undo = {}
+	end,
+	cases = {
+		{
+			name = "a. a client that has ONLY the files the server sent loads the addon: the bar, the viewer and the wave are there, no error, and no drawing or think hook before a message",
+			func = function()
+				local C = newClient()
+				local N = C.env.NavMeshNG
+				expect(table.concat(C.missing, ", ")).to.equal("")
+				expect(N ~= NavMeshNG).to.beTrue() -- its own table, not the server's
+				expect(N.NavProgressView).to.exist()
+				expect(N.NavShowView).to.exist()
+				expect(N.NavWaveView).to.exist()
+
+				for _, path in ipairs(NavMeshNG.LISTS.client) do expect(C.sent[path]).to.beTrue() end
+
+				for ev, list in pairs(C.hooks) do
+					if ev ~= "InitPostEntity" then expect(table.Count(list)).to.equal(0) end
+				end
+
+				-- every message a server file declares has its receiver on the client
+				for _, name in ipairs({"navmeshng_navprep_progress", "navmeshng_navshow", "navmeshng_navwave"}) do expect(C.receivers[name]).to.exist() end
+
+				noErrors(C)
+			end
+		},
+		{
+			name = "b. the bar: the first message puts it on the screen, at the top centre, with the title and a fill of the percent; it follows the next messages",
+			func = function()
+				local C = newClient()
+				C.deliver(bar("sampling", 37, 0))
+				expect(C.count("HUDPaint")).to.equal(1)
+				C.frame("HUDPaint")
+				expect(#C.boxes).to.equal(1)
+				local b = C.boxes[1]
+				expect(b.x + b.w / 2).to.equal(640) -- the middle of 1280
+				expect(b.y).to.beBetween(0, 40)
+				expect(#C.texts).to.equal(1)
+				expect(C.texts[1]).to.equal("Navmesh: Sampling...  37 %")
+				expect(#C.rects).to.equal(2)
+				local back, fill = C.rects[1], C.rects[2]
+				expect(fill.x).to.equal(back.x)
+				expect(fill.w / back.w).to.beBetween(0.36, 0.38)
+				expect(back.x >= b.x and back.x + back.w <= b.x + b.w).to.beTrue()
+
+				C.deliver(bar("areas", 80, 0))
+				C.frame("HUDPaint")
+				expect(C.count("HUDPaint")).to.equal(1)
+				expect(C.texts[1]).to.equal("Navmesh: Creating the areas...  80 %")
+				expect(C.rects[2].w / C.rects[1].w).to.beBetween(0.79, 0.81)
+				noErrors(C)
+			end
+		},
+		{
+			name = "c. the end of the bar: full and green for 3 s, then the hook is gone; a failure is red; a run that is still going never times out",
+			func = function()
+				local C = newClient()
+				C.deliver(bar("areas", 99, 0))
+				C.now = C.now + 600 -- ten minutes on the same percent
+				C.frame("HUDPaint")
+				expect(C.texts[1]).to.contain("99 %")
+
+				C.deliver(bar("hiding", 100, 1))
+				C.now = C.now + 2.9
+				C.frame("HUDPaint")
+				expect(C.texts[1]).to.equal("Navmesh: done")
+				local fill = C.rects[2]
+				expect(fill.w).to.equal(C.rects[1].w)
+				expect(fill.g > fill.r and fill.g > fill.b).to.beTrue()
+				C.now = C.now + 0.2
+				C.frame("HUDPaint")
+				expect(#C.boxes).to.equal(0)
+				expect(C.count("HUDPaint")).to.equal(0)
+
+				C.deliver(bar("sampling", 12, 2))
+				C.frame("HUDPaint")
+				expect(C.texts[1]).to.equal("Navmesh: failed")
+				expect(C.rects[2].r > C.rects[2].g).to.beTrue()
+				noErrors(C)
+			end
+		},
+		{
+			name = "d. a second run while the finished bar lingers (the fine grid refused, then the coarse one) takes the bar over: it does not vanish 3 s after the FIRST end",
+			func = function()
+				local C = newClient()
+				C.deliver(bar("sampling", 5, 2))
+				C.now = C.now + 1
+				C.deliver(bar("sampling", 0, 0))
+				C.now = C.now + 5
+				C.frame("HUDPaint")
+				expect(C.texts[1]).to.equal("Navmesh: Sampling...  0 %")
+				expect(C.count("HUDPaint")).to.equal(1)
+			end
+		},
+		{
+			name = "e. navmeshng_navprep_progress 0 on the client: no hook, nothing drawn",
+			func = function()
+				local C = newClient()
+				C.convars.navmeshng_navprep_progress.value = "0"
+				C.deliver(bar("sampling", 37, 0))
+				expect(C.count("HUDPaint")).to.equal(0)
+			end
+		},
+		{
+			name = "f. navmeshng_navprep_progress set to 0 WHILE the bar is shown hides it (its help text: 0 = hidden on this client)",
+			func = function()
+				local C = newClient()
+				C.deliver(bar("sampling", 37, 0))
+				C.convars.navmeshng_navprep_progress.value = "0"
+				C.deliver(bar("sampling", 38, 0))
+				C.frame("HUDPaint")
+				expect(#C.boxes).to.equal(0)
+				expect(#C.texts).to.equal(0)
+				expect(C.count("HUDPaint")).to.equal(0)
+
+				-- back to 1 during the run: the next message shows it again
+				C.convars.navmeshng_navprep_progress.value = "1"
+				C.deliver(bar("sampling", 39, 0))
+				C.frame("HUDPaint")
+				expect(C.texts[1]).to.equal("Navmesh: Sampling...  39 %")
+			end
+		},
+		{
+			name = "g. the wave from the server's areas to the client's screen: orange at the front, cyan behind, dark ahead, never an area with no path; the culling is given back; at the end nothing stays",
+			func = function()
+				useMesh(row(60))
+				local msgs = sendWave(player1())
+				local C = newClient()
+				C.deliver(msgs)
+				local V = C.env.NavMeshNG.NavWaveView
+				expect(V.Active()).to.beTrue()
+				expect(C.count(WAVE)).to.equal(1)
+				C.frame(WAVE, false, false) -- the index is built, the clock starts
+				C.now = C.now + 1 -- the front is 1500 u away
+				C.frame(WAVE, false, true)
+				expect(#C.quads).to.equal(0) -- not in the 3D skybox
+				C.frame(WAVE, false, false)
+				expect(#C.quads > 10).to.beTrue()
+				expect(C.cull).to.equal(C.env.MATERIAL_CULLMODE_CCW)
+
+				local front, trail = 0, 0
+
+				for _, q in ipairs(C.quads) do
+					local d = q.x - 50 -- the path from the first area: a straight row
+					expect(d <= 1500 + 120 + 20).to.beTrue() -- the lead, and the 20 u of a bucket
+					expect(q.y).to.equal(50) -- never the area behind the wall (its middle is at y 200)
+					expect(q.z).to.equal(4) -- the lift
+
+					if q.r == 255 then
+						front = front + 1
+						expect(d >= 1500 - 60 - 20).to.beTrue()
+					else
+						trail = trail + 1
+						expect(q.b).to.equal(255)
+					end
+				end
+
+				expect(front >= 1).to.beTrue()
+				expect(trail > 5).to.beTrue()
+
+				C.now = C.now + 10
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(0)
+				expect(V.Active()).to.beFalse()
+				expect(C.count(WAVE)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "h. only what is in view is drawn: with the back turned to the mesh, nothing",
+			func = function()
+				useMesh(row(60))
+				local msgs = sendWave(player1())
+				local C = newClient()
+				C.angles = Angle(0, 180, 0)
+				C.deliver(msgs)
+				C.frame(WAVE, false, false)
+				C.now = C.now + 1
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(0)
+				C.angles = Angle(0, 0, 0)
+				C.frame(WAVE, false, false)
+				expect(#C.quads > 10).to.beTrue()
+			end
+		},
+		{
+			name = "i. navmeshng_navwave_enable 0: the messages are ignored, no hook, nothing kept",
+			func = function()
+				useMesh(row(20))
+				local msgs = sendWave(player1())
+				local C = newClient()
+				C.convars.navmeshng_navwave_enable.value = "0"
+				C.deliver(msgs, true)
+				expect(C.env.NavMeshNG.NavWaveView.Active()).to.beFalse()
+				expect(C.count(WAVE)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "j. a second mesh sent during a wave replaces the first one: the old areas are gone, one hook",
+			func = function()
+				local C = newClient()
+				useMesh(row(60))
+				C.deliver(sendWave(player1()))
+				C.frame(WAVE, false, false)
+				C.now = C.now + 0.5
+				useMesh({{0, 0, 100, 50, links = {2}}, {100, 0, 100, 50, links = {1}}})
+				C.deliver(sendWave(player1()))
+				expect(C.count(WAVE)).to.equal(1)
+				C.frame(WAVE, false, false)
+				C.now = C.now + 0.1
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(2)
+
+				for _, q in ipairs(C.quads) do expect(q.z).to.equal(54) end
+
+				noErrors(C)
+			end
+		},
+		{
+			name = "k. a dense mesh seen from above: exactly MAX_DRAWN areas are drawn, the newest ones (the front is there)",
+			func = function()
+				local side, areas = 80, {}
+
+				for i = 0, side * side - 1 do
+					local x, y = i % side, math.floor(i / side)
+					local links = {}
+
+					if x > 0 then links[#links + 1] = i end
+					if x < side - 1 then links[#links + 1] = i + 2 end
+					if y > 0 then links[#links + 1] = i + 1 - side end
+					if y < side - 1 then links[#links + 1] = i + 1 + side end
+
+					areas[i + 1] = {x * 25, y * 25, 25, links = links}
+				end
+
+				useMesh(areas)
+				local msgs = sendWave(player1(5, 5))
+				local C = newClient()
+				C.eye, C.angles = Vector(1000, 1000, 6000), Angle(90, 0, 0)
+				C.deliver(msgs)
+
+				-- the index of a big mesh takes a few frames; the clock of the wave starts after it (the front is on the first area: one square or a few)
+				local guard = 0
+
+				repeat
+					C.frame(WAVE, false, false)
+					guard = guard + 1
+				until #C.quads > 0 or guard > 1000
+
+				C.now = C.now + 1
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(C.env.NavMeshNG.NavWaveModel.MAX_DRAWN)
+
+				local front = 0
+
+				for _, q in ipairs(C.quads) do if q.r == 255 then front = front + 1 end end
+
+				expect(front > 50).to.beTrue()
+				noErrors(C)
+			end
+		},
+		{
+			name = "l. the viewer on the host of a listen server: the areas and the links that arrive are the server's mesh, and they are drawn",
+			func = function()
+				useMesh(row(30))
+				local snap = NavMeshNG.NavShow.Snapshot()
+				local msgs = record(function()
+					local t
+					local real = NavMeshNG.SafeTimer
+					NavMeshNG.SafeTimer = function(_, _, reps, fn) t = {reps = reps, fn = fn} end
+					local ok, why = NavMeshNG.NavShow.Send(player1())
+					NavMeshNG.SafeTimer = real
+
+					if not ok then error(why) end
+
+					for _ = 1, t.reps do t.fn() end
+				end)
+
+				local C = newClient({convars = {navmeshng_navshow = 1, navmeshng_navshow_radius = 2450, navmeshng_navshow_max_draw = 1500, navmeshng_navshow_lift = 4, navmeshng_navshow_fast = 0}})
+				C.eye = Vector(50, 50, 0)
+				C.deliver(msgs)
+				local V = C.env.NavMeshNG.NavShowView
+				expect(V.S.n).to.equal(snap.n)
+				expect(V.L.n).to.equal(snap.links.n)
+
+				for i = 1, snap.n do
+					expect(V.S.x0[i]).to.equal(snap.x0[i])
+					expect(V.S.y1[i]).to.equal(snap.y1[i])
+				end
+
+				for k = 1, snap.links.n do
+					expect(V.L.i[k]).to.equal(snap.links.i[k])
+					expect(V.L.j[k]).to.equal(snap.links.j[k])
+				end
+
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(26) -- the 25 squares whose middle is within 2450 u, and the lone one
+				C.convars.navmeshng_navshow.value = "0"
+				C.frame(WAVE, false, false)
+				expect(C.count(WAVE)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "m. a player of a DEDICATED server: every convar the client files read exists on the client (a replicated convar that only the server creates does not reach a remote client)",
+			func = function()
+				local C = newClient()
+				local missing = {}
+
+				for _, path in ipairs(NavMeshNG.LISTS.client) do
+					local text = NavMeshNG.Read(path)
+
+					for _, pattern in ipairs({'num%("(navmeshng_[%w_]+)"', 'GetConVar%("(navmeshng_[%w_]+)"'}) do
+						for name in text:gmatch(pattern) do
+							if not C.convars[name] and not table.HasValue(missing, name) then missing[#missing + 1] = name end
+						end
+					end
+				end
+
+				table.sort(missing)
+				expect(table.concat(missing, ", ")).to.equal("")
+			end
+		}
+	}
+})

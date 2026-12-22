@@ -283,6 +283,7 @@ local function startBuild()
 			if not IsValid(w.ply) then
 				sending[w.name] = nil
 				table.remove(pending, 1)
+				job = nil -- the paths of the one who left are not those of the next
 			else
 				if not job then
 					local p = w.ply:GetPos()
@@ -304,21 +305,28 @@ local function startBuild()
 	end)
 end
 
--- Plays the wave for these players. Returns true and how many are waiting for it, or false and the reason. The mesh is read once for all of them, over frames.
+-- Plays the wave for these players. Returns true and how many joined the queue (a player who is in it already counts for 0), or false and the reason. The mesh is read once for all of them, over frames.
 function NW.Start(targets)
 	if navmesh.GetNavAreaCount() == 0 then return false, "the mesh has no area" end
 
 	local n = 0
 	local fresh = pending == nil
+	local queued = {}
 
 	if fresh then pending = {} end
+
+	for _, w in ipairs(pending) do queued[w.name] = true end
 
 	for _, ply in ipairs(targets) do
 		if IsValid(ply) then
 			local name = timerName(ply)
-			pending[#pending + 1] = {ply = ply, name = name}
-			sending[name] = true
-			n = n + 1
+
+			if not queued[name] then
+				queued[name] = true
+				pending[#pending + 1] = {ply = ply, name = name}
+				sending[name] = true
+				n = n + 1
+			end
 		end
 	end
 

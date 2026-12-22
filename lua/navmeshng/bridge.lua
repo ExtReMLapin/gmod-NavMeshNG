@@ -19,11 +19,11 @@
 --   B.BuildLadders() -> ok, n | nil        the ladder links of the loaded map, when the soldier's setting asks for them
 --   B.LadderEnds() -> Ladder | nil         the soldier's ladder reader (FromEntity, FindLanding)
 --   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
---   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: the soldier's rule, this addon's own without him
+--   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
 --   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier (it prices the links on HIS paths: nothing in this addon asks for it)
---   B.PropFixed(ent) -> bool               a solid prop nobody moves: the same choice (this addon's own rule takes only what the map made)
+--   B.PropFixed(ent) -> bool               a solid prop the map made and nobody moves: the same rule
 --   B.MarkBad(id, why) / B.UnmarkBad(id, why) / B.ClassifyBad(area) -> "nohull" | ...    the soldier's set of bad areas
---   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead(), ParseAin(f)): the soldier's, or an empty one
+--   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead()): the soldier's, or an empty one
 --   B.SetJumpEdges(edges, n) -> bool       the climb links the soldier's follower jumps at
 --   B.LightEnabled() -> bool               the soldier's switch for the stored light (on without a soldier)
 --   B.GeometrySpotsWanted() / B.JumpEdgesWanted() -> bool   the soldier's switches for the hiding spots by geometry and the jump links (off without a soldier)
@@ -97,7 +97,7 @@ function B.RunListeners(reason)
 end
 
 function B.OnChanged(name, fn)
-	if not listeners[name] then order[#order + 1] = name end
+	if not table.HasValue(order, name) then order[#order + 1] = name end -- a name taken off (nil) keeps its place
 
 	listeners[name] = fn
 end
@@ -179,11 +179,9 @@ function B.LadderLanding(id, pos)
 	if ladder and ladder.landing then ladder.landing[id] = pos end
 end
 
--- the soldier's rule when he is there (his settings count), else this addon's own (navgen/sv_navobstacle.lua)
+-- the walls of the mesh: this addon's own rule (navgen/sv_navobstacle.lua), whoever is there
 function B.ObstacleKind(ent)
-	local o = module("NavObstacle") or NavMeshNG.Require("NavObstacle")
-
-	return o and o.KindOf and o.KindOf(ent) or nil
+	return NavMeshNG.Require("NavObstacle").KindOf(ent)
 end
 
 function B.ObstacleStart()
@@ -205,9 +203,7 @@ function B.ObstacleCount()
 end
 
 function B.PropFixed(ent)
-	local p = module("NavProps") or NavMeshNG.Require("NavObstacle")
-
-	return p ~= nil and p.IsFixed ~= nil and p.IsFixed(ent) == true
+	return NavMeshNG.Require("NavObstacle").IsFixed(ent)
 end
 
 function B.MarkBad(id, why)
@@ -307,8 +303,6 @@ end
 function own.NavUnreadable() return false end
 
 function own.RetryRead() return false, "needs the soldier addon" end
-
-function own.ParseAin() return nil end
 
 function B.Fallback()
 	return module("NavFallback") or own

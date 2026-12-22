@@ -161,22 +161,74 @@ end
 -- G.nudge fractions of a cell (0.25 and 0.42 each way: every window at least 4 u wide is then met), the current cell's own offset first (a corridor keeps its line). The offset
 -- is kept per cell in the sparse G.ox / G.oy (world units; nil = the centre): the next moves start from the real body position, and NG.NudgeShift moves the area of a strip
 -- whose cells all carry the same offset. A nudged move is always swept (the two end hulls do not cover a move that is not straight).
-local function tryNudge(W, G, head, d, x, y, z, nx, ny, step)
+-- T06 (a door of 28 to 34 u was cut or not with its place on the grid): the straight line to a body moved aside clips the jamb. A body steps aside first and then goes in, or goes out
+-- first and then steps aside: the two legs around one corner of the move, with a floor at that corner. Such a move is kept in G.bent (the same bits as G.dirs), which NG.Links reads and the
+-- rectangles do not: a body cannot cross it in a straight line, so the two cells are linked and never in one area. It is tried after the straight moves (G.later), and only where no cell beside
+-- the far one leads on: a door frame that sticks out of the wall of a corridor stays a hole of the wall row (NG.EdgeRows), not a chain of small areas.
+local function bentSweep(W, x, y, z, wx, wy, fz, step)
+	if x == wx or y == wy then return false end
+
+	for k = 1, 2 do
+		local mx, my = k == 1 and x or wx, k == 1 and wy or y
+		local mz = W.floor(mx, my, z > fz and z or fz)
+
+		if mz ~= nil and abs(mz - z) <= step and abs(fz - mz) <= step and W.sweep(x, y, z, mx, my, mz) and W.sweep(mx, my, mz, wx, wy, fz) then return true end
+	end
+
+	return false
+end
+
+local function tryNudge(W, G, head, d, x, y, z, nx, ny, step, around)
 	local cell, nudge = G.cell, G.nudge
 	local wx, wy = nx * cell, ny * cell
 	local along = d <= 2 -- a move along x: the body is moved in y
-	local own = along and G.oy[head] or G.ox[head]
-	local n = #nudge
+	local own = G.ox[head]
+	if along then own = G.oy[head] end
+
+	local ax, ay = along and 0 or NG.NUDGE_ROOM, along and NG.NUDGE_ROOM or 0
+	local n, held = #nudge, false
 
 	for k = own and 0 or 1, n do
 		local o = (k == 0) and own or nudge[k] * cell
 		local tx, ty = along and wx or wx + o, along and wy + o or wy
 		local fz = W.floor(tx, ty, z)
 
-		if fz ~= nil and abs(fz - z) <= step and W.fits(tx, ty, fz) and W.sweep(x, y, z, tx, ty, fz) then
-			local nc = addCell(G, nx, ny, fz)
+		if fz ~= nil and abs(fz - z) <= step and W.fits(tx, ty, fz) and W.fits(tx + ax, ty + ay, fz) and W.fits(tx - ax, ty - ay, fz) then
+			local ok
 
-			if along then G.oy[nc] = o else G.ox[nc] = o end
+			if around then ok = bentSweep(W, x, y, z, tx, ty, fz, step) else ok = W.sweep(x, y, z, tx, ty, fz) end
+
+			if ok then
+				local nc = addCell(G, nx, ny, fz)
+
+				if along then G.oy[nc] = o else G.ox[nc] = o end
+
+				return nc
+			end
+
+			held = true
+		end
+	end
+
+	return nil, held -- held: a place fits, only the straight move to it does not go
+end
+
+-- T06 (stairs of 12 u treads and 11 to 16 u risers were cut on the 13 u grid): under the middle of a cell that ends on the last units of a tread the floor is one tread lower than the one the
+-- front of the body rests on, and the second riser ahead is over the step: the body does not fit there. The same cell, the body moved ALONG the move, on the tread before or after.
+local function tryTread(W, G, d, x, y, z, nx, ny, step, rise)
+	local cell, nudge = G.cell, G.nudge
+
+	for k = 1, #nudge do
+		local o = nudge[k] * cell
+		local ox, oy = d <= 2 and o or 0, d <= 2 and 0 or o
+		local tx, ty = nx * cell + ox, ny * cell + oy
+		local fz = W.floor(tx, ty, z)
+		if fz == nil or z - fz > rise then fz = W.floor(tx, ty, z + rise - 20) end
+
+		if fz ~= nil and abs(fz - z) > 1 and abs(fz - z) <= rise and find(G, nx, ny, fz) == nil and W.fits(tx, ty, fz)
+			and (abs(fz - z) <= step and levelSweep(W, G, x, y, z, tx, ty, fz) or stairMove(W, x, y, z, tx, ty, fz, step)) then
+			local nc = addCell(G, nx, ny, fz)
+			G.ox[nc], G.oy[nc] = ox ~= 0 and ox or nil, oy ~= 0 and oy or nil
 
 			return nc
 		end
@@ -185,8 +237,89 @@ local function tryNudge(W, G, head, d, x, y, z, nx, ny, step)
 	return nil
 end
 
-local function flood(W, G, step, start, tick, skipFlat, cap)
+local function bend(bent, a, b, d)
+	bent[a] = bor(bent[a] or 0, BIT[d])
+	bent[b] = bor(bent[b] or 0, BIT[OPP[d]])
+end
+
+-- the moves of `later` ({cell * 8 + direction}) around a corner; new cells wait in G for the flood
+local function goAround(W, G, step, later, tick)
 	local cell = G.cell
+
+	for i = 1, #later do
+		if tick and i % 64 == 0 then tick(0, G.count) end
+
+		local c, d = floor(later[i] / 8), later[i] % 8
+		local nx, ny, z = G.ix[c] + DX[d], G.iy[c] + DY[d], G.zv[c]
+		local sx, sy = d > 2 and 1 or 0, d > 2 and 0 or 1
+
+		if band(bor(G.dirs[c], G.bent[c] or 0), BIT[d]) == 0 and not find(G, nx + sx, ny + sy, z) and not find(G, nx - sx, ny - sy, z) then
+			local x, y = NG.CellXY(G, c)
+			local nc = find(G, nx, ny, z)
+
+			if nc == nil then
+				nc = tryNudge(W, G, c, d, x, y, z, nx, ny, step, true)
+			else
+				local wx, wy = NG.CellXY(G, nc)
+				if abs(G.zv[nc] - z) > step or not bentSweep(W, x, y, z, wx, wy, G.zv[nc], step) then nc = nil end
+			end
+
+			if nc then bend(G.bent, c, nc, d) end
+		end
+	end
+end
+
+-- T06 (the cafe of rp_downtown_v4c_v2, a doorway of 48 u set at 45 degrees, was an island on the 26 u grid): the body goes through it along the diagonal only, in a lane 16 u wide, and a grid move of 26 u
+-- along x or y leaves the lane. From a cell with both moves of a corner refused, the body steps onto the lane (up to 10 u across), then goes straight to the cell at the corner. That cell
+-- and the one beside it that the diagonal crosses hold the body where it really is. The 13 u grid needs none of it. corners = {cell * 8 + quadrant}
+local LANES = {0, 5, -5, 10, -10}
+
+local function goDiagonal(W, G, step, corners, tick)
+	local cell, S = G.cell, math.sqrt(0.5)
+
+	for i = 1, #corners do
+		if tick and i % 64 == 0 then tick(0, G.count) end
+
+		local c, k = floor(corners[i] / 8), corners[i] % 8
+		local qx, qy = k < 2 and 1 or -1, k % 2 == 0 and 1 or -1
+		local ix, iy, z = G.ix[c], G.iy[c], G.zv[c]
+		local bx, by = ix + qx, iy
+
+		if find(G, bx, by, z) then bx, by = ix, iy + qy end
+
+		if band(bor(G.dirs[c], G.bent[c] or 0), bor(BIT[qx > 0 and 1 or 2], BIT[qy > 0 and 3 or 4])) == 0 then
+			local x, y = NG.CellXY(G, c)
+			local beside = find(G, bx, by, z) -- both cells beside the diagonal are there, moved out of the wall: the lane joins one of them
+			local far = find(G, ix + qx, iy + qy, z)
+
+			for t = 1, #LANES do
+				local px, py = x - qy * S * LANES[t], y + qx * S * LANES[t]
+				local tx, ty = px + qx * cell, py + qy * cell
+				if far then tx, ty = NG.CellXY(G, far) end
+				local mx, my = (px + tx) / 2, (py + ty) / 2
+				local pz, mz, tz = W.floor(px, py, z), W.floor(mx, my, z), W.floor(tx, ty, z)
+
+				if pz and mz and tz and abs(pz - z) <= step and abs(mz - pz) <= step and abs(tz - mz) <= step and W.fits(tx, ty, tz)
+					and W.sweep(x, y, z, px, py, pz) and W.sweep(px, py, pz, mx, my, mz) and W.sweep(mx, my, mz, tx, ty, tz) then
+					local m, n = beside or addCell(G, bx, by, mz), far or addCell(G, ix + qx, iy + qy, tz)
+					local first = by == iy and (qx > 0 and 1 or 2) or (qy > 0 and 3 or 4)
+					local second = by == iy and (qy > 0 and 3 or 4) or (qx > 0 and 1 or 2)
+
+					if not beside then G.ox[m], G.oy[m] = mx - bx * cell, my - by * cell end
+					if not far then G.ox[n], G.oy[n] = tx - (ix + qx) * cell, ty - (iy + qy) * cell end
+					bend(G.bent, c, m, first)
+					bend(G.bent, m, n, second)
+
+					break
+				end
+			end
+		end
+	end
+end
+
+local function flood(W, G, step, start, tick, skipFlat, cap)
+	local cell, bent, later = G.cell, G.bent, {}
+	local corner = G.nudge and cell > 13 and {} or nil
 	local head = start
 	local rise = G.rise or step
 	local ox, oy, nudge = G.ox, G.oy, G.nudge
@@ -207,7 +340,7 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 		end
 
 		for d = 1, 4 do
-			if band(G.dirs[head], BIT[d]) == 0 then
+			if band(G.dirs[head], BIT[d]) == 0 and band(bent[head] or 0, BIT[d]) == 0 then
 				local nx, ny = ix + DX[d], iy + DY[d]
 				local wx, wy = nx * cell, ny * cell
 				local nc = find(G, nx, ny, z)
@@ -235,7 +368,10 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
 					elseif nudge then
 						-- NM-15: no room at the centre (or no floor there): the same cell with the body moved across the move
-						nc = tryNudge(W, G, head, d, x, y, z, nx, ny, step)
+						local held
+						nc, held = tryNudge(W, G, head, d, x, y, z, nx, ny, step)
+						if held then later[#later + 1] = head * 8 + d end
+						if nc == nil and fz ~= nil and abs(fz - z) > 1 and abs(fz - z) <= rise and (abs(fz - z) > step or not W.fits(wx, wy, fz)) then nc = tryTread(W, G, d, x, y, z, nx, ny, step, rise) end
 
 						if nc then
 							G.dirs[head] = bor(G.dirs[head], BIT[d])
@@ -282,15 +418,37 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 						-- NM-11: a move with a crouch cell at one end: the crouched body sweeps it
 						G.dirs[head] = bor(G.dirs[head], BIT[d])
 						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+					elseif (moved or nmoved) and abs(G.zv[nc] - z) <= step then
+						later[#later + 1] = head * 8 + d
 					end
 				end
 			end
 		end
 
+		if corner and not crHead then
+			local open = bor(G.dirs[head], bent[head] or 0)
+
+			for k = 0, 3 do
+				if band(open, bor(BIT[k < 2 and 1 or 2], BIT[k % 2 == 0 and 3 or 4])) == 0 then corner[#corner + 1] = head * 8 + k end
+			end
+		end
+
 		head = head + 1
 
-		if tick and head % 256 == 0 then
+		if tick and head % 128 == 0 then
 			tick(head, G.count)
+		end
+
+		if head > G.count and #later > 0 then
+			local moves = later
+			later = {}
+			goAround(W, G, step, moves, tick)
+		end
+
+		if corner and head > G.count and #corner > 0 then
+			local moves = corner
+			corner = {}
+			goDiagonal(W, G, step, moves, tick)
 		end
 	end
 
@@ -380,7 +538,7 @@ function NG.Sample(W, seeds, opt)
 	local cell = (opt and opt.cell) or D.cell
 	local step = (opt and opt.step) or D.step
 	local skipFlat = not (opt and opt.flatSweep) -- opt.flatSweep = true: sweep every move, as before A4 fix 1 (the build job compares the two)
-	local tick = opt and opt.tick -- called every 256 cells: a lua_job passes `function() job:step() end` so the flood shares the frames
+	local tick = opt and opt.tick -- called every 128 cells and every 32 seeds: a lua_job passes `function() job:step() end` so the flood shares the frames
 	local cap = opt and opt.cellCap -- MEM-1: most cells the caller can hold (NM.CellCap of NavMem.CapMB); nil = no cap
 	local G = {cell = cell, layer = (opt and opt.layer) or D.layer, count = 0, ix = {}, iy = {}, zv = {}, dirs = {}, col = {}, nxt = {},
 		seedsUsed = 0, seedsCovered = 0, seedsRejected = 0, stepSweep = not (opt and opt.stepSweep == false), waterRefused = 0, seedsWater = 0, skyRefused = 0, seedsSky = 0}
@@ -398,15 +556,17 @@ function NG.Sample(W, seeds, opt)
 	end
 
 	-- O3: the rise of one stair move (opt.rise; by default one step for every 13 u of cell: the fine grid is unchanged)
-	G.rise = (opt and opt.rise) or step * math.max(1, cell / 13)
+	G.rise = (opt and opt.rise) or step * math.max(2, cell / 13)
 	-- NM-15: opt.nudge = true (NG.NUDGE) or a list of fractions of a cell: a cell may hold the body off its centre, across the move (tryNudge); G.ox / G.oy the offsets
-	G.ox, G.oy = {}, {}
+	G.ox, G.oy, G.bent = {}, {}, {}
 
 	if opt and opt.nudge then
 		G.nudge = type(opt.nudge) == "table" and opt.nudge or NG.NUDGE
 	end
 
 	for s = 1, #seeds do
+		if tick and s % 32 == 0 then tick(0, G.count) end -- T10: a seed with no room for a body costs up to 38 traces and starts no flood
+
 		local sd = seeds[s]
 		local ix, iy = floor(sd[1] / cell + 0.5), floor(sd[2] / cell + 0.5)
 
@@ -459,7 +619,8 @@ function NG.Sample(W, seeds, opt)
 	return G
 end
 
-NG.NUDGE = {0.25, -0.25, 0.42, -0.42} -- NM-15: the offsets a nudged cell tries, in fractions of a cell
+NG.NUDGE = {0.25, -0.25, 0.42, -0.42, 0.125, -0.125, 0.34, -0.34, 0.5} -- NM-15: the offsets a nudged cell tries, in fractions of a cell; T06: at most 1.63 u apart on the 13 u grid, so a door of 28 u (a window of 2 u) is met
+NG.NUDGE_ROOM = 0.18 -- u: the free room a body moved aside has on each side: a slot of 26.2 u is no way (no path steers a body that well)
 
 -- NM-15: a seed whose cell has no room for the body at its centre tries the G.nudge offsets along x, then along y; returns the new cell (the last one of G) or nil
 function NG.NudgeSeed(W, G, ix, iy, zHint)
@@ -1266,8 +1427,8 @@ function NG.EdgeReach(W, G, R, L, opt)
 	local iters = (opt and opt.iters) or 5
 	local keep, yield = opt and opt.keep, opt and opt.yield
 	local rch = {}
-	local zv = G.zv
-	local pushed = 0
+	local zv, ox, oy = G.zv, G.ox or {}, G.oy or {}
+	local pushed, tried = 0, 0
 
 	for i = 1, R.count do
 		if yield and i % 64 == 0 then yield(i, R.count) end
@@ -1315,9 +1476,23 @@ function NG.EdgeReach(W, G, R, L, opt)
 
 							for k = 1, #cells do
 								local c = cells[k]
-								local x, y, z = G.ix[c] * cell + sx, G.iy[c] * cell + sy, zv[c]
-								local px, py = x + DX[d] * e * cell, y + DY[d] * e * cell
+								-- T10: from where the body stands in the cell (its own nudge, NG.CellXY) to the edge the area would have: at the grid centre of a nudged cell the body does not fit, and a
+								-- strip of open floor up to a cell wide stayed without an area
+								local bx, by, z = ox[c] or sx, oy[c] or sy, zv[c]
+								local x, y = G.ix[c] * cell + bx, G.iy[c] * cell + by
+								local px = d <= 2 and G.ix[c] * cell + sx + DX[d] * e * cell or x
+								local py = d > 2 and G.iy[c] * cell + sy + DY[d] * e * cell or y
+
+								tried = tried + 1
+								if yield and tried % 128 == 0 then yield(i, R.count) end -- T10: a long side is thousands of traces, on a map of four areas too
+
 								local fz = W.floor(px, py, z)
+
+								-- the line of the area itself has a floor too: along a brink the body stands beside it
+								if fz ~= nil and (bx ~= sx or by ~= sy) then
+									local az = W.floor(d <= 2 and px or G.ix[c] * cell + sx, d > 2 and py or G.iy[c] * cell + sy, z)
+									if az == nil or abs(az - z) > step then fz = nil end
+								end
 
 								if fz == nil or abs(fz - z) > step or not W.fits(px, py, fz) or not W.sweep(x, y, z, px, py, fz) then
 									all = false
@@ -1450,7 +1625,7 @@ function NG.Links(G, R, opt)
 		cnt[r] = {0, 0, 0, 0}
 	end
 
-	local id, dirs = R.id, G.dirs
+	local id, dirs, bent = R.id, G.dirs, G.bent or {}
 	local runs = {} -- runs[a][b] = {{coordinates along y of the cells that cross in x}, {along x of those that cross in y}}
 
 	for r = 1, R.count do
@@ -1461,7 +1636,7 @@ function NG.Links(G, R, opt)
 
 	for c = 1, G.count do
 		local a = id[c]
-		local bits = dirs[c]
+		local bits = bor(dirs[c], bent[c] or 0)
 
 		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count) end
 
@@ -1787,6 +1962,31 @@ function NG.LinkPasses(L, a, b, width)
 	return c ~= nil and c >= width
 end
 
+-- T06: L.leave[a][b] = the side (1 +x, 2 -x, 3 +y, 4 -y) by which the link a -> b leaves area a, for NG.ToNavMesh. Two areas that touch need none (NG.LeaveSide)
+local function leaveBy(L, a, b, d)
+	L.leave = L.leave or {}
+	L.leave[a] = L.leave[a] or {}
+	L.leave[a][b] = d
+end
+
+NG.LeaveBy = leaveBy
+
+-- the side by which a link leaves area a: the one written with it; for two areas that touch, the axis of their shared edge and which of the two comes first; nil when neither says
+function NG.LeaveSide(R, L, a, b)
+	local d = L.leave and L.leave[a] and L.leave[a][b]
+	if d then return d end
+
+	local axis = L.axis and L.axis[a] and L.axis[a][b]
+
+	if axis == "y" then
+		if R.x0[b] > R.x1[a] then return 1 elseif R.x1[b] < R.x0[a] then return 2 end
+	elseif axis == "x" then
+		if R.y0[b] > R.y1[a] then return 3 elseif R.y1[b] < R.y0[a] then return 4 end
+	end
+
+	return nil
+end
+
 -- DROP LINKS (the engine mesh has them: the analyser's one_way_drop, 44 on gm_construct). A cell on a ledge whose neighbour column holds
 -- no floor of its height, with a floor 40 to 200 u LOWER two cells out that the body reaches by walking off the edge and falling, gets a ONE-WAY link from its
 -- rectangle to the rectangle of the cell it lands on (L.drop[a][b] = true; ToNavMesh connects a to b only). Nothing back: a soldier does not climb 100 u.
@@ -1816,6 +2016,7 @@ function NG.DropLinks(W, G, R, L, opt)
 
 		if a ~= nil then
 			local cx, cy, z = ix[c], iy[c], zv[c]
+			local x, y = NG.CellXY(G, c) -- T06: where the body stands, not the middle of the cell (NG.JumpLinks)
 
 			for d = 1, 4 do
 				if band(dirs[c], BIT[d]) == 0 then
@@ -1823,9 +2024,9 @@ function NG.DropLinks(W, G, R, L, opt)
 					local fx, fy = cx + 2 * DX[d], cy + 2 * DY[d]
 
 					if find(G, nx, ny, z) == nil and find(G, fx, fy, z) == nil then
-						local wx, wy = fx * cell, fy * cell
+						local wx, wy = x + 2 * DX[d] * cell, y + 2 * DY[d] * cell
 
-						if fitsFn(nx * cell, ny * cell, z) and fitsFn(wx, wy, z) then
+						if fitsFn(x + DX[d] * cell, y + DY[d] * cell, z) and fitsFn(wx, wy, z) then
 							for probe = 1, 2 do
 								local fz = floorFn(wx, wy, probe == 1 and z - hintA or z - dropMax + 64)
 
@@ -1835,6 +2036,7 @@ function NG.DropLinks(W, G, R, L, opt)
 
 									if b ~= nil and b ~= a and not drop[a][b] and L.adj[a][b] == nil and sweepFn(wx, wy, z, wx, wy, fz) then
 										drop[a][b] = true
+										leaveBy(L, a, b, d)
 										n = n + 1
 									end
 
@@ -2227,7 +2429,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 
 		if a ~= nil then
 			local cx, cy, z = ix[c], iy[c], zv[c]
-			local x, y = cx * cell, cy * cell
+			local x, y = NG.CellXY(G, c) -- T06: where the body stands, not the middle of the cell: that of a cell moved aside touches the wall, and a sweep that starts in a displacement goes through it
 
 			for d = 1, 4 do
 				if band(dirs[c], BIT[d]) == 0 then
@@ -2256,7 +2458,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 							local b = id[cand]
 							local fz = zv[cand]
 							local dz = fz - z
-							local wx, wy = (cx + DX[d] * k) * cell, (cy + DY[d] * k) * cell
+							local wx, wy = NG.CellXY(G, cand)
 
 							done = true -- the nearest landing is the only one tried in this direction
 
@@ -2270,6 +2472,8 @@ function NG.JumpLinks(W, G, R, L, opt)
 								end
 
 								if ok then
+									leaveBy(L, a, b, d)
+
 									if dz > step then
 										jump[a][b] = true
 										n = n + 1
@@ -2277,6 +2481,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 										-- the way back down is a short fall (the high side finds it too when its own cell looks this way; it is added here so a ledge with no cell on its face still gets it)
 										if not drop[b][a] and not jump[b][a] and L.adj[b][a] == nil then
 											drop[b][a] = true
+											leaveBy(L, b, a, OPP[d])
 											n = n + 1
 										end
 									elseif dz < -step then
@@ -3135,7 +3340,36 @@ end
 -- where the engine's path puts a waypoint). The real floor (W.floor) is read along the four edges every half cell (0.5 u inside) and inside every two cells; where it is above
 -- the surface by more than opt.lift (NG.DEFAULTS.lift, 2 u) and at most a step (a floor higher than that is another floor: a deck, a box top), the four corners are raised by
 -- the largest excess, so the surface is nowhere more than `lift` u under the floor (it may float above it elsewhere: a waypoint in the air is harmless, one inside the floor is not).
+-- T06: a kerb or a crate at one end of an area raised all of it, and the other end floated 19 to 25 u, more than a step: then only the corners near it are raised (NG.TiltCorners).
 -- Returns the four corners and the worst sink found (u). opt.lift = 0: no trace, the corners as given.
+-- P = the floor points of NG.LiftCorners {u, v, floor, ...} (u, v: 0 to 1 across the area), a, b, c, d = the corners NW, NE, SE, SW as they came. The point deepest under the floor raises the corners by
+-- their share in the height there, until none is more than `lift` u under it. Returns the four corners and how high the surface is at most over a floor point.
+function NG.TiltCorners(P, a, b, c, d, step, lift)
+	local z1, z2, z3, z4 = a, b, c, d
+	local over
+
+	for turn = 1, 40 do
+		local worst, at = lift + 0.01, nil
+		over = 0
+
+		for p = 1, #P, 3 do
+			local under = P[p + 2] - NG.SurfaceZ(0, 0, 1, 1, z1, z2, z3, z4, P[p], P[p + 1])
+
+			if -under > over then over = -under end
+			if under > worst and P[p + 2] - NG.SurfaceZ(0, 0, 1, 1, a, b, c, d, P[p], P[p + 1]) <= step then worst, at = under, p end
+		end
+
+		if at == nil then return z1, z2, z3, z4, over end
+
+		local u, v = P[at], P[at + 1]
+		local w1, w2, w3, w4 = (1 - u) * (1 - v), u * (1 - v), u * v, (1 - u) * v
+		local k = (worst - lift) / (w1 * w1 + w2 * w2 + w3 * w3 + w4 * w4)
+		z1, z2, z3, z4 = z1 + k * w1, z2 + k * w2, z3 + k * w3, z4 + k * w4
+	end
+
+	return z1, z2, z3, z4, math.huge -- not settled: the caller raises the whole plane
+end
+
 function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 	local lift = opt and opt.lift
 
@@ -3146,7 +3380,8 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 	local half = ((opt and opt.cell) or D.cell) / 2
 	local sx, sy = x1 - x0, y1 - y0
 	local nx, ny = math.max(1, math.ceil(sx / half)), math.max(1, math.ceil(sy / half))
-	local worst = 0
+	local worst, high = 0, 0
+	local P = {}
 	local floorFn = W.floor
 
 	for i = 0, nx do
@@ -3164,18 +3399,24 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 					local d = f - z
 
 					if d > worst and d <= step then worst = d end
+
+					local n = #P
+					P[n + 1], P[n + 2], P[n + 3] = (x - x0) / sx, (y - y0) / sy, f
+					if -d > high then high = -d end
 				end
 			end
 		end
 	end
 
-	if worst > lift then
-		local up = worst - lift
+	local up = worst > lift and worst - lift or 0
 
-		return zNW + up, zNE + up, zSE + up, zSW + up, worst
+	if up > 0 and high + up > step then
+		local a, b, c, d, over = NG.TiltCorners(P, zNW, zNE, zSE, zSW, step, lift)
+
+		if over < high + up then return a, b, c, d, worst end
 	end
 
-	return zNW, zNE, zSE, zSW, worst
+	return zNW + up, zNE + up, zSE + up, zSW + up, worst
 end
 
 -- NAVGRID1 (the owner, 2026-12-13; repro: tools/navgrid_repro.lua): the engine indexes its areas in a spatial grid. navmesh.Reset() destroys that grid, and the first
@@ -3315,6 +3556,54 @@ function NG.MarkBlocked(stats)
 	end
 end
 
+-- the box of an engine area: {x0, y0, x1, y1, then the heights NW, NE, SE, SW}
+function NG.AreaBox(a)
+	local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
+
+	return {nw.x, nw.y, se.x, se.y, nw.z, ne.z, se.z, sw.z}
+end
+
+local function setBox(a, box)
+	a:SetCorner(0, Vector(box[1], box[2], box[5]))
+	a:SetCorner(1, Vector(box[3], box[2], box[6]))
+	a:SetCorner(2, Vector(box[3], box[4], box[7]))
+	a:SetCorner(3, Vector(box[1], box[4], box[8]))
+end
+
+-- T06: links area a to area b (engine areas) by the side d of a (1 +x, 2 -x, 3 +y, 4 -y). ConnectTo works the side out by itself, and a path goes out by that side: with the floor running on under
+-- a roof that was often one where the roof goes on (554 of 1301 falls of gm_lakeview; half of those stopped the bot), and two areas that share no range of x nor of y got no link at all. So b is
+-- put straight out of side d while the link is made, then back: at its true distance, because the engine keeps the length of a link from that moment and a path pays it.
+-- Two areas that share a range on the axis of the side alone need none of this. p, q = the boxes of a and b (NG.AreaBox), read from the areas when not given. Returns true when b was moved.
+function NG.ConnectBy(a, b, d, p, q)
+	p, q = p or NG.AreaBox(a), q or NG.AreaBox(b)
+
+	local shareX, shareY = q[1] < p[3] and q[3] > p[1], q[2] < p[4] and q[4] > p[2]
+	local dx, dy = (q[1] + q[3] - p[1] - p[3]) / 2, (q[2] + q[4] - p[2] - p[4]) / 2
+	local plain = shareX and not shareY and (dy > 0 and 3 or 4) or shareY and not shareX and (dx > 0 and 1 or 2)
+
+	if not d or plain == d then
+		a:ConnectTo(b)
+
+		return false
+	end
+
+	local far = math.max(2, math.sqrt(dx * dx + dy * dy))
+	local x, y = (p[1] + p[3]) / 2 + DX[d] * far, (p[2] + p[4]) / 2 + DY[d] * far
+
+	setBox(b, {x - 1, y - 1, x + 1, y + 1, q[5], q[6], q[7], q[8]})
+	a:ConnectTo(b)
+	setBox(b, q)
+
+	return true
+end
+
+-- a link made again as it was: side = the engine's number of the side (0 -y, 1 +x, 2 +y, 3 -x: CNavArea:GetAdjacentAreasAtSide, the lists of a .nav); nil (a file that does not say): the engine chooses
+local BY_SIDE = {[0] = 4, 1, 3, 2}
+
+function NG.Reconnect(a, b, side, p, q)
+	return NG.ConnectBy(a, b, side and BY_SIDE[side], p, q)
+end
+
 -- Builds the rectangles as nav areas of the engine, in memory (nothing is saved here: navmesh.Save() is a separate, opt-in step with the backup rule
 -- ). Neighbouring rectangles meet half a cell from their last cell centres (no gap, no overlap); a side with no neighbour stops on
 -- the centre line of its outer cells, at least 13 u from every wall (see NG.Bounds). opt.replace empties the loaded mesh first. Returns the areas and
@@ -3339,7 +3628,7 @@ function NG.ToNavMesh(G, R, L, opt)
 		NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9): the mesh that was there is gone, with the same area count it may be
 	end
 
-	local areas = {}
+	local areas, box = {}, {}
 	local keep = opt and opt.keep
 	local stats = {created = 0, failed = 0, lifted = 0} -- A4 M5: a CreateNavArea that returns nil is counted, never silent; ng6: lifted = areas raised by NG.LiftCorners
 	-- O3 E8 (sv_navgen_attrs.lua): opt.attributes = true (with opt.world) writes STAIRS / CLIFF / NO_JUMP / PRECISE on the areas; stats.attr counts each
@@ -3377,10 +3666,8 @@ function NG.ToNavMesh(G, R, L, opt)
 			local a = navmesh.CreateNavArea(Vector(x0, y0, zNW), Vector(x1, y1, zSE))
 
 			if a then
-				a:SetCorner(0, Vector(x0, y0, zNW))
-				a:SetCorner(1, Vector(x1, y0, zNE))
-				a:SetCorner(2, Vector(x1, y1, zSE))
-				a:SetCorner(3, Vector(x0, y1, zSW))
+				box[i] = {x0, y0, x1, y1, zNW, zNE, zSE, zSW}
+				setBox(a, box[i])
 				stats.created = stats.created + 1
 
 				-- COVER-G (sv_covergeo.lua): the engine's analysis puts hiding spots beside the walls, a mesh built here had none (opt.hideSpots, gsol_navgen_hidespots)
@@ -3415,23 +3702,23 @@ function NG.ToNavMesh(G, R, L, opt)
 		end
 	end
 
+	local function connect(a, b)
+		if NG.ConnectBy(areas[a], areas[b], NG.LeaveSide(R, L, a, b), box[a], box[b]) then stats.turned = (stats.turned or 0) + 1 end
+	end
+
 	for a = 1, R.count do
 		if yield and a % 256 == 0 then yield(a, R.count) end
 
 		if areas[a] then
 			for b in pairs(L.adj[a]) do
-				if areas[b] then
-					areas[a]:ConnectTo(areas[b])
-				end
+				if areas[b] then connect(a, b) end
 			end
 
 			-- drop links (NG.DropLinks) and jump links (NG.JumpLinks): one way, from the ledge to the floor below, or up onto a ledge / across a gap
 			for _, T in ipairs({L.drop or false, L.jump or false}) do
 				if T then
 					for b in pairs(T[a]) do
-						if areas[b] then
-							areas[a]:ConnectTo(areas[b])
-						end
+						if areas[b] then connect(a, b) end
 					end
 				end
 			end

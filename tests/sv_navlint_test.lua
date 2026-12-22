@@ -439,12 +439,13 @@ return ({
 		{
 			name = "NM-16 shift hold: a strip moved through a narrow door (the nudge) never overlaps the area beside it; without the hold it does",
 			func = function()
-				-- a wall across a room with a door 33 u wide whose window misses the 26 u grid centres (found by a search of random doors), a pillar behind it
+				-- a wall across a room with a door 37 u wide whose window misses the 26 u grid centres (found by a search of random doors: this one overlaps with the offsets of T06 and with the
+				-- four of before; the first door, 33 u at x 231, is met straight on since T06 and moves no strip), a pillar before it
 				local walls = ring(0, 0, 520, 400)
 
-				walls[#walls + 1] = {0, 215, 231, 235, -10, 200}
-				walls[#walls + 1] = {264, 215, 520, 235, -10, 200}
-				walls[#walls + 1] = {334, 331, 364, 361, -10, 200}
+				walls[#walls + 1] = {0, 254, 224, 274, -10, 200}
+				walls[#walls + 1] = {261, 254, 520, 274, -10, 200}
+				walls[#walls + 1] = {181, 249, 224, 292, -10, 200}
 				local W = world(walls)
 				local _, _, l0 = plan(W, {{100, 60, 0}, {100, 380, 0}}, 26, ON, {shiftHold = false})
 				local _, _, l1 = plan(W, {{100, 60, 0}, {100, 380, 0}}, 26, ON)

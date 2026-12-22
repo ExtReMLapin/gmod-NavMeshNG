@@ -680,6 +680,22 @@ return ({
 				expect(#byId[1].connects).to.equal(0)
 				expect(hook.GetTable().Think["NavMeshNG navrepair"]).to.beNil()
 			end
+		},
+		{
+			name = "a renewed mesh (Bridge.OnChanged) ends the run in progress (its areas are gone); the start planned after the map load stays planned",
+			func = function()
+				local list, byId = rowMesh(300)
+				NR.State.Areas = function() return list end
+				NR.State.Budget = function() return 0 end
+				expect(NR.Start()).to.beTrue()
+				NR.Tick()
+				NavMeshNG.Bridge.RunListeners("test")
+				expect(NR.Running()).to.beFalse()
+				expect(hook.GetTable().Think["NavMeshNG navrepair"]).to.beNil()
+				expect(NR.Added()).to.equal(0)
+				expect(#byId[1].connects).to.equal(0)
+				expect((NR.Start())).to.beTrue()
+			end
 		}
 	}
 })

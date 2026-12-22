@@ -251,7 +251,7 @@ NR.State.Print = function(line)
 end
 
 -- The body's walk a -> b, as the generator's own sweep (NG.TraceWorld: one hull trace between the two points, one body wide, 18 u over the floor to 72), with the entities the soldier
--- cannot pass (the soldier's obstacle kinds: a locked door, a named or non-glass breakable, a func_wall, a PANE of glass too), and the floor looked at under each end. A drop: across at the high
+-- cannot pass (the obstacle kinds: a locked door, a named or non-glass breakable, a func_wall, a PANE of glass too; a prop the map fixed in place), and the floor looked at under each end. A drop: across at the high
 -- floor, then straight down (the straight line would clip the ledge). Returns nil (the body walks), "wall", "entity:<class>" or "nofloor".
 NR.State.Walk = function()
 	local out = {}
@@ -260,7 +260,7 @@ NR.State.Walk = function()
 	local function filter(ent)
 		if ent:IsWorld() then return true end
 
-		return NavMeshNG.Bridge.ObstacleKind(ent) ~= nil
+		return NavMeshNG.Bridge.ObstacleKind(ent) ~= nil or NavMeshNG.Bridge.PropFixed(ent)
 	end
 
 	local hull = {start = from, endpos = to, mask = MASK_NPCSOLID, filter = filter, output = out, mins = Vector(-NR.HALF, -NR.HALF, NR.STEP), maxs = Vector(NR.HALF, NR.HALF, 72)}
@@ -659,6 +659,13 @@ function NR.Reset()
 	run, links, count, done, result, orphans = nil, {}, 0, nil, nil, {}
 	bridges, bridged = {}, {}
 end
+
+-- the mesh was replaced (a restore, a generation): the links and the bridges recorded are about areas that are gone, and their ids name other areas now. The start planned after the map load stays planned.
+NavMeshNG.Bridge.OnChanged("navrepair", function()
+	if run then finish(nil) end
+
+	links, count, done, result, bridges, bridged = {}, 0, nil, nil, {}, {}
+end)
 
 NavMeshNG.MapReady.Add("NavMeshNG navrepair", function()
 	NR.Reset()

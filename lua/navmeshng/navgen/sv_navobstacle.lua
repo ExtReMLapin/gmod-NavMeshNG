@@ -1,26 +1,28 @@
 -- NAVOBSTACLE (2026-12-22): what a map puts in the way of a body besides its own walls: the brush entities nobody walks through and the props fixed in place. The generator's traces (NG.TraceWorld,
--- navmeshng_navgen_entities), the repair and the sliver pass ask through the bridge (B.ObstacleKind, B.PropFixed), which gives the soldier addon's own rule when he is there. Taken from his
--- sv_navobstacle.lua and sv_navprops.lua (GLASS-1, FPROPS): the rule alone, not his path costs nor his pass over the links of a loaded mesh.
+-- navmeshng_navgen_entities), the repair and the sliver pass ask through the bridge (B.ObstacleKind, B.PropFixed). It decides with the soldier addon there too: the mesh is saved and cached, it must not
+-- depend on who is installed. Taken from his sv_navobstacle.lua and sv_navprops.lua (GLASS-1, FPROPS): the rule alone, not his path costs nor his pass over the links of a loaded mesh.
 --
 --   NO.KindOf(ent) -> "glass" | "breakable" | "locked" | "fixed" | nil
 --        glass      a pane a shot breaks (navmeshng_navgen_entities 1 lets a body through)      breakable  any other func_breakable: a named window, wood, unbreakable glass
---        locked     a locked func_door / func_door_rotating                                     fixed      a func_wall / func_wall_toggle / func_brush that nothing carries
+--        locked     a locked func_door / func_door_rotating                                     fixed      a func_wall, func_brush, mirror, monitor...: a brush that stays where it is
 --        nil        no wall: a door that opens (a prop_door_rotating always does, its lock is a matter of the game: who owns the house), a mover, a player, a prop (below)
---   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics the mapper froze. Never one that a player or a script spawned
+--   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze. Never one that a player or a script spawned
 --        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
 local NO = {}
 NavMeshNG.NavObstacle = NO
 
-local BRUSH = {func_wall = true, func_wall_toggle = true, func_brush = true}
+local BRUSH = {func_wall = true, func_wall_toggle = true, func_brush = true, func_reflective_glass = true, func_monitor = true, func_lod = true, func_conveyor = true}
 local BREAKABLE = {func_breakable = true, func_breakable_surf = true}
 local DOOR = {func_door = true, func_door_rotating = true}
 local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true}
-local PHYSICS = {prop_physics = true, prop_physics_multiplayer = true, prop_physics_override = true}
-local PASSABLE = {[COLLISION_GROUP_DEBRIS] = true, [COLLISION_GROUP_DEBRIS_TRIGGER] = true, [COLLISION_GROUP_INTERACTIVE_DEBRIS] = true, [COLLISION_GROUP_PASSABLE_DOOR] = true, [COLLISION_GROUP_PUSHAWAY] = true}
+-- the spawn flag "motion disabled" of each: the mapper froze it
+local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768}
+-- the collision groups a walking body goes through or pushes away
+local PASSABLE = {[COLLISION_GROUP_DEBRIS] = true, [COLLISION_GROUP_DEBRIS_TRIGGER] = true, [COLLISION_GROUP_INTERACTIVE_DEBRIS] = true, [COLLISION_GROUP_PASSABLE_DOOR] = true, [COLLISION_GROUP_PUSHAWAY] = true,
+	[COLLISION_GROUP_WEAPON] = true, [COLLISION_GROUP_DISSOLVING] = true, [COLLISION_GROUP_WORLD] = true}
 local GLASS = 0 -- m_Material of a func_breakable (7 = unbreakable glass)
-local MOTION_DISABLED = 8 -- the spawn flag of a prop_physics the mapper froze
 
 local function breaks(ent, class)
 	return (class == "func_breakable_surf" or ent:GetInternalVariable("m_Material") == GLASS) and ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0 and ent:GetName() == ""
@@ -31,16 +33,18 @@ function NO.KindOf(ent)
 
 	local class = ent:GetClass()
 
-	if BREAKABLE[class] then return breaks(ent, class) and "glass" or "breakable" end
 	if DOOR[class] then return ent:GetInternalVariable("m_bLocked") == true and "locked" or nil end
-	if not BRUSH[class] then return nil end
 
-	-- a brush that another entity carries is what that one is: the leaf of a door (gm_funkis), the cage of a lift (gm_lakeview: it leaves with the lift, it is no wall)
-	local parent = ent:GetParent()
+	local kind = BRUSH[class] and "fixed" or BREAKABLE[class] and (breaks(ent, class) and "glass" or "breakable") or nil
+	local parent = kind and ent:GetParent()
 
-	if IsValid(parent) then return NO.KindOf(parent) end
+	if not IsValid(parent) then return kind end
 
-	return "fixed"
+	-- a brush or a pane that another entity carries is what that one is: the leaf of a door (gm_funkis), the cage of a lift (gm_lakeview: it leaves with the lift, it is no wall); in a frame that stays
+	-- where it is (a fixed prop, a func_brush) it is itself
+	local carrier = NO.KindOf(parent) or NO.IsFixed(parent) and "fixed" or nil
+
+	return carrier == "fixed" and kind or carrier
 end
 
 function NO.IsFixed(ent)
@@ -54,7 +58,7 @@ function NO.IsFixed(ent)
 
 	local phys = ent:GetPhysicsObject()
 
-	return ent:HasSpawnFlags(MOTION_DISABLED) and IsValid(phys) and not phys:IsMotionEnabled()
+	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
 end
 
 return NO

@@ -80,6 +80,7 @@ local function fakeArea(id, x0, y0, x1, y1, z)
 
 		return list
 	end
+	function a.GetAdjacentAreasAtSide() return {} end -- these areas do not know the sides of their links
 	function a.ConnectTo(self, other)
 		assert(self == a and type(other) == "table" and other.GetID, "ConnectTo wants an area")
 		self.to[other:GetID()] = true
@@ -315,6 +316,76 @@ return ({
 				local gentle = {A(1, 0, 0, 40, 40, 0, {[2] = true}), A(2, 240, 0, 280, 40, -110, {[1] = true})}
 
 				expect(#NSL.Plan(gentle, {world = inSolid}).steep).to.equal(0)
+			end
+		},
+		{
+			name = "Plan (1) and (3): an area for a crouched body (NAV_MESH_CROUCH) is asked with the crouched body, as high as the generator's; the others with the standing one",
+			func = function()
+				local asked = {}
+				local W = {
+					fits = function(x, _, _, _, low) asked["fits " .. (x < 113 and 1 or 2) .. tostring(low)] = true return false end,
+					sweep = function(ax, _, _, _, _, _, _, low) asked["sweep " .. (ax < 113 and 1 or 2) .. tostring(low)] = true return true end,
+					stand = function(_, _, _, low) return not low end, -- no room to stand: a low ceiling over both
+					floorZ = function(_, _, z) return z end
+				}
+				local list = {A(1, 100, 0, 113, 100, 0, {[2] = true}), A(2, 113, 0, 126, 100, 24, {[1] = true})}
+				list[1].attr, list[2].attr = NAV_MESH_CROUCH, NAV_MESH_CROUCH
+				expect(#NSL.Plan(list, {world = W}).steep).to.equal(0) -- a step of 24 u in a vent
+				list[2].attr = 0
+				expect(#NSL.Plan(list, {world = W}).steep).to.equal(0) -- one end alone is no slope
+				expect(asked["fits 1true"] and asked["sweep 1true"] and asked["fits 2true"] and asked["fits 2false"] and asked["sweep 2false"]).to.beTrue()
+				expect(asked["fits 1false"]).to.beNil()
+				list[1].attr = 0
+				expect(#NSL.Plan(list, {world = W}).steep).to.equal(1)
+				expect(NSL.LOW).to.equal(NavMeshNG.Require("NavGen").CROUCH_HEIGHT)
+			end
+		},
+		{
+			name = "WayRound along the directed links: every way through the area must exist without it, past no area already cut off",
+			func = function()
+				-- 2 <-> 1 <-> 3 and a drop 2 -> 3: from 3 the only way back is 1
+				local out, into = {{2, 3}, {1, 3}, {1}}, {{2, 3}, {1}, {1, 2}}
+				expect(NSL.WayRound(out, 1, 6, into)).to.beFalse()
+				-- 1 itself is one way (2 -> 1 -> 3): the drop does the same
+				expect(NSL.WayRound({{3}, {1, 3}, {}}, 1, 6, {{2}, {}, {1, 2}})).to.beTrue()
+				-- 4 is the other way, unless it is gone
+				local square = {{2, 3}, {1, 4}, {1, 4}, {2, 3}}
+				expect(NSL.WayRound(square, 1, 6)).to.beTrue()
+				expect(NSL.WayRound(square, 1, 6, square, {[4] = true})).to.beFalse()
+			end
+		},
+		{
+			name = "a renewed mesh (Bridge.OnChanged): the run in progress ends, the record of the cuts is empty, the marks of the old ids are not those of the next run",
+			func = function()
+				local list = mesh({{1, 0, 0, 100, 100, 0, links = {2}}, {2, 100, 0, 113, 100, 0, links = {1, 3}}, {3, 113, 0, 213, 100, 0, links = {2}}})
+				local key = "first"
+				local realSig = NSL.State.MeshSig
+				NSL.State.MeshSig = function() return key end
+				NSL.State.Areas = function() return list end
+				NSL.State.World = function() return world({fits = function() return false end, sweep = function() return false end}) end
+
+				local ok, err = pcall(function()
+					NSL.Run({}) -- 2 is the only bridge: marked
+					expect(NSL.Marked(2)).to.beTrue()
+					NavMeshNG.Bridge.RunListeners("test")
+					expect(NSL.Marked(2)).to.beTrue() -- the same mesh loaded again
+					expect(NSL.Result()).to.beNil()
+
+					key = "second"
+					list = mesh({{1, 0, 0, 100, 100, 0, links = {2}}, {2, 100, 0, 200, 100, 0, links = {1}}, {3, 200, 0, 300, 100, 0, links = {2}}})
+					expect(NSL.Marked(2)).to.beFalse()
+					NSL.Run({})
+					expect(NSL.Marked(2)).to.beFalse()
+
+					NSL.State.Budget = function() return 0 end
+					NSL.Reset()
+					expect((NSL.Start())).to.beTrue()
+					NavMeshNG.Bridge.RunListeners("test")
+					expect(NSL.Running()).to.beFalse()
+				end)
+
+				NSL.State.MeshSig = realSig
+				assert(ok, err)
 			end
 		},
 		{
