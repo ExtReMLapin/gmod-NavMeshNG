@@ -54,6 +54,7 @@ local function fakeArea(id)
 	function a:GetID() return self.id end
 	function a:GetCenter() return Vector(self.id * 100, 0, 0) end
 	function a:GetAdjacentAreas() return {} end
+	function a:GetAdjacentCount() return 0 end
 	-- what NavCarry.Take reads on a replaced mesh (fmatrix): a real area always answers these, a made-up one did not (setup only, no assertion changed, 2026-11-27)
 	function a:GetPlace() return "" end
 	function a:GetAttributes() return 0 end

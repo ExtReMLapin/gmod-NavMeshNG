@@ -3215,6 +3215,21 @@ end
 -- That kept grid has the size of the OLD mesh, and a map with no .nav has none. opt.fitGrid (with opt.extent, NG.FitGrid) gives the grid the size of the NEW mesh. opt.fitGrid() is asked before anything is removed:
 -- it answers true when maps/<map>.nav may be written now (the caller copied the file that is there and will save the mesh at the end), false: nothing is written.
 NG.CLEAR_FRAMES = 200
+-- The removal is spread over the frames: the engine deletes at the end of the frame and each deletion walks the whole mesh, so the price of a frame is (areas removed in it) x (areas alive). 13 738 areas removed at
+-- once froze a server 3.2 s; 11 129 by 200 a frame: 84 ms at worst, 2.2 s in all. The number follows the frame time (NG.ClearChunk), because it costs more on a bigger mesh.
+NG.CLEAR_CHUNK = 50
+NG.CLEAR_CHUNK_MAX = 200
+NG.CLEAR_SLOW = 0.05 -- seconds: a frame longer than this halves the number
+NG.CLEAR_FAST = 0.03 -- a shorter one raises it by half
+
+function NG.ClearChunk(chunk, seconds)
+	if seconds > NG.CLEAR_SLOW then return math.max(1, math.floor(chunk / 2)) end
+
+	if seconds < NG.CLEAR_FAST then return math.min(NG.CLEAR_CHUNK_MAX, math.ceil(chunk * 1.5)) end
+
+	return chunk
+end
+
 NG.FIT_SIZE = 25 -- u: a side of the two areas NG.FitGrid makes (the engine's own grid step)
 
 local function waitEmpty(wait)
@@ -3250,7 +3265,20 @@ function NG.ClearMesh(opt)
 	local how = "reset"
 
 	if wait and navmesh.GetNavAreaCount() > 0 then
-		for _, a in ipairs(navmesh.GetAllNavAreas()) do a:Remove() end
+		local chunk, n, since = NG.CLEAR_CHUNK, 0, SysTime()
+
+		for _, a in ipairs(navmesh.GetAllNavAreas()) do
+			if n >= chunk then
+				wait()
+				local now = SysTime()
+				chunk, n, since = NG.ClearChunk(chunk, now - since), 0, now
+			end
+
+			if a.IsValid == nil or a:IsValid() then
+				a:Remove()
+				n = n + 1
+			end
+		end
 
 		if waitEmpty(wait) then how = "removed" end
 	end
@@ -3264,6 +3292,19 @@ function NG.ClearMesh(opt)
 	if how == "reset" then navmesh.Reset() end
 
 	return how
+end
+
+-- the links of a list of areas. GetAdjacentCount, never #GetAdjacentAreas(): each area handed to Lua costs its place in the engine's list (142 911 areas: 46 s, against 0.05 s). tick: called every 512 areas.
+function NG.CountLinks(areas, tick)
+	local n = 0
+
+	for i, a in ipairs(areas) do
+		n = n + a:GetAdjacentCount()
+
+		if tick and i % 512 == 0 then tick() end
+	end
+
+	return n
 end
 
 -- the box of a list of points: add(x, y) for each, then the extent (nil: no point)

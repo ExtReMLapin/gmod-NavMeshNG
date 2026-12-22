@@ -103,7 +103,7 @@ function NS.RealWorld()
 		local seen = {}
 
 		for _, a in ipairs(navmesh.GetAllNavAreas()) do
-			c.links = c.links + #a:GetAdjacentAreas()
+			c.links = c.links + a:GetAdjacentCount() -- not #a:GetAdjacentAreas(): see NG.CountLinks
 
 			for _, f in ipairs({1, 2, 4, 8}) do
 				c.spots = c.spots + #(a:GetHidingSpots(f) or {})

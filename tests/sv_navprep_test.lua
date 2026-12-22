@@ -101,6 +101,7 @@ return ({
 					a.GetAttributes = function(self) return self.attr end
 					a.SetAttributes = function(self, v) self.attr = v end
 					a.GetAdjacentAreas = function(self) return self.links end
+					a.GetAdjacentCount = function(self) return #self.links end
 					a.IsValid = function() return true end
 
 					return a

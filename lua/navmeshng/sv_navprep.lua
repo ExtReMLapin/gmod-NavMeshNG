@@ -772,13 +772,7 @@ function NP.Generate(opts)
 	r.crouch = stats.crouch -- NM-11: the areas marked CROUCH (navmeshng_navgen_crouch)
 	r.areasBefore = before
 	r.areas = navmesh.GetNavAreaCount()
-	r.links = 0
-
-	for i, a in ipairs(navmesh.GetAllNavAreas()) do
-		r.links = r.links + #a:GetAdjacentAreas()
-
-		if opts.tick and i % 512 == 0 then opts.tick(1, 1, "areas") end -- O3: the count hands the frame back too
-	end
+	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end) -- O3: the count hands the frame back too
 
 	-- NAVREVIEW1-c: the staircases (flat tread per step) get STAIRS, in the same frames (opts.tick yields when the budget is spent)
 	if attrs and NavMeshNG.Cvar("navmeshng_navgen_stairs_flights") == 1 then
@@ -903,13 +897,7 @@ function NP.GenerateFromCache(opts, snap)
 
 	r.areasBefore = before
 	r.areas = navmesh.GetNavAreaCount()
-	r.links = 0
-
-	for i, a in ipairs(navmesh.GetAllNavAreas()) do
-		r.links = r.links + #a:GetAdjacentAreas()
-
-		if tick and i % 512 == 0 then tick(1, 1, "areas") end
-	end
+	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), tick and function() tick(1, 1, "areas") end)
 
 	hidingPass(opts, r)
 	r.seconds = SysTime() - t0

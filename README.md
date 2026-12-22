@@ -9,7 +9,7 @@ A Garry's Mod map without a `.nav` file has no navigation: NextBots and bots can
 What goes wrong with the engine's generator:
 
 - **One seed.** It starts from the first `info_player_start` only, and refuses to run on a map that has none. Other spawns, and everything the first spawn cannot reach, are ignored.
-- **Narrow areas that nothing tells apart.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls. A small NextBot can use them, but a player-sized body (26 u) is sent through them too, and nothing in the mesh says that it does not fit. On `gm_construct`, 744 of 2 150 regenerated areas are such strips, 142 links fail a 26 u body sweep, and 25 % of random paths have a bad leg for that body. NavMeshNG makes the other choice: its meshes are for a 26 u body, so passages that only a smaller NPC could take are left out.
+- **Narrow areas that nothing tells apart.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls. A small NextBot can use them, but a player-sized body (26 u) is sent through them too, and nothing in the mesh says that it does not fit. On `gm_construct`, 744 of 2 150 regenerated areas are such strips, 142 links fail a 26 u body sweep, and 25 % of random paths have a bad leg for that body. NavMeshNG makes the other choice: its meshes are for a player-sized body (26 u wide, crouching allowed). A small NextBot can use them, but gets no area in passages that only it could fit through, such as a duct under 47 u high. Half-Life 2 NPCs (`npc_headcrab`...) are not affected: they use the map's node graph, not the navmesh.
 - **Paths on the edge.** The engine's path puts a waypoint ON an area edge, so a body grazes the wall.
 - **The sky test.** It reads a stale trace result (present in the shipped binaries; no symptom was measured on `gm_construct`).
 - **Assumed links.** Between nodes less than 50 u apart in height, the way back is assumed walkable with no trace (read in the source, not verified at runtime).
@@ -87,17 +87,17 @@ When a generation has just put a mesh in memory (at map start, or with `navmeshn
 | `navmeshng_navwave_speed` | 1500 | client side: how fast the front spreads, in units a second (200 to 6000); read when a wave starts |
 | `navmeshng_navwave_now` | | plays it now on the live mesh, with no generation (server console, rcon, host of a listen server; with `navmeshng_navboot_server_only 0` also an admin, for themself) |
 
-It draws only the areas in the player's view (at most 500, the newest first): measured in game, 0.23 ms a frame on average on a 2 610-area mesh, 0.66 ms on average (2.95 ms at worst, with 600 areas; measured with the earlier ring effect); 0.16 ms on average with the current halo on a 2 610-area mesh on a 32 589-area mesh. The server reads the mesh over frames, not in one, then searches the paths over frames too, one player after the other.
+It draws only the areas in the player's view (at most 500, the newest first): measured in game, 0.16 ms a frame on average on a 2 610-area mesh; an earlier version of the effect took 0.66 ms on average (2.95 ms at worst) on a 32 589-area mesh. The server reads the mesh over frames, not in one, then searches the paths over frames too, one player after the other.
 
 ## Status
 
-Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakeview` and a farm of other maps. The Lua build of a very large map can use several GB of memory; a cap refuses a build that would not fit.
+Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakeview` and a farm of other maps. The Lua build of a very large map can use several GB of memory; a cap refuses a build that would not fit. Replacing a huge navmesh is slow, once: on `gm_fork` (114 923 areas replaced by 142 911, dedicated server) it took about 20 minutes, with the server running slowly and freezes of up to 12 s; the engine's own save of that mesh takes 8 s. On a `gm_construct`-sized map it is about 10 s with no visible freeze.
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 475 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 477 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License
 
-All rights reserved for now. A licence will be chosen before the repository goes public.
+MIT, see [LICENSE](LICENSE).

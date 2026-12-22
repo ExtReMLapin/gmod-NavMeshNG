@@ -718,6 +718,63 @@ return ({
 			end
 		},
 		{
+			name = "NG.CountLinks and the counts of the save never ask an area for its neighbours, only for their number (each area handed to Lua costs its place in the engine's list: 46 s in one frame on 142 911 areas, 0.05 s with the number)",
+			func = function()
+				local ticks, list = 0, {}
+
+				for i = 1, 1100 do
+					list[i] = {GetAdjacentCount = function() return 3 end, GetAdjacentAreas = function() error("the slow call") end, GetHidingSpots = function() return {} end, GetLadders = function() return {} end}
+				end
+
+				expect(NG.CountLinks(list, function() ticks = ticks + 1 end)).to.equal(3300)
+				expect(ticks).to.equal(2) -- a long count hands the frame back every 512 areas
+				expect(NG.CountLinks({})).to.equal(0)
+
+				local real = navmesh.GetAllNavAreas
+				navmesh.GetAllNavAreas = function() return list end
+				local ok, c = pcall(NavMeshNG.NavSave.RealWorld().counts)
+				navmesh.GetAllNavAreas = real
+				assert(ok, c)
+				expect(c.links).to.equal(3300)
+			end
+		},
+		{
+			name = "ClearMesh spreads the removal over the frames (the engine deletes at the end of a frame, the price is areas removed x areas alive: 13 738 at once froze a server 3.2 s): never more than NG.CLEAR_CHUNK_MAX between two frames, fewer when a frame was slow, more when it was fast",
+			func = function()
+				local real = {Reset = navmesh.Reset, GetNavAreaCount = navmesh.GetNavAreaCount, GetAllNavAreas = navmesh.GetAllNavAreas}
+				local alive, batch, worst, total, resets = {}, 0, 0, 0, 0
+
+				for i = 1, 1000 do
+					alive[i] = {IsValid = function() return i ~= 7 end, Remove = function() batch = batch + 1 total = total + 1 end} -- number 7 was removed by somebody else meanwhile
+				end
+
+				local left = #alive
+				navmesh.Reset = function() resets = resets + 1 end
+				navmesh.GetNavAreaCount = function() return left end
+				navmesh.GetAllNavAreas = function() return alive end
+
+				local ok, err = pcall(function()
+					expect(NG.ClearMesh({waitFrame = function()
+						worst = math.max(worst, batch)
+						batch = 0
+						if total == 999 then left = 0 end
+					end})).to.equal("removed")
+					expect(total).to.equal(999)
+					expect(worst > 0 and worst <= NG.CLEAR_CHUNK_MAX).to.beTrue()
+					expect(resets).to.equal(0)
+				end)
+
+				navmesh.Reset, navmesh.GetNavAreaCount, navmesh.GetAllNavAreas = real.Reset, real.GetNavAreaCount, real.GetAllNavAreas
+				assert(ok, err)
+
+				expect(NG.ClearChunk(40, 0.2)).to.equal(20) -- a slow frame: half
+				expect(NG.ClearChunk(1, 0.2)).to.equal(1) -- never zero: it ends
+				expect(NG.ClearChunk(40, 0.016)).to.equal(60) -- a frame at the server's own pace: more
+				expect(NG.ClearChunk(NG.CLEAR_CHUNK_MAX, 0.016)).to.equal(NG.CLEAR_CHUNK_MAX)
+				expect(NG.ClearChunk(40, 0.04)).to.equal(40) -- between the two: the same
+			end
+		},
+		{
 			name = "NG.FitGrid (through ClearMesh, opt.fitGrid + opt.extent): the engine sizes its grid from two tiny areas at the corners of the new mesh, saved then loaded back (FP7196); the caller's fitGrid is asked BEFORE anything is removed; a refusal, no way to wait or no extent: nothing is written",
 			func = function()
 				local names = {"Reset", "GetNavAreaCount", "GetAllNavAreas", "CreateNavArea", "Save", "Load"}

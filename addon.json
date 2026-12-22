@@ -1,0 +1,20 @@
+{
+	"title": "NavMeshNG - better navmesh generator",
+	"type": "tool",
+	"tags": [
+		"build",
+		"realism"
+	],
+	"ignore": [
+		".git*",
+		".superpowers/*",
+		"*__pycache__*",
+		"docs/*",
+		"tests/*",
+		"tools/*",
+		"*.md",
+		"LICENSE",
+		"*.pyc",
+		"*.log"
+	]
+}
