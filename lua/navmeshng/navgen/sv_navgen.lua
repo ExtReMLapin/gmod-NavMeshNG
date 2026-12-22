@@ -2958,19 +2958,19 @@ function NG.TraceWorld(opt)
 	local out = {}
 	local from, to, stay = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
 	local lineT = {start = from, endpos = to, mask = mask, output = out}
-	-- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test, not the floor lines) see the entities nobody can cross: 1 = a locked func_door*, a named or
-	-- non-glass func_breakable*, a func_wall / func_brush (the soldier's obstacle kinds: "locked", "breakable", "fixed"), 2 = and a pane of breakable glass too. nil / false = the world only,
+	-- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a locked func_door*, a named or
+	-- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "locked", "breakable", "fixed"), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false = the world only,
 	-- as the engine's generator does (it ignores every entity: that is how a stock .nav comes to cross a glass wall).
 	local entMode = opt and opt.entities
 
 	if entMode == 0 or entMode == false then
 		entMode = nil
 	end
-	local entMask, entFilter = mask, nil
+	local entMask, entFilter, lineFilter = mask, nil, nil
 
 	if entMode then
 		entMask = MASK_NPCSOLID
-		entFilter = function(ent)
+		lineFilter = function(ent)
 			if ent:IsWorld() then
 				return true
 			end
@@ -2983,15 +2983,20 @@ function NG.TraceWorld(opt)
 
 			return kind ~= nil
 		end
+		-- the bodies also stop at a prop the map fixed in place; never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
+		entFilter = function(ent)
+			return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent))
+		end
 	end
 
 	local hullT = {start = from, endpos = to, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, height)}
 
 	-- O3 E14: with opt.entities the FLOOR lines see the same entities as the hulls: a vertical line that starts inside a closed func_door that opens (8 u thick, a cell centre in it
 	-- one time in two) found "no floor" there, so the cells of the doorway were missing and the door still cut the mesh (3 door links more of 50 with entities 2 on funkis);
-	-- it now goes through the door to the floor under it. A physics prop is not a floor either (E15: two builds with different props are the same mesh).
+	-- it now goes through the door to the floor under it. A prop is not a floor, fixed or not: seen by the lines, the props of gm_lakeview gave 496 areas on the roofs of boats, trucks and barricades,
+	-- which NG.Keep leaves (a body steps or drops from one to the next).
 	if entMode then
-		lineT.mask, lineT.filter = entMask, entFilter
+		lineT.mask, lineT.filter = entMask, lineFilter
 	end
 	-- A4 fix 2, measured (tools/trace_vector_bench_job.lua): a SetUnpacked call instead of three field writes per point, and ONE vector as both start and
 	-- endpos of the `fits` trace: about 5 % less per trace (3.40 -> 3.21 us for fits, 3.29 -> 3.11 us for the floor line)

@@ -20,6 +20,7 @@ NavMeshNG.FILES = {
 	EngineSeeds = "sv_engineseeds.lua",
 	NavCarry = "sv_navcarry.lua",
 	NavLadder = "sv_navladder.lua",
+	NavObstacle = "sv_navobstacle.lua", -- what is a wall besides the map: asked through the bridge
 	NavLint = "sv_navlint.lua",
 	NavStairs = "sv_navstairs.lua", -- includes sv_navlint.lua itself
 	NavHiding = "sv_navhiding.lua",

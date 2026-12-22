@@ -1,0 +1,238 @@
+-- NAVOBSTACLE (2026-12-22): what the generator treats as a wall besides the map itself, decided by this addon alone (lua/navmeshng/navgen/sv_navobstacle.lua): locked doors, func_brush / func_wall,
+-- breakables, panes of glass, and the props the MAP fixed in place. Before, only the soldier addon knew, and without it the generator saw none of them (103 of 5 244 links of rp_downtown_v4c_v2 crossed a
+-- pane or a func_wall_toggle). GLuaTest format, server realm, one frame. The rule is tested on made-up entities, the traces of NG.TraceWorld on real ones made in the sky and removed at the end. The real
+-- maps (links crossed, pieces, doors) are in tests/jobs/navobstacle_job.lua.
+
+local NO, B, NG
+local undo = {}
+
+local function stub(tbl, key, fn)
+	local was = tbl[key]
+	undo[#undo + 1] = function() tbl[key] = was end
+	tbl[key] = fn
+end
+
+-- an entity as the rule reads it; v = what differs from a plain solid entity of the map
+local function fake(class, v)
+	v = v or {}
+	local e = {}
+
+	function e.IsValid() return v.valid ~= false end
+	function e.GetClass() return class end
+	function e.GetName() return v.name or "" end
+	function e.Health() return v.health or 10 end
+	function e.GetSolid() return v.solid or SOLID_VPHYSICS end
+	function e.GetCollisionGroup() return v.group or COLLISION_GROUP_NONE end
+	function e.GetParent() return v.parent or NULL end
+	function e.CreatedByMap() return v.map ~= false end
+	function e.HasSpawnFlags(_, f) return bit.band(v.flags or 0, f) == f end
+	function e.GetInternalVariable(_, key) return ({m_bLocked = v.locked or false, m_Material = v.material or 0, m_takedamage = v.takedamage or 2})[key] end
+
+	function e.GetPhysicsObject()
+		return {IsValid = function() return v.phys ~= false end, IsMotionEnabled = function() return v.motion ~= false end}
+	end
+
+	return e
+end
+
+-- a real entity in the sky over the map, and the point of the floor it stands on
+local function sky()
+	local spawn = ents.FindByClass("info_player_start")[1]
+	local from = spawn and spawn:GetPos() or Vector(0, 0, 0)
+	local up = util.TraceLine({start = from + Vector(0, 0, 40), endpos = from + Vector(0, 0, 16000), mask = MASK_SOLID_BRUSHONLY})
+
+	return LerpVector(0.5, from, up.HitPos)
+end
+
+local function make(class, model, pos, spawn)
+	local e = ents.Create(class)
+	undo[#undo + 1] = function() if IsValid(e) then e:Remove() end end
+	e:SetModel(model)
+	e:SetPos(pos)
+
+	if spawn then spawn(e) end
+
+	e:Spawn()
+	e:Activate()
+
+	return e
+end
+
+local CRATE = "models/props_junk/wood_crate001a.mdl"
+
+return ({
+	groupName = "NavMeshNG obstacles of the generator, without the soldier addon (server)",
+	beforeEach = function()
+		undo = {}
+		B, NG = NavMeshNG.Bridge, NavMeshNG.Require("NavGen")
+		NO = NavMeshNG.Require("NavObstacle")
+		stub(NavMeshNG, "Host", nil)
+	end,
+	afterEach = function()
+		for i = #undo, 1, -1 do undo[i]() end
+	end,
+	cases = {
+		{
+			name = "the doors: a locked func_door / func_door_rotating is a wall; an unlocked one is not, nor a prop_door_rotating, locked or not (it is opened)",
+			func = function()
+				expect(NO.KindOf(fake("func_door", {locked = true}))).to.equal("locked")
+				expect(NO.KindOf(fake("func_door_rotating", {locked = true}))).to.equal("locked")
+				expect(NO.KindOf(fake("func_door"))).to.equal(nil)
+				expect(NO.KindOf(fake("func_door_rotating"))).to.equal(nil)
+				expect(NO.KindOf(fake("prop_door_rotating"))).to.equal(nil)
+				expect(NO.KindOf(fake("prop_door_rotating", {locked = true}))).to.equal(nil)
+			end
+		},
+		{
+			name = "the brushes: func_brush, func_wall, func_wall_toggle are walls; the leaf of a door is what its door is; movers, triggers, players and removed entities are nothing",
+			func = function()
+				for _, class in ipairs({"func_brush", "func_wall", "func_wall_toggle"}) do expect(NO.KindOf(fake(class))).to.equal("fixed") end
+
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_door_rotating")}))).to.equal(nil)
+				expect(NO.KindOf(fake("func_brush", {parent = fake("prop_door_rotating")}))).to.equal(nil)
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_door", {locked = true})}))).to.equal("locked")
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_brush")}))).to.equal("fixed")
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_brush", {parent = fake("func_door_rotating")})}))).to.equal(nil) -- gm_lakeview: the steps of a stair that is a door
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_tracktrain")}))).to.equal(nil) -- gm_lakeview: the cage of a lift
+
+				for _, class in ipairs({"func_tracktrain", "func_movelinear", "func_rotating", "trigger_once", "player", "npc_citizen"}) do expect(NO.KindOf(fake(class))).to.equal(nil) end
+
+				expect(NO.KindOf(fake("func_brush", {valid = false}))).to.equal(nil)
+				expect(NO.KindOf(NULL)).to.equal(nil)
+				expect(NO.KindOf(nil)).to.equal(nil)
+			end
+		},
+		{
+			name = "the breakables: a pane a shot breaks is glass (its own kind, for navmeshng_navgen_entities 1); a named pane, unbreakable glass, one that takes no damage and any other material are breakable",
+			func = function()
+				expect(NO.KindOf(fake("func_breakable"))).to.equal("glass")
+				expect(NO.KindOf(fake("func_breakable_surf", {material = 3}))).to.equal("glass") -- always a pane
+				expect(NO.KindOf(fake("func_breakable", {name = "window_1"}))).to.equal("breakable")
+				expect(NO.KindOf(fake("func_breakable", {material = 7}))).to.equal("breakable")
+				expect(NO.KindOf(fake("func_breakable", {material = 1}))).to.equal("breakable")
+				expect(NO.KindOf(fake("func_breakable", {takedamage = 0}))).to.equal("breakable")
+				expect(NO.KindOf(fake("func_breakable", {health = 0}))).to.equal("breakable")
+			end
+		},
+		{
+			name = "the props: a solid prop_dynamic of the map is fixed; not one that a door or a lift carries, that is not solid, that a body walks through",
+			func = function()
+				expect(NO.IsFixed(fake("prop_dynamic"))).to.beTrue()
+				expect(NO.IsFixed(fake("prop_dynamic_override"))).to.beTrue()
+				expect(NO.IsFixed(fake("prop_dynamic", {parent = fake("func_tracktrain")}))).to.beFalse()
+				expect(NO.IsFixed(fake("prop_dynamic", {solid = SOLID_NONE}))).to.beFalse()
+
+				for _, group in ipairs({COLLISION_GROUP_DEBRIS, COLLISION_GROUP_DEBRIS_TRIGGER, COLLISION_GROUP_INTERACTIVE_DEBRIS, COLLISION_GROUP_PASSABLE_DOOR, COLLISION_GROUP_PUSHAWAY}) do
+					expect(NO.IsFixed(fake("prop_dynamic", {group = group}))).to.beFalse()
+				end
+
+				expect(NO.IsFixed(fake("func_brush"))).to.beFalse()
+				expect(NO.IsFixed(fake("prop_dynamic", {valid = false}))).to.beFalse()
+				expect(NO.IsFixed(nil)).to.beFalse()
+			end
+		},
+		{
+			name = "the physics props: only one the MAPPER froze (motion disabled by its own spawn flag, and still so); never one that can move, nor one a player froze",
+			func = function()
+				for _, class in ipairs({"prop_physics", "prop_physics_multiplayer", "prop_physics_override"}) do
+					expect(NO.IsFixed(fake(class, {motion = false, flags = 8}))).to.beTrue()
+					expect(NO.IsFixed(fake(class))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {motion = true, flags = 8}))).to.beFalse() -- let go since
+					expect(NO.IsFixed(fake(class, {motion = false}))).to.beFalse() -- the map let it move: a player froze it
+					expect(NO.IsFixed(fake(class, {motion = false, flags = 8, phys = false}))).to.beFalse()
+				end
+			end
+		},
+		{
+			name = "what players and scripts spawned is never a wall, frozen or not: a regeneration would bake their contraptions into the mesh",
+			func = function()
+				expect(NO.IsFixed(fake("prop_dynamic", {map = false}))).to.beFalse()
+				expect(NO.IsFixed(fake("prop_physics", {map = false, motion = false, flags = 8}))).to.beFalse()
+			end
+		},
+		{
+			name = "the bridge: this addon's rule without the soldier addon, the soldier's when he is there",
+			func = function()
+				expect(B.ObstacleKind(fake("func_wall"))).to.equal("fixed")
+				expect(B.ObstacleKind(fake("func_door"))).to.equal(nil)
+				expect(B.PropFixed(fake("prop_dynamic"))).to.beTrue()
+				expect(B.PropFixed(fake("prop_dynamic", {map = false}))).to.beFalse()
+
+				local modules = {NavObstacle = {KindOf = function() return "his" end}, NavProps = {IsFixed = function() return true end}}
+				NavMeshNG.Host = {Module = function(name) return modules[name] end}
+				expect(B.ObstacleKind(fake("func_door"))).to.equal("his")
+				expect(B.PropFixed(fake("prop_physics"))).to.beTrue()
+
+				-- a host without these modules: ours
+				modules = {}
+				expect(B.ObstacleKind(fake("func_wall"))).to.equal("fixed")
+				expect(B.PropFixed(fake("prop_dynamic"))).to.beTrue()
+			end
+		},
+		{
+			name = "NG.TraceWorld (engine): a body does not pass a func_brush, and its top is a floor; it passes what the rule calls no wall",
+			func = function()
+				local model
+
+				for _, e in ipairs(ents.FindByClass("func_brush")) do model = model or string.sub(e:GetModel() or "", 1, 1) == "*" and e:GetModel() end
+
+				if not model then return end -- a map with no func_brush
+
+				local at = sky()
+				local brush = make("func_brush", model, at)
+				local mn, mx = brush:WorldSpaceAABB()
+				local c = (mn + mx) / 2
+				local W = NG.TraceWorld({entities = 2})
+				local z = W.below(c.x, c.y, mx.z + 100)
+
+				expect(W.fits(c.x, c.y, c.z - 45)).to.beFalse()
+				expect(W.sweep(mn.x - 60, c.y, c.z - 45, mx.x + 60, c.y, c.z - 45)).to.beFalse()
+				expect(z ~= nil and z > mn.z - 1).to.beTrue()
+
+				stub(NO, "KindOf", function() return nil end) -- as an unlocked door
+				expect(NG.TraceWorld({entities = 2}).fits(c.x, c.y, c.z - 45)).to.beTrue()
+			end
+		},
+		{
+			name = "NG.TraceWorld (engine): a pane of glass is a wall with entities 2, not with 1",
+			func = function()
+				local at = sky()
+				local crate = make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				local z = at.z - 45
+				stub(NO, "KindOf", function(e) return e == crate and "glass" or nil end)
+				stub(NO, "IsFixed", function() return false end)
+				expect(NG.TraceWorld({entities = 2}).fits(at.x, at.y, z)).to.beFalse()
+				expect(NG.TraceWorld({entities = 1}).fits(at.x, at.y, z)).to.beTrue()
+			end
+		},
+		{
+			name = "NG.TraceWorld (engine): a body does not pass a prop_dynamic of the map; it passes one a script made, and with the soldier addon there too (his rule takes any frozen prop)",
+			func = function()
+				local at = sky()
+				local z = at.z - 45
+				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				expect(NG.TraceWorld({entities = 2}).fits(at.x, at.y, z)).to.beTrue()
+
+				NavMeshNG.Host = {Module = function(name) return name == "NavProps" and {IsFixed = function() return true end} or nil end}
+				expect(NG.TraceWorld({entities = 2}).fits(at.x, at.y, z)).to.beTrue()
+				NavMeshNG.Host = nil
+
+				stub(FindMetaTable("Entity"), "CreatedByMap", function() return true end)
+				local W = NG.TraceWorld({entities = 2})
+				expect(W.fits(at.x, at.y, z)).to.beFalse()
+				expect(W.sweep(at.x - 80, at.y, z, at.x + 80, at.y, z)).to.beFalse()
+				expect(NG.TraceWorld({entities = 1}).fits(at.x, at.y, z)).to.beFalse()
+
+				-- a wall, not a floor: no area on the roof of a car (gm_lakeview: 496 of them on boats, trucks and barricades when the floor lines saw the props)
+				local onIt = W.below(at.x, at.y, at.z + 100)
+				expect(onIt == nil or onIt < at.z - 60).to.beTrue()
+			end
+		},
+		{
+			name = "a cache made before this rule is built again (GEN_VERSION moved)",
+			func = function()
+				expect(NavMeshNG.NavPrep.GEN_VERSION >= 14).to.beTrue()
+			end
+		}
+	}
+})

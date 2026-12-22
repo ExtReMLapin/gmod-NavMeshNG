@@ -19,9 +19,9 @@
 --   B.BuildLadders() -> ok, n | nil        the ladder links of the loaded map, when the soldier's setting asks for them
 --   B.LadderEnds() -> Ladder | nil         the soldier's ladder reader (FromEntity, FindLanding)
 --   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
---   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "fixed" for a door, a pane, a func_wall...
---   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier
---   B.PropFixed(ent) -> bool               a solid prop nobody moves
+--   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: the soldier's rule, this addon's own without him
+--   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier (it prices the links on HIS paths: nothing in this addon asks for it)
+--   B.PropFixed(ent) -> bool               a solid prop nobody moves: the same choice (this addon's own rule takes only what the map made)
 --   B.MarkBad(id, why) / B.UnmarkBad(id, why) / B.ClassifyBad(area) -> "nohull" | ...    the soldier's set of bad areas
 --   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead(), ParseAin(f)): the soldier's, or an empty one
 --   B.SetJumpEdges(edges, n) -> bool       the climb links the soldier's follower jumps at
@@ -179,8 +179,9 @@ function B.LadderLanding(id, pos)
 	if ladder and ladder.landing then ladder.landing[id] = pos end
 end
 
+-- the soldier's rule when he is there (his settings count), else this addon's own (navgen/sv_navobstacle.lua)
 function B.ObstacleKind(ent)
-	local o = module("NavObstacle")
+	local o = module("NavObstacle") or NavMeshNG.Require("NavObstacle")
 
 	return o and o.KindOf and o.KindOf(ent) or nil
 end
@@ -204,7 +205,7 @@ function B.ObstacleCount()
 end
 
 function B.PropFixed(ent)
-	local p = module("NavProps")
+	local p = module("NavProps") or NavMeshNG.Require("NavObstacle")
 
 	return p ~= nil and p.IsFixed ~= nil and p.IsFixed(ent) == true
 end
