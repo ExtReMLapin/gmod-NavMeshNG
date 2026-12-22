@@ -3210,27 +3210,74 @@ end
 -- every area (measured: 2.4 -> 22.7 us on 2 271 areas of gm_construct, 25 to 40 times slower on 13 000; the engine's own path search 3 times; a Lua path cost is NOT changed by it,
 --). The loader of a .nav sizes the grid from the
 -- real extent, and nothing reachable from Lua does it again. So a replacement of a LOADED mesh removes the old areas one by one (area:Remove(): the grid stays) and waits until the engine
--- has deleted them (at the end of the frame); opt.waitFrame hands the frame back (a coroutine of NP.Start). Without a way to wait (a synchronous call), with nothing loaded, with
--- opt.keepGrid == false (navmeshng_navgen_keep_grid 0) or when the areas do not go after NG.CLEAR_FRAMES frames, it is the old navmesh.Reset(). Returns "removed" or "reset".
--- (A map with NO .nav has no grid to keep: its generated mesh stays slow until it is saved and loaded; the only cure is navmeshng_nav_save confirm and a reload.)
+-- has deleted them (at the end of the frame); opt.waitFrame hands the frame back (a coroutine of NP.Start). Without a way to wait (a synchronous call), with nothing loaded, or when the areas do not go
+-- after NG.CLEAR_FRAMES frames, it is the old navmesh.Reset(). Returns "removed", "reset" or "fitted".
+-- That kept grid has the size of the OLD mesh, and a map with no .nav has none. opt.fitGrid (with opt.extent, NG.FitGrid) gives the grid the size of the NEW mesh. opt.fitGrid() is asked before anything is removed:
+-- it answers true when maps/<map>.nav may be written now (the caller copied the file that is there and will save the mesh at the end), false: nothing is written.
 NG.CLEAR_FRAMES = 200
+NG.FIT_SIZE = 25 -- u: a side of the two areas NG.FitGrid makes (the engine's own grid step)
+
+local function waitEmpty(wait)
+	for _ = 1, NG.CLEAR_FRAMES do
+		wait()
+
+		if navmesh.GetNavAreaCount() == 0 then return true end
+	end
+
+	return false
+end
+
+-- The engine sizes its grid only when it loads a .nav (Facepunch issue 7196): so it is given a tiny one, two areas at the corners of the extent (234 bytes), saved and loaded back at once (2 ms, whatever the size
+-- of the mesh to come: loading the finished mesh back would cost the square of its areas, issue 7201). The two areas then go, the grid stays. Measured, navmesh.GetNavArea on 2 500 areas: 4.75 -> 0.14 us.
+-- The mesh in memory must be empty. Writes maps/<map>.nav: a server stopped before the final save finds this file at its next start, does not know it, and builds the mesh.
+function NG.FitGrid(e, wait)
+	local s = NG.FIT_SIZE
+
+	navmesh.Reset()
+	navmesh.CreateNavArea(Vector(e.x0, e.y0, 0), Vector(e.x0 + s, e.y0 + s, 0))
+	navmesh.CreateNavArea(Vector(e.x1 - s, e.y1 - s, 0), Vector(e.x1, e.y1, 0))
+	navmesh.Save()
+	navmesh.Load()
+
+	for _, a in ipairs(navmesh.GetAllNavAreas()) do a:Remove() end
+
+	return waitEmpty(wait)
+end
 
 function NG.ClearMesh(opt)
 	local wait = opt and opt.waitFrame
+	local fit = wait and opt.extent and opt.fitGrid and opt.fitGrid() -- before anything is removed
+	local how = "reset"
 
-	if wait and opt.keepGrid ~= false and navmesh.GetNavAreaCount() > 0 then
+	if wait and navmesh.GetNavAreaCount() > 0 then
 		for _, a in ipairs(navmesh.GetAllNavAreas()) do a:Remove() end
 
-		for _ = 1, NG.CLEAR_FRAMES do
-			wait()
-
-			if navmesh.GetNavAreaCount() == 0 then return "removed" end
-		end
+		if waitEmpty(wait) then how = "removed" end
 	end
 
-	navmesh.Reset()
+	if fit then
+		if NG.FitGrid(opt.extent, wait) then return "fitted" end
 
-	return "reset"
+		how = "reset"
+	end
+
+	if how == "reset" then navmesh.Reset() end
+
+	return how
+end
+
+-- the box of a list of points: add(x, y) for each, then the extent (nil: no point)
+function NG.NewExtent()
+	local e = {}
+
+	return function(x, y)
+		if x == nil then return e.x0 and e or nil end
+
+		if not e.x0 then e.x0, e.y0, e.x1, e.y1 = x, y, x, y return end
+
+		if x < e.x0 then e.x0 = x elseif x > e.x1 then e.x1 = x end
+		if y < e.y0 then e.y0 = y elseif y > e.y1 then e.y1 = y end
+	end
 end
 
 -- The "blocked" marks of a mesh the addon just made (NG.ToNavMesh with opt.updateBlocked, and NP.GenerateFromCache for a mesh read back from the cache).
@@ -3255,6 +3302,20 @@ end
 -- {created, failed}: the number of areas the engine made and of CreateNavArea calls that returned nil.
 function NG.ToNavMesh(G, R, L, opt)
 	if opt and opt.replace then
+		if opt.fitGrid then
+			local add = NG.NewExtent()
+
+			for i = 1, R.count do
+				if opt.keep == nil or opt.keep[i] then
+					local x0, y0, x1, y1 = NG.Bounds(G, R, L, i)
+					add(x0, y0)
+					add(x1, y1)
+				end
+			end
+
+			opt.extent = add()
+		end
+
 		NG.ClearMesh(opt)
 		NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9): the mesh that was there is gone, with the same area count it may be
 	end

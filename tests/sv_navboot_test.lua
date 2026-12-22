@@ -44,7 +44,6 @@ local function fakeWorld(o)
 
 	function W.busy() return o.busy or false end
 	function W.liveAreas() return o.liveAreas or 0 end
-	function W.modNav() if o.modNav ~= nil then return o.modNav end return true end -- a file maps/<map>.nav in the game folder itself (not an addon)
 
 	function W.verify()
 		log[#log + 1] = "verify"
@@ -57,16 +56,18 @@ local function fakeWorld(o)
 	function W.writeState(s) log[#log + 1] = "writeState" o.state = s end
 	function W.say(line) log[#log + 1] = "say:" .. line end
 
-	function W.install(shipped, cb)
+	function W.install(shipped, cb, save)
 		log[#log + 1] = "install"
+		W.willSave = save
 
 		if o.installFails then return cb(false, "the shipped file did not parse") end
 
 		cb(true)
 	end
 
-	function W.generate(done)
+	function W.generate(done, save)
 		log[#log + 1] = "generate"
+		W.willSave = save
 		W.done = done
 
 		if o.generateNow then done(o.generateResult, o.generateWhy) end
@@ -178,7 +179,7 @@ return ({
 		{
 			name = "Plan, every branch: off, done, busy, keep (shipped and saved), none / foreign / stale_map generate, a vouched shipped mesh installs, installed before generates, navmeshng_navgen_shipped 0, save off",
 			func = function()
-				local base = {map = "m", enabled = true, action = "regenerate", verdict = "foreign", reason = "r", shippedOn = true, save = true, liveAreas = 100, modFile = true}
+				local base = {map = "m", enabled = true, action = "regenerate", verdict = "foreign", reason = "r", shippedOn = true, save = true, liveAreas = 100}
 				local function plan(over)
 					local inp = table.Copy(base)
 					for k, v in pairs(over or {}) do inp[k] = v end
@@ -234,80 +235,68 @@ return ({
 			end
 		},
 		{
-			name = "Plan, the owner's rule: a mesh is replaced only when it is a file of garrysmod/maps that is not ours; a mesh an addon provides is kept (force 1: replaced in memory only)",
+			name = "Plan, the one rule (owner, 2026-12-22): our mesh is kept, any other is replaced and saved, wherever it comes from (a file of maps/, a folder addon, a .gma): garrysmod/maps comes first for the engine",
 			func = function()
-				local base = {map = "m", enabled = true, action = "regenerate", verdict = "foreign", reason = "r", shippedOn = true, save = true, liveAreas = 100, modFile = false}
-				local function plan(over)
-					local inp = table.Copy(base)
-					for k, v in pairs(over or {}) do inp[k] = v end
+				local mapAddon, ourHit = {title = "Lakeview", areas = 2174, ours = false}, {title = "NavMeshNG", areas = 100, ours = true}
 
-					return NB.Plan(inp)
-				end
+				for _, gma in ipairs({{}, {mapAddon = mapAddon}, {ourHit = ourHit}, {mapAddon = mapAddon, ourHit = ourHit}}) do
+					local base = {map = "m", enabled = true, reason = "the reason", shippedOn = true, save = true, gma = gma}
+					local function plan(over)
+						local inp = table.Copy(base)
+						for k, v in pairs(over) do inp[k] = v end
 
-				-- a mesh that exists, is not ours and does NOT come from garrysmod/maps (an addon, a .gma, an unknown place): kept, nothing generated, nothing installed, nothing saved
-				for _, v in ipairs({"foreign", "stale_map"}) do
-					local p = plan({verdict = v})
-					expect(v .. ":" .. p.act).to.equal(v .. ":keep")
-					expect(p.generate).toNot.equal(true)
-					expect(p.install).toNot.equal(true)
-					expect(p.save).toNot.equal(true)
-					expect(p.line).to.contain("garrysmod/maps")
-					expect(p.line).to.contain("navmeshng_navboot_force")
-				end
+						return NB.Plan(inp)
+					end
 
-				-- ... even when the addon ships a vouched mesh of its own (the engine has one: nothing to install)
-				expect(plan({shipped = {vouched = true}}).act).to.equal("keep")
+					for _, live in ipairs({0, 2174}) do
+						for _, v in ipairs({"none", "foreign", "stale_map"}) do
+							local p = plan({verdict = v, action = "regenerate", liveAreas = live})
+							expect(v .. ":" .. p.act).to.equal(v .. ":generate")
+							expect(p.save).to.beTrue()
+							expect(p.why).to.equal("the reason")
+						end
+					end
 
-				-- the same mesh as a file of garrysmod/maps that is not ours: replaced, saved (the writer copies the old file first)
-				for _, v in ipairs({"foreign", "stale_map"}) do
-					local p = plan({verdict = v, modFile = true})
-					expect(v .. ":" .. p.act).to.equal(v .. ":generate")
+					for _, v in ipairs({"ours_saved", "ours_shipped"}) do
+						local p = plan({verdict = v, action = "keep", liveAreas = 5})
+						expect(v .. ":" .. p.act).to.equal(v .. ":keep")
+						expect(p.generate).toNot.equal(true)
+					end
+
+					-- the mesh this addon ships for the map still goes before a generation, also over the map's own addon
+					local p = plan({verdict = "foreign", action = "regenerate", liveAreas = 2174, shipped = {vouched = true}})
+					expect(p.act).to.equal("install")
 					expect(p.save).to.beTrue()
-					expect(p.memoryOnly).toNot.equal(true)
 				end
-
-				-- no mesh at all: generated and saved, whatever modFile says
-				local p = plan({verdict = "none", liveAreas = 0})
-				expect(p.act).to.equal("generate")
-				expect(p.save).to.beTrue()
-
-				-- our own mesh: kept, with or without the file
-				expect(plan({action = "keep", verdict = "ours_saved"}).act).to.equal("keep")
-				expect(plan({action = "keep", verdict = "ours_shipped", modFile = true}).act).to.equal("keep")
-
-				-- force 1 and a mesh that comes from an addon: a new mesh in memory only (saving it would be useless: the addon's file wins again at the next load)
-				p = plan({force = true})
-				expect(p.act).to.equal("generate")
-				expect(p.generate).to.beTrue()
-				expect(p.save).to.beFalse()
-				expect(p.memoryOnly).to.beTrue()
-				expect(p.line).to.contain("memory only")
-				-- force 1 and a file of garrysmod/maps that is not ours: generated and saved (backup first)
-				p = plan({force = true, modFile = true})
-				expect(p.act).to.equal("generate")
-				expect(p.save).to.beTrue()
-				expect(p.memoryOnly).toNot.equal(true)
-				-- force never replaces OUR mesh
-				expect(plan({force = true, action = "keep", verdict = "ours_saved"}).act).to.equal("keep")
 			end
 		},
 		{
-			name = "Run: a foreign mesh that is not in garrysmod/maps is kept (one console line, no generation, no save); the same mesh as a maps file is rebuilt",
+			name = "Run: a mesh that an addon provides is replaced: one line, one generation, the save, the end message, in this order",
 			func = function()
 				NB.ranFor = nil
-				local W = fakeWorld({modNav = false, liveAreas = 80, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}})
-				local plan = NB.Run(W)
-				expect(plan.act).to.equal("keep")
-				expect(countLog(W, "generate")).to.equal(0)
-				expect(countLog(W, "install")).to.equal(0)
-				expect(countLog(W, "save")).to.equal(0)
-				expect(countLog(W, "say:")).to.equal(1)
-				expect(W.log[#W.log]).to.contain("garrysmod/maps")
+				local W = fakeWorld({liveAreas = 2174, generateNow = true, generateResult = {areas = 5, seconds = 1}, verdict = {verdict = "none", action = "regenerate", reason = "it comes from an addon", gma = {verdict = "loaded_from_addon", mapAddon = {title = "Lakeview", areas = 2174}}}})
+				expect(NB.Run(W).act).to.equal("generate")
+				expect(#W.log).to.equal(5)
+				expect(W.willSave).to.beTrue() -- the generation may write to maps/ on its way (the grid of the engine, NG.FitGrid)
+				expect(W.log[1]).to.equal("verify")
+				expect(W.log[2]).to.contain("it comes from an addon")
+				expect(W.log[3]).to.equal("generate")
+				expect(W.log[4]).to.equal("save")
+				expect(W.log[5]).to.equal("announce:saved")
 
-				NB.ranFor = nil
-				local W2 = fakeWorld({modNav = true, liveAreas = 80, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}})
-				expect(NB.Run(W2).act).to.equal("generate")
-				expect(countLog(W2, "generate")).to.equal(1)
+				-- navmeshng_navboot_save 0: nothing is ever written to maps/, the generation is told so; the same for a shipped mesh
+				for _, save in ipairs({0, 1}) do
+					NB.ranFor = nil
+					W = fakeWorld({generateNow = true, generateResult = {areas = 5}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = save}})
+					NB.Run(W)
+					expect(W.willSave).to.equal(save == 1)
+					NB.ranFor = nil
+					W = fakeWorld({shipped = {vouched = true, sha = "ab", areas = 5}, verdict = {verdict = "foreign", action = "regenerate", reason = "r"}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = save, navmeshng_navgen_shipped = 1}})
+					NB.Run(W)
+					expect(countLog(W, "install")).to.equal(1)
+					expect(W.willSave).to.equal(save == 1)
+				end
+
 				NB.ranFor = nil
 			end
 		},
@@ -339,16 +328,16 @@ return ({
 			end
 		},
 		{
-			name = "navmeshng_navboot 0 set AFTER the map started: the timer that was already armed runs the REAL world, re-reads the convar, and does nothing (no check, no line, the map's run is not used up)",
+			name = "navmeshng_navboot 0 set AFTER the map started: the hook that was already armed runs the REAL world, re-reads the convar, and does nothing (no check, no line, the map's run is not used up)",
 			func = function()
 				NB.ranFor = nil
 				NB.Schedule()
-				expect(timer.Exists("navmeshng_navboot_start")).to.beTrue()
+				expect(hook.GetTable().Think.navmeshng_navboot_start).to.exist()
 				setCvar("navmeshng_navboot", 0)
-				local plan = NB.Run() -- what the timer's function calls
+				local plan = NB.Run() -- what the hook calls
 				expect(plan.act).to.equal("off")
 				expect(NB.ranFor).to.equal(nil)
-				timer.Remove("navmeshng_navboot_start")
+				hook.Remove("Think", "navmeshng_navboot_start")
 			end
 		},
 		{
@@ -488,6 +477,8 @@ return ({
 				function W.areaCount() return 5 end
 				function W.isLoaded() return false end
 				function W.busy() return false end
+				local mapHash = "MAP-1"
+				function W.mapHash() return mapHash end
 				function W.counts() return {links = 4, spots = 0, ladders = 0} end
 				function W.exists(p, id) return fs[p] ~= nil end
 				function W.size(p) return fs[p] and #fs[p] end
@@ -538,9 +529,18 @@ return ({
 				expect(#saved).to.equal(1)
 				expect(saved[1]).to.equal(util.SHA256("NEW-MESH-BYTES"))
 
-				local r = NS.Judge({map = "fakemap_navboot", nav = "NEW-MESH-BYTES", saved = saved})
+				local _, maps = NS.SavedHashes("fakemap_navboot", W)
+				local function judge(hash) return NS.Judge({map = "fakemap_navboot", nav = "NEW-MESH-BYTES", saved = saved, savedMaps = maps, mapHash = hash}) end
+				local r = judge("MAP-1")
 				expect(r.verdict).to.equal("ours_saved")
 				expect(r.action).to.equal("keep")
+
+				-- the map was updated since the save: the same file is not trusted any more; once saved again on the new map it is
+				expect(judge("MAP-2").verdict).to.equal("stale_map")
+				mapHash = "MAP-2"
+				expect((NB.SaveMesh(W))).to.beTrue()
+				saved, maps = NS.SavedHashes("fakemap_navboot", W)
+				expect(judge("MAP-2").verdict).to.equal("ours_saved")
 
 				-- a save that finds nothing to write (no area) is refused and nothing is touched
 				W.areaCount = function() return 0 end
@@ -550,153 +550,65 @@ return ({
 			end
 		},
 		{
-			name = "NAVGMA1: navmeshng_navboot_force exists (a plain 0/1 switch, default 0) and is saved between sessions (the default flags of NavMeshNG.AddCvar); navmeshng_navgen_gma_scan too, default 1",
+			name = "KeepOriginal then SaveMesh: the file of maps/ is copied BEFORE the generation writes its small file there (the grid), so the backup holds the original, once, and the saved mesh is recorded in the same manifest",
 			func = function()
-				local cv = GetConVar("navmeshng_navboot_force")
-				expect(cv).to.exist()
-				expect(cv:GetDefault()).to.equal("0")
-				expect(NavMeshNG.CvarFlagsOf.navmeshng_navboot_force).to.equal(bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY))
+				for _, original in ipairs({"ORIGINAL-NAV", false}) do
+					local fs = {["maps/fakemap_navboot.nav"] = original or nil}
+					local W = {}
+					function W.map() return "fakemap_navboot" end
+					function W.now() return 1700000000 end
+					function W.areaCount() return 5 end
+					function W.isLoaded() return false end
+					function W.busy() return false end
+					function W.counts() return {links = 4, spots = 0, ladders = 0} end
+					function W.mapHash() return "MAP-1" end
+					function W.exists(p) return fs[p] ~= nil end
+					function W.size(p) return fs[p] and #fs[p] end
+					function W.read(p) return fs[p] end
+					function W.mkdir() end
+					function W.write(p, d) fs[p] = d end
+					function W.sha256(s) return util.SHA256(s) end
+					function W.json(t) return util.TableToJSON(t) end
+					function W.unjson(s) return util.JSONToTable(s) end
+					function W.save() fs["maps/fakemap_navboot.nav"] = "NEW-MESH-BYTES" end
+					function W.parse(d) if d == "NEW-MESH-BYTES" then return {areas = {1, 2, 3, 4, 5}, ladders = {}} end return nil, "no" end
+
+					NB.kept = nil
+					expect(NB.KeepOriginal(W)).to.beTrue()
+					fs["maps/fakemap_navboot.nav"] = "TWO-AREAS"
+					expect(NB.KeepOriginal(W)).to.beTrue() -- a second try of the same run (the coarse grid): the first copy stands
+					expect((NB.SaveMesh(W))).to.beTrue()
+					expect(NB.kept).to.beNil()
+
+					local copies, manifests = {}, {}
+
+					for p, d in pairs(fs) do
+						if string.find(p, "%.nav%.dat$") then copies[#copies + 1] = d end
+						if string.find(p, "%.json$") then manifests[#manifests + 1] = util.JSONToTable(d) end
+					end
+
+					expect(#copies).to.equal(original and 1 or 0)
+					if original then expect(copies[1]).to.equal(original) end
+					expect(#manifests).to.equal(1)
+					expect(manifests[1].kind).to.equal(original and "replaced" or "created")
+					expect(manifests[1].saved.sha256).to.equal(util.SHA256("NEW-MESH-BYTES"))
+					expect(manifests[1].mapHash).to.equal("MAP-1")
+
+					-- a copy that cannot be verified: false, so the generation writes nothing to maps/
+					local write = W.write
+					W.write = function(p, d) write(p, string.find(p, "%.nav%.dat$") and "damaged" or d) end
+					fs["maps/fakemap_navboot.nav"] = "ORIGINAL-NAV"
+					expect(NB.KeepOriginal(W)).to.beFalse()
+					NB.kept = nil
+				end
+			end
+		},
+		{
+			name = "navmeshng_navboot_force is gone (2026-12-22: one rule, no force mode); navmeshng_navgen_gma_scan stays, default 1, saved between sessions",
+			func = function()
+				expect(NavMeshNG.CvarFlagsOf.navmeshng_navboot_force).to.beNil()
 				expect(GetConVar("navmeshng_navgen_gma_scan"):GetDefault()).to.equal("1")
 				expect(NavMeshNG.CvarFlagsOf.navmeshng_navgen_gma_scan).to.equal(bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY))
-			end
-		},
-		{
-			name = "NAVGMA1 Plan, the whole matrix: force 0/1 x the map's addon ships a nav yes/no x our addon ships a nav yes/no, over the verdicts keep, none, foreign",
-			func = function()
-				local mapAddon = {title = "Lakeview", areas = 2174, ours = false}
-				local ourHit = {title = "NavMeshNG", areas = 100, ours = true}
-				local function plan(force, theirs, ours, verdict, over)
-					local inp = {map = "m", enabled = true, force = force, shippedOn = true, save = true, liveAreas = verdict == "none" and 0 or 2174, modFile = true,
-						action = verdict == "ours_shipped" and "keep" or "regenerate", verdict = verdict, reason = "the reason", gma = {mapAddon = theirs and mapAddon or nil, ourHit = ours and ourHit or nil, ours = ours}}
-
-					for k, v in pairs(over or {}) do inp[k] = v end
-
-					return NB.Plan(inp)
-				end
-
-				for _, verdict in ipairs({"ours_shipped", "foreign", "none"}) do
-					for _, ours in ipairs({false, true}) do
-						-- force 0, the map's addon ships a nav: nothing is done (keep), one sentence, no generation, no save, no install; when the live mesh is not empty
-						local p = plan(false, true, ours, verdict)
-
-						if verdict == "none" then
-							expect(p.act).to.equal("generate") -- the engine has no mesh at all: nothing to keep
-							expect(p.save).to.beTrue()
-							expect(p.memoryOnly).toNot.equal(true)
-						else
-							expect(verdict .. ":" .. p.act).to.equal(verdict .. ":keep")
-							expect(p.generate).toNot.equal(true)
-							expect(p.install).toNot.equal(true)
-							expect(p.line).to.equal("the map's addon Lakeview ships its own navmesh (2174 areas): kept, nothing to do; set navmeshng_navboot_force 1 to replace it in memory")
-						end
-
-						-- force 1, the map's addon ships a nav: generate, in memory only, never saved, whatever the verdict
-						p = plan(true, true, ours, verdict)
-						expect(verdict .. ":" .. p.act).to.equal(verdict .. ":generate")
-						expect(p.generate).to.beTrue()
-						expect(p.save).to.beFalse()
-						expect(p.memoryOnly).to.beTrue()
-						expect(p.install).toNot.equal(true)
-						expect(p.line).to.contain("navmeshng_navboot_force is 1")
-						expect(p.line).to.contain("memory only")
-
-						-- the map ships NO nav: force changes nothing, the normal flow runs (saved as usual)
-						local a, b = plan(true, false, ours, verdict), plan(false, false, ours, verdict)
-
-						if not ours then
-							expect(a.act).to.equal(b.act)
-							expect(a.save).to.equal(b.save)
-							expect(a.memoryOnly).toNot.equal(true)
-							expect(a.line).to.beNil()
-						end
-					end
-				end
-
-				-- our own addon ships a nav, force 0, nobody else: the existing handling stays (a vouched shipped mesh is installed; saved)
-				local p = plan(false, false, true, "foreign", {shipped = {vouched = true}})
-				expect(p.act).to.equal("install")
-				expect(p.save).to.beTrue()
-				-- the map's addon and ours both ship: the map author's mesh is not overwritten
-				expect(plan(false, true, true, "foreign", {shipped = {vouched = true}}).act).to.equal("keep")
-				-- force with only OUR nav shipped: the shipped mesh is ignored too, in memory only
-				p = plan(true, false, true, "foreign", {shipped = {vouched = true}})
-				expect(p.act).to.equal("generate")
-				expect(p.memoryOnly).to.beTrue()
-				expect(p.line).to.contain("NavMeshNG")
-				-- the map's addon title is missing: a plain word instead of a nil
-				local q = NB.Plan({map = "m", enabled = true, force = false, liveAreas = 5, action = "regenerate", verdict = "foreign", gma = {mapAddon = {areas = 5}}})
-				expect(q.line).to.contain("an addon ships its own navmesh")
-				q = NB.Plan({map = "m", enabled = true, force = false, liveAreas = 5, action = "regenerate", verdict = "foreign", gma = {mapAddon = {title = "T"}}})
-				expect(q.line).to.contain("the map's addon T ships its own navmesh: kept")
-				-- off, done and busy still come first
-				expect(plan(true, true, false, "foreign", {enabled = false}).act).to.equal("off")
-				expect(plan(true, true, false, "foreign", {ranFor = "m"}).act).to.equal("done")
-				expect(plan(true, true, false, "foreign", {busy = true}).act).to.equal("busy")
-			end
-		},
-		{
-			name = "NAVGMA1 Run, the map's addon ships a nav and force is 0: ONE console line (the sentence), nothing else: no generation, no save, no announce",
-			func = function()
-				NB.ranFor = nil
-				local W = fakeWorld({liveAreas = 2174, verdict = {verdict = "foreign", action = "regenerate", reason = "the loaded mesh is not one of ours", gma = {verdict = "loaded_from_addon", mapAddon = {title = "Lakeview", areas = 2174}}}})
-				local plan = NB.Run(W)
-				expect(plan.act).to.equal("keep")
-				expect(#W.log).to.equal(2)
-				expect(W.log[1]).to.equal("verify")
-				expect(W.log[2]).to.equal("say:navmesh check: the map's addon Lakeview ships its own navmesh (2174 areas): kept, nothing to do; set navmeshng_navboot_force 1 to replace it in memory")
-				NB.ranFor = nil
-			end
-		},
-		{
-			name = "NAVGMA1 Run with navmeshng_navboot_force 1: the shipped nav is ignored, the mesh is generated and applied in memory, the save is NEVER called (the fake save raises), the end message says memory and the line says it is rebuilt at each map load",
-			func = function()
-				NB.ranFor = nil
-				local saved = false
-				local W = fakeWorld({liveAreas = 2174, generateNow = true, generateResult = {areas = 5, seconds = 1}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = 1, navmeshng_navboot_progress = 1, navmeshng_navgen_shipped = 1, navmeshng_navboot_force = 1},
-					verdict = {verdict = "foreign", action = "regenerate", reason = "r", gma = {verdict = "loaded_from_addon", mapAddon = {title = "Lakeview", areas = 2174}}}})
-				W.save = function() saved = true error("the save must never be called under navmeshng_navboot_force") end
-				local plan = NB.Run(W)
-				expect(plan.act).to.equal("generate")
-				expect(plan.memoryOnly).to.beTrue()
-				expect(saved).to.beFalse()
-				expect(countLog(W, "generate")).to.equal(1)
-				expect(countLog(W, "install")).to.equal(0)
-				expect(W.log[#W.log]).to.equal("announce:memory")
-				local said = {}
-
-				for _, l in ipairs(W.log) do if string.sub(l, 1, 4) == "say:" then said[#said + 1] = l end end
-
-				expect(said[1]).to.contain("navmesh check: the map's addon Lakeview ships its own navmesh (2174 areas) and navmeshng_navboot_force is 1")
-				expect(said[1]).to.contain("rebuilt at each map load")
-				NB.ranFor = nil
-
-				-- even a world that waits for the passes never reaches the save
-				local W2 = fakeWorld({generateNow = true, generateResult = {areas = 5}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = 1, navmeshng_navboot_progress = 1, navmeshng_navgen_shipped = 1, navmeshng_navboot_force = 1},
-					verdict = {verdict = "ours_shipped", action = "keep", reason = "r", gma = {verdict = "loaded_from_folder", ourHit = {title = "NavMeshNG", areas = 5}}}})
-				W2.save = function() error("never") end
-				NB.Run(W2)
-				expect(countLog(W2, "after:")).to.equal(0)
-				expect(W2.log[#W2.log]).to.equal("announce:memory")
-				NB.ranFor = nil
-
-				-- force 1 and the map ships no nav: the normal flow, saved as usual
-				local W3 = fakeWorld({generateNow = true, generateResult = {areas = 5}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = 1, navmeshng_navboot_progress = 1, navmeshng_navgen_shipped = 1, navmeshng_navboot_force = 1}})
-				NB.Run(W3)
-				expect(countLog(W3, "save")).to.equal(1)
-				expect(W3.log[#W3.log]).to.equal("announce:saved")
-				NB.ranFor = nil
-			end
-		},
-		{
-			name = "NAVGMA1: the real writer refuses to save on a map where the force run applied the mesh in memory only; the end text is exact",
-			func = function()
-				NB.ranFor = nil
-				NB.noSave = game.GetMap()
-				local ok, why = NB.SaveMesh(NSV.RealWorld())
-				NB.noSave = nil
-				expect(ok).to.beFalse()
-				expect(why).to.contain("navmeshng_navboot_force")
-				expect(NPG.EndText({ok = true, areas = 5, saved = "memory", map = "gm_x"})).to.equal("The navmesh is ready (5 areas) and applied now. It is in memory only: the map ships its own navmesh, so it is rebuilt at each map load.")
 			end
 		},
 		{
@@ -803,7 +715,7 @@ return ({
 				expect(sent[1].n).to.equal(2)
 				expect(sent[1].text).to.equal(NPG.EndText({ok = true, areas = 5, saved = "saved", map = "gm_construct"}))
 				expect(text).to.equal(sent[1].text)
-				expect(sent[1].text).to.contain("run faster after the next map change")
+				expect(sent[1].text).to.contain("It was saved to maps/gm_construct.nav.")
 				expect(#console).to.equal(1)
 				expect(console[1]).to.contain(sent[1].text)
 				expect(console[1]).to.contain("12.3 s")
@@ -855,8 +767,7 @@ return ({
 
 				local n, text = chatOf({}, function(W) expect(#lines).to.equal(0) W.done({areas = 7, seconds = 2}) end)
 				expect(n).to.equal(1)
-				expect(text).to.contain("(7 areas)")
-				expect(text).to.contain("faster")
+				expect(text).to.equal("The navmesh is ready (7 areas) and applied now. It was saved to maps/fakemap_navboot.nav.")
 
 				n, text = chatOf({cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = 0}}, function(W) W.done({areas = 7, seconds = 2}) end)
 				expect(n).to.equal(1)
@@ -1034,14 +945,57 @@ return ({
 			end
 		},
 		{
-			name = "Schedule: the boot check is armed by one timer (no permanent hook), and the map's one run is not used up by arming it",
+			name = "Schedule: the boot check runs in the first Think after the map's start (the engine's mesh is complete there, measured up to 114 923 areas) and the hook removes itself, also when the check raises an error; no timer",
+			func = function()
+				local realRun, realReport, runs, reports = NB.Run, NavMeshNG.Fault.Report, 0, 0
+				NavMeshNG.Fault.Report = function() reports = reports + 1 end -- the error of this test is on purpose: counted, not printed
+
+				for _, breaks in ipairs({false, true}) do
+					runs = 0
+					NB.Run = function()
+						runs = runs + 1
+
+						if breaks then error("boom") end
+					end
+
+					NB.Schedule()
+					expect(timer.Exists("navmeshng_navboot_start")).to.beFalse()
+					expect(runs).to.equal(0) -- armed, not run: the areas are not there yet at InitPostEntity
+					local fn = hook.GetTable().Think.navmeshng_navboot_start
+					expect(fn).to.exist()
+					pcall(fn)
+					expect(runs).to.equal(1)
+					expect(hook.GetTable().Think.navmeshng_navboot_start).to.beNil()
+				end
+
+				NB.Run, NavMeshNG.Fault.Report = realRun, realReport
+				expect(reports).to.equal(1)
+			end
+		},
+		{
+			name = "while the boot flow is at work (from the decision to the end message) the passes that start with the map (check 5 s, repair 8 s, slivers 11 s) leave the mesh alone: it is about to be replaced, then saved",
 			func = function()
 				NB.ranFor = nil
-				NB.Schedule()
-				expect(timer.Exists("navmeshng_navboot_start")).to.beTrue()
-				timer.Remove("navmeshng_navboot_start")
-				expect(NB.ranFor).to.equal(nil)
-				expect(NB.DELAY >= 12).to.beTrue() -- after the repair (8 s) and the sliver pass (11 s) that start at the map's load
+				local W = fakeWorld({generateNow = false})
+				local function busy() return {NB.Working(), NavMeshNG.NavRepair.State.Busy(), NavMeshNG.NavSliver.State.Busy()} end
+
+				for _, b in ipairs(busy()) do expect(b).to.beFalse() end
+
+				NB.Run(W)
+				for _, b in ipairs(busy()) do expect(b).to.beTrue() end
+				expect(NavMeshNG.NavCheck.Start()).to.beFalse()
+				W.done({areas = 5})
+				for _, b in ipairs(busy()) do expect(b).to.beFalse() end
+
+				-- a generation that fails ends the work too; a mesh that is kept never starts it
+				NB.ranFor = nil
+				NB.Run(W)
+				W.done(nil, "too big")
+				expect(NB.Working()).to.beFalse()
+				NB.ranFor = nil
+				NB.Run(fakeWorld({verdict = {verdict = "ours_saved", action = "keep", reason = "ours"}}))
+				expect(NB.Working()).to.beFalse()
+				NB.ranFor = nil
 			end
 		}
 	}

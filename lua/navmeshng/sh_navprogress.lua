@@ -39,7 +39,7 @@ function NPG.Title(s)
 end
 
 -- THE END LINE (owner, 2026-12-13: no chat at the start nor during a run, exactly ONE line to the players at the end, in plain English, short). Pure.
---   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav, so the next map change loads it and runs faster)
+--   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav)
 --          {ok = false, why = "..."}                                                          it could not be built
 --          {cancelled = true} or {ok = false, why = "cancelled"}                              the run was stopped
 NPG.END_MAX = 200 -- bytes: the chat limit is 255 with the prefix (NavMeshNG.Chat.MAX)
@@ -59,9 +59,7 @@ function NPG.EndText(info)
 	local head = "The navmesh is ready (" .. n .. (n == 1 and " area" or " areas") .. ") and applied now. "
 	local path = "maps/" .. string.sub(tostring(info.map or "<map>"), 1, 32) .. ".nav"
 
-	if info.saved == "memory" then return head .. "It is in memory only: the map ships its own navmesh, so it is rebuilt at each map load." end
-
-	if info.saved == "saved" then return head .. "It was saved to " .. path .. ", so it will run faster after the next map change." end
+	if info.saved == "saved" then return head .. "It was saved to " .. path .. "." end
 
 	if info.saved == "failed" then return head .. "Saving it to " .. path .. " failed, so it is not saved." end
 

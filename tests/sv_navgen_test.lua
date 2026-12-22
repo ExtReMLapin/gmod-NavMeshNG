@@ -711,15 +711,55 @@ return ({
 					expect(NG.ClearMesh({waitFrame = function() waited = waited + 1 end})).to.equal("reset")
 					expect(waited).to.equal(NG.CLEAR_FRAMES)
 					expect(resets).to.equal(1)
-
-					-- 5. the off switch (navmeshng_navgen_keep_grid 0 = opt.keepGrid false)
-					fakeAreas(3) resets = 0
-					expect(NG.ClearMesh({waitFrame = function() end, keepGrid = false})).to.equal("reset")
-					expect(resets).to.equal(1)
 				end)
 
 				navmesh.Reset, navmesh.GetNavAreaCount, navmesh.GetAllNavAreas = real.Reset, real.GetNavAreaCount, real.GetAllNavAreas
 				assert(ok, err)
+			end
+		},
+		{
+			name = "NG.FitGrid (through ClearMesh, opt.fitGrid + opt.extent): the engine sizes its grid from two tiny areas at the corners of the new mesh, saved then loaded back (FP7196); the caller's fitGrid is asked BEFORE anything is removed; a refusal, no way to wait or no extent: nothing is written",
+			func = function()
+				local names = {"Reset", "GetNavAreaCount", "GetAllNavAreas", "CreateNavArea", "Save", "Load"}
+				local real, log, alive = {}, {}, {}
+				for _, n in ipairs(names) do real[n] = navmesh[n] end
+
+				local function add(tag) alive[#alive + 1] = {Remove = function() log[#log + 1] = "remove " .. tag end} end
+				local function wait() if string.sub(log[#log] or "", 1, 6) == "remove" then alive = {} end end
+				local e = {x0 = -1000, y0 = -500, x1 = 3000, y1 = 700}
+
+				navmesh.Reset = function() log[#log + 1] = "reset" alive = {} end
+				navmesh.GetNavAreaCount = function() return #alive end
+				navmesh.GetAllNavAreas = function() return alive end
+				navmesh.CreateNavArea = function(a, b) log[#log + 1] = string.format("create %d %d %d %d", a.x, a.y, b.x, b.y) add("corner") return alive[#alive] end
+				navmesh.Save = function() log[#log + 1] = "save " .. #alive end
+				navmesh.Load = function() log[#log + 1] = "load" end
+
+				local ok, err = pcall(function()
+					add("old")
+					expect(NG.ClearMesh({waitFrame = wait, extent = e, fitGrid = function() log[#log + 1] = "may I" return true end})).to.equal("fitted")
+					expect(table.concat(log, ", ")).to.equal("may I, remove old, reset, create -1000 -500 -975 -475, create 2975 675 3000 700, save 2, load, remove corner, remove corner")
+					expect(#alive).to.equal(0)
+
+					local function writes(opt)
+						log, alive = {}, {}
+						add("old")
+						NG.ClearMesh(opt)
+						for _, l in ipairs(log) do if string.sub(l, 1, 4) == "save" then return true end end
+
+						return false
+					end
+
+					expect(writes({waitFrame = wait, extent = e, fitGrid = function() return true end})).to.beTrue()
+					expect(writes({waitFrame = wait, extent = e, fitGrid = function() return false end})).to.beFalse()
+					expect(writes({waitFrame = wait, extent = e})).to.beFalse()
+					expect(writes({waitFrame = wait, fitGrid = function() return true end})).to.beFalse()
+					expect(writes({extent = e, fitGrid = function() return true end})).to.beFalse()
+				end)
+
+				for _, n in ipairs(names) do navmesh[n] = real[n] end
+				assert(ok, err)
+				expect(NavMeshNG.CvarFlagsOf.navmeshng_navgen_keep_grid).to.beNil() -- no switch: there is no reason to want the slow grid
 			end
 		},
 		{

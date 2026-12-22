@@ -208,6 +208,8 @@ function NC.Start()
 		return false
 	end
 
+	if NavMeshNG.NavBoot and NavMeshNG.NavBoot.Working() then return false end -- the mesh is about to be replaced
+
 	result = nil
 	run = begin(NC.State.Areas())
 	NavMeshNG.SafeTimer(TIMER, NC.TICK, 0, tick)

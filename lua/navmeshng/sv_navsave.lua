@@ -127,6 +127,7 @@ function NS.RealWorld()
 	function W.write(path, data) file.Write(path, data) end
 	function W.find(pattern) return (file.Find(pattern, "DATA")) end
 	function W.sha256(s) return util.SHA256(s) end
+	function W.mapHash() return NavMeshNG.NavSnap and (NavMeshNG.NavSnap.MapHash({map = game.GetMap()})) or nil end -- the identity of the map (kept for the session)
 	function W.json(t) return util.TableToJSON(t, true) end
 	function W.unjson(s) return util.JSONToTable(s) end
 	function W.save() navmesh.Save() end
@@ -151,6 +152,24 @@ local function origin(W, path)
 	return nil
 end
 
+-- the file that is there and the names of the copy made of it
+local function target(W, map)
+	local path = NS.NavPath(map)
+	local from, pathId = origin(W, path)
+	local stamp = NS.Stamp(W.now())
+	local base = NS.BaseName(map, stamp)
+
+	-- two writes in the same second must not share a name
+	local n = 1
+
+	while W.exists(NS.BackupFile(base), "DATA") or W.exists(NS.ManifestFile(base), "DATA") do
+		n = n + 1
+		base = NS.BaseName(map, stamp) .. "-" .. n
+	end
+
+	return {map = map, path = path, exists = from ~= nil, origin = from, pathId = pathId, stamp = stamp, base = base, backup = from and NS.BackupFile(base) or nil, manifest = NS.ManifestFile(base)}
+end
+
 function NS.Plan(W, opt)
 	opt = opt or {}
 	local map = W.map()
@@ -170,39 +189,14 @@ function NS.Plan(W, opt)
 		return nil, "a navigation mesh is being generated right now: wait for it to end"
 	end
 
-	local path = NS.NavPath(map)
-	local from, pathId = origin(W, path)
-	local stamp = NS.Stamp(W.now())
-	local base = NS.BaseName(map, stamp)
-
-	-- two writes in the same second must not share a name
-	local n = 1
-
-	while W.exists(NS.BackupFile(base), "DATA") or W.exists(NS.ManifestFile(base), "DATA") do
-		n = n + 1
-		base = NS.BaseName(map, stamp) .. "-" .. n
-	end
-
+	local plan = target(W, map)
 	local c = opt.counts or W.counts()
+	plan.areas, plan.links, plan.spots, plan.ladders = areas, c.links, c.spots, c.ladders
+	plan.size = plan.exists and W.size(plan.path, plan.pathId) or nil
+	plan.isLoaded = W.isLoaded()
+	plan.restore = opt.restore
 
-	return {
-		map = map,
-		path = path,
-		areas = areas,
-		links = c.links,
-		spots = c.spots,
-		ladders = c.ladders,
-		exists = from ~= nil,
-		origin = from,
-		pathId = pathId,
-		size = from and W.size(path, pathId) or nil,
-		isLoaded = W.isLoaded(),
-		stamp = stamp,
-		base = base,
-		backup = from and NS.BackupFile(base) or nil,
-		manifest = NS.ManifestFile(base),
-		restore = opt.restore
-	}
+	return plan
 end
 
 local function kb(n)
@@ -276,20 +270,18 @@ function NS.AfterRestore(W, plan)
 	end
 end
 
--- ctx: {by = who typed it}. Returns {plan, manifest, saved = {size, sha256, areas, ladders}, backedUp} or nil, reason, info.
-function NS.Run(W, plan, ctx)
-	ctx = ctx or {}
-	ctx.now = ctx.now or W.now()
-	local sha, size, original
+-- 1. the copy of the file that is there, verified, 2. the manifest that describes it. Returns {plan, sha, size, manifest} or nil, reason.
+local function keepOriginal(W, plan, ctx)
+	local sha, size
 
 	W.mkdir(NS.BACKUP_DIR)
 
 	-- 1. the backup of an existing file, verified before anything else
 	if plan.exists then
-		original = W.read(plan.path, plan.pathId)
+		local original = W.read(plan.path, plan.pathId)
 
 		if not original or #original == 0 then
-			return fail("the existing " .. plan.path .. " could not be read, so it cannot be backed up: nothing was written")
+			return nil, "the existing " .. plan.path .. " could not be read, so it cannot be backed up: nothing was written"
 		end
 
 		size, sha = #original, W.sha256(original)
@@ -297,19 +289,45 @@ function NS.Run(W, plan, ctx)
 		local copy = W.read(plan.backup, "DATA")
 
 		if not copy or #copy ~= size or W.sha256(copy) ~= sha then
-			return fail("the backup copy does not match the original (" .. tostring(copy and #copy) .. " bytes read back, " .. size .. " expected): nothing was written to maps/")
+			return nil, "the backup copy does not match the original (" .. tostring(copy and #copy) .. " bytes read back, " .. size .. " expected): nothing was written to maps/"
 		end
 	end
 
 	-- 2. the manifest, also before the write: a save that cannot be described is not done
-	local manifest = manifestOf(plan, ctx, sha, size)
-	W.write(plan.manifest, W.json(manifest))
+	W.write(plan.manifest, W.json(manifestOf(plan, ctx, sha, size)))
 	local back = W.read(plan.manifest, "DATA")
 	local decoded = back and W.unjson(back)
 
 	if not decoded or decoded.map ~= plan.map then
-		return fail("the manifest could not be written (" .. plan.manifest .. "): nothing was written to maps/")
+		return nil, "the manifest could not be written (" .. plan.manifest .. "): nothing was written to maps/"
 	end
+
+	return {plan = plan, sha = sha, size = size}
+end
+
+-- the copy alone, before a caller writes maps/<map>.nav on its way to the final save (NG.FitGrid); the answer goes to NS.Run as ctx.kept. Returns kept or nil, reason.
+function NS.KeepOriginal(W, ctx)
+	ctx = ctx or {}
+	ctx.now = ctx.now or W.now()
+
+	return keepOriginal(W, target(W, W.map()), ctx)
+end
+
+-- ctx: {by = who typed it, kept = the answer of NS.KeepOriginal: the file that was there is copied already, what is there now is not the original}. Returns {plan, manifest, saved = {size, sha256, areas, ladders}, backedUp} or nil, reason, info.
+function NS.Run(W, plan, ctx)
+	ctx = ctx or {}
+	ctx.now = ctx.now or W.now()
+	local kept, reason = ctx.kept, nil
+
+	if kept and kept.plan.map == plan.map then
+		for _, k in ipairs({"exists", "origin", "pathId", "stamp", "base", "backup", "manifest"}) do plan[k] = kept.plan[k] end
+	else
+		kept, reason = keepOriginal(W, plan, ctx)
+
+		if not kept then return fail(reason) end
+	end
+
+	local manifest = manifestOf(plan, ctx, kept.sha, kept.size)
 
 	-- 3. restore only: the backup becomes the mesh in memory; an incomplete rebuild stops here (the file is untouched)
 	if plan.restore then
@@ -349,6 +367,7 @@ function NS.Run(W, plan, ctx)
 		return fail("the written file holds " .. #mesh.areas .. " areas but " .. plan.areas .. " were in memory." .. (plan.exists and (" Restore the original: navmeshng_nav_restore " .. plan.base .. " confirm, or python tools/restore_nav.py " .. plan.base .. ".") or " Delete it."), {backedUp = plan.exists, wrote = true})
 	end
 
+	manifest.mapHash = W.mapHash and W.mapHash() or nil -- the map this mesh is for: the boot check does not trust it once the map is updated
 	manifest.saved = {size = #data, sha256 = W.sha256(data), areas = #mesh.areas, ladders = #mesh.ladders}
 	W.write(plan.manifest, W.json(manifest))
 	NS.AfterRestore(W, plan)

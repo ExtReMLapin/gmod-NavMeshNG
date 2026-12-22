@@ -366,6 +366,37 @@ return ({
 			end
 		},
 		{
+			name = "boot check, a mesh this addon saved, on a map that was updated since: stale_map, regenerate; kept when the save noted no map hash (saved by an older version) or when the map's hash cannot be computed now",
+			func = function()
+				local nav = navFile(4)
+				local sha = util.SHA256(nav)
+				local function judge(maps, hash) return NS.Judge({map = "m", nav = nav, saved = {sha}, savedMaps = maps, mapHash = hash}) end
+
+				expect(judge({[sha] = {HASH_A}}, HASH_A).verdict).to.equal("ours_saved")
+
+				local other = string.rep("b", 64)
+				local r = judge({[sha] = {HASH_A}}, other)
+				expect(r.verdict).to.equal("stale_map")
+				expect(r.action).to.equal("regenerate")
+				expect(r.reason).to.contain("the map was updated")
+
+				expect(judge({[sha] = {HASH_A, other}}, other).verdict).to.equal("ours_saved") -- the same bytes saved again on the new map
+				expect(judge({}, other).verdict).to.equal("ours_saved")
+				expect(judge(nil, other).verdict).to.equal("ours_saved")
+				expect(judge({[sha] = {HASH_A}}, nil).verdict).to.equal("ours_saved") -- else a map that cannot be hashed is generated at each load
+			end
+		},
+		{
+			name = "boot check, no file in garrysmod/maps but a mesh in memory: the reason says that it comes from an addon",
+			func = function()
+				local r = NS.Judge({map = "m", nav = nil, liveAreas = 2174})
+				expect(r.action).to.equal("regenerate")
+				expect(r.reason).to.contain("2174 areas")
+				expect(r.reason).to.contain("addon")
+				expect(NS.Judge({map = "m", nav = nil, liveAreas = 0}).reason).toNot.contain("addon")
+			end
+		},
+		{
 			name = "boot check, foreign: neither shipped nor saved: regenerate; says when the addon's own file is mounted but another one comes first",
 			func = function()
 				local inp = shippedInput()

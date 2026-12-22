@@ -7,25 +7,27 @@
 --   NB.Release() / NB.ServerOnly() / NB.ProgressForAll()    the three rules: plain 0/1 convars, read at each use (nothing of the soldier addon: navmeshng is a requirement of it, the behaviour is the same with or without it)
 --   NB.Plan(input) -> {act, why, install, generate, save, fallback}     PURE. act: off | done | busy | keep | install | generate
 --   NB.Run(W) -> plan                         the boot flow over a world seam W (NB.RealWorld() on the server): once per map, one console line with the verdict, then the plan is carried out
---   NB.Schedule()                             arms the run (a one-shot timer NB.DELAY seconds after the map's start; called by NavMeshNG.MapReady at the load)
+--   NB.Schedule()                             arms the run (the first Think after the map's start, a hook that removes itself; called by NavMeshNG.MapReady at the load)
+--   NB.Working() -> bool                      a run is building, saving or reloading the mesh (from the decision to the end message): the other passes of the map's start leave the mesh alone
 --   NB.SaveMesh(NSW) -> ok, result | false, why    the existing writer of sv_navsave.lua (backup first, verified, then navmesh.Save, read back) over its own world seam NSW
 --   NB.Announce(code) -> text                 the end message: on the console, a net message with the code to every player (navmeshng_navboot_progress)
 --   NB.Allowed(ply, serverOnly) / NB.Wrap(name) / NB.WrapAll() / NB.COMMANDS     the server-only rule for the console commands
 --
--- THE ORDER OF EVENTS (verdicts of NavSnap in capitals): the map starts -> NB.DELAY s later NB.Run: one console line "navmesh check: <verdict>: <reason>" -> KEEP (ours_shipped, ours_saved): nothing else.
--- OWNER'S RULE (2026-12-13): a mesh that exists is replaced ONLY when it is a file of garrysmod/maps that is not ours; a mesh an addon or a .gma provides is kept (navmeshng_navboot_force 1: replaced in memory only, never saved).
--- REGENERATE (none, or foreign / stale_map / navmeshng_navgen_shipped 0 for a file of garrysmod/maps): (a) the addon ships a maps/<map>.nav for this map that the manifest vouches for (the file's SHA-256 and the hash of the map both match)
--- and the engine did not load it: the shipped mesh is REBUILT in memory from its bytes and written to maps/<map>.nav by the existing writer (backup first): Lua cannot copy bytes into garrysmod/maps
--- (file.Write only writes under data/; only navmesh.Save() writes there), so the rebuild is the copy, and the rebuilt mesh is not byte for byte the shipped file (its SHA-256 is recorded by the writer: the next
--- check says ours_saved). It is also the mesh in memory now: nothing is generated. When the rebuild fails, (b). One install per shipped file: if the engine still does not load it at a later boot (another
--- maps/<map>.nav comes first in the search path, garrysmod/addons/*/maps/), the generation runs instead. (b) otherwise the generation of the product (fine grid, the cache of the mesh when its signature fits,
--- the 26 u grid when the cap refuses the fine one), with progress for every player; at its end the passes that are still running are waited for, the mesh is saved (navmeshng_navboot_save), the end message is sent.
+-- THE ONE RULE (owner, 2026-12-22; it replaces the rule of 2026-12-13 that kept the mesh of an addon, and the force mode): is the file garrysmod/maps/<map>.nav one of OUR meshes, made on THIS version of the map?
+-- Yes (ours_saved, ours_shipped): nothing to do. No (none, foreign, stale_map): the mesh is built and saved there, wherever the present one comes from (a file, a folder addon, a Workshop .gma).
+-- It stays ours at the next load: the engine reads garrysmod/maps BEFORE the addons and the .gma files (measured 2026-12-22, dedicated server and game: docs/RELEASE_MVP.md, "Who wins").
 --
--- NAVGMA1 (navmeshng_navgen_gma_scan, navmeshng_navboot_force): the verdict carries `gma`, the judge of the GMA scan (sv_navgma.lua). An addon OTHER than ours that ships maps/<map>.nav
--- (the map's own Workshop addon) while the engine has a mesh: KEEP, one sentence, nothing else (force 0). Force 1 and a shipped nav: the mesh is generated and applied in memory ONLY (plan.memoryOnly, never saved,
--- NB.SaveMesh refuses the map, end message 4). Our own addon's nav is read inside our GMA by NB.ShippedFromScan when the GAME path shows another file.
+-- THE ORDER OF EVENTS: the map starts -> the first Think (the mesh of the engine is complete there, whatever its source and size: measured up to 114 923 areas; at InitPostEntity it has 0 areas) -> NB.Run: one console line with the verdict -> keep, or: (a) the addon ships a maps/<map>.nav for this map that the manifest vouches for (the file's SHA-256 and
+-- the hash of the map both match): it is REBUILT in memory from its bytes (Lua cannot copy bytes into garrysmod/maps: only navmesh.Save() writes there) and saved; nothing is generated. When the rebuild fails, or when it
+-- was installed on an earlier boot and is not the file of garrysmod/maps, (b). (b) the generation of the product (fine grid, the cache of the mesh when its signature fits, the 26 u grid when the cap refuses the fine
+-- one), with progress for every player. Then the passes that still run are waited for, the mesh is saved (navmeshng_navboot_save), and the end message is sent.
+-- THE FILE IS WRITTEN TWICE: just before the areas are made, a tiny .nav goes to maps/ and is loaded, so that the engine sizes its lookup grid for the new mesh (NG.FitGrid, Facepunch issue 7196); the file that was
+-- there is copied and verified before that (NB.KeepOriginal), and the final save records its mesh beside that copy. With navmeshng_navboot_save 0 nothing is written, the grid is the one of the old mesh.
 --
--- No permanent hook: the run is armed by a one-shot timer, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
+-- The verdict carries `gma`, the judge of the GMA scan (sv_navgma.lua, navmeshng_navgen_gma_scan): it names the addon that ships a nav in the console line, it decides nothing. Our own addon's nav is read inside our GMA by
+-- NB.ShippedFromScan when the GAME path shows another file.
+--
+-- No permanent hook: the run is armed by a Think hook that removes itself at its first call, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
 -- Research read: (all of it), lua/navmeshng/sv_navsnap.lua, sv_navsave.lua, sv_navprep.lua (NP.Start, NP.StartFallback, NP.CacheAllowed), navmeshng/core.lua (MapReady, SafeTimer, SliceSeconds).
 
 NavMeshNG = NavMeshNG or {}
@@ -33,16 +35,13 @@ NavMeshNG = NavMeshNG or {}
 local NB = NavMeshNG.NavBoot or {}
 NavMeshNG.NavBoot = NB
 
-NB.DELAY = 15 -- s after the map's start: the repair (8 s) and the sliver pass (11 s) that start at the load are done, the map's props and entities are in place
 NB.SAVE_WAIT = 900 -- tries, one a second, to wait for the passes that follow a generation (hiding spots) before the mesh is written
 NB.STATE_FILE = "navmeshng_navboot/state.json"
 
-NavMeshNG.AddCvar("navmeshng_navboot", "1", "NAVRELEASE1: 1 (default) = the boot flow of the public release: a few seconds after the map starts the addon checks the navmesh the engine loaded (is it one of ours: a mesh the addon ships for this map, or one it saved itself) and, when the map has none or it is not ours, builds the addon's own (progress for every player, the mesh saved to maps/<map>.nav with a backup of the file it replaces: navmeshng_navboot_save, an end message for every player). 0 = off, the switch for TEST SERVERS and test runners, which must not regenerate their mesh at every map load; it is read again when the boot timer fires, so setting it to 0 after the map started still stops the flow. The behaviour is the same with or without the soldier addon")
-NavMeshNG.AddCvar("navmeshng_navboot_save", "1", "NAVRELEASE1: 1 (default) = at the end of a boot generation the mesh is written to garrysmod/maps/<map>.nav (the writer of navmeshng_nav_save confirm: the file it replaces is copied to data/navmeshng_navbackup and read back first; the written file is read back too), so the engine loads it at the next map load and the lookups are faster (nearest area 21.5 -> 2.8 us, path cost 7.9 -> 0.9 ms after a reload 2b); the end message then says the performance will be better after a reload. 0 = the mesh stays in memory, nothing is written to maps/ (and the message promises nothing)")
-NavMeshNG.AddCvar("navmeshng_navboot_progress", "1", "NAVRELEASE1: 1 (default) = while the boot flow (or any generation, while the release rule is on) builds the mesh, EVERY connected player sees the progress line at the top of the screen (not only the admins), a player who joins during the run gets it at once, and an end message in the chat says the new mesh is applied (and that performance will be better after a map reload when it was saved), in French or English by the player's game language. 0 = the bar goes to the superadmins only and the end message goes to the server console only")
+NavMeshNG.AddCvar("navmeshng_navboot", "1", "NAVRELEASE1: 1 (default) = the boot flow of the public release: in the first frame after the map's start the addon checks the navmesh the engine loaded (is it one of ours: a mesh the addon ships for this map, or one it saved itself) and, when the map has none or it is not ours, builds the addon's own (progress for every player, the mesh saved to maps/<map>.nav with a backup of the file it replaces: navmeshng_navboot_save, an end message for every player). 0 = off, the switch for TEST SERVERS and test runners, which must not regenerate their mesh at every map load; it is read in the first Think after the map's start. The behaviour is the same with or without the soldier addon")
+NavMeshNG.AddCvar("navmeshng_navboot_save", "1", "NAVRELEASE1: 1 (default) = at the end of a boot generation the mesh is written to garrysmod/maps/<map>.nav (the writer of navmeshng_nav_save confirm: the file it replaces is copied to data/navmeshng_navbackup and read back first; the written file is read back too), so the engine loads it at the next map load; a tiny .nav goes there first, for the engine to size its lookup grid for the new mesh (queries about 30 times faster on a map that had no navmesh). 0 = the mesh stays in memory, nothing is written to maps/")
+NavMeshNG.AddCvar("navmeshng_navboot_progress", "1", "NAVRELEASE1: 1 (default) = while the boot flow (or any generation, while the release rule is on) builds the mesh, EVERY connected player sees the progress line at the top of the screen (not only the admins), a player who joins during the run gets it at once, and an end message in the chat says the new mesh is applied. 0 = the bar goes to the superadmins only and the end message goes to the server console only")
 NavMeshNG.AddCvar("navmeshng_navboot_server_only", "1", "NAVRELEASE1: 1 (default) = the console commands of this addon (navmeshng_nav_prepare, navmeshng_nav_save, navmeshng_nav_restore, navmeshng_nav_backups, navmeshng_nav_cleanup, navmeshng_nav_check_now, navmeshng_navrepair_now, navmeshng_navsliver_now, navmeshng_navwave_now, navmeshng_navdiff*, navmeshng_navnote, the Navigation window and the settings channel) are accepted only from the server console, rcon, and the host of a listen server: a player, even an admin or superadmin of the game, is refused and told so. 0 = each command keeps its own rule (a superadmin, the host or the console). Same with or without the soldier addon")
-
-NavMeshNG.AddCvar("navmeshng_navboot_force", "0", "NAVGMA1: 1 = a nav that a mounted addon ships for the current map (the map's own Workshop addon, found by reading the file table of the GMA files: navmeshng_navgen_gma_scan) is ignored: a new mesh is generated and applied in memory only (RAM), NEVER written to maps/<map>.nav (the addon's file would win again at the next load), and rebuilt at each map load while this is 1; 0 (default) = when a mounted addon other than this one ships its own maps/<map>.nav for the current map, the boot flow does nothing and says so in one console line. A map that ships no nav is not changed by it")
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The three rules
@@ -62,20 +61,8 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The plan: PURE.
--- input: {map, enabled, ranFor (the map the flow already ran for), busy (a generation runs), action ("keep" | "regenerate"), verdict, reason (the three of NavSnap.Verify), shippedOn (navmeshng_navgen_shipped ~= 0),
---         shipped = {vouched} (the addon's own maps/<map>.nav, vouched by the manifest and the hash of the map), installedBefore, save (navmeshng_navboot_save), liveAreas}
-
--- the words of the two NAVGMA1 lines
-local function shipSentence(hit, force)
-	local who = hit.ours and ("this addon (" .. tostring(hit.title or "NavMeshNG") .. ")") or (hit.title and ("the map's addon " .. hit.title) or "an addon")
-	local n = hit.areas and (" (" .. hit.areas .. " areas)") or ""
-
-	if force then
-		return who .. " ships its own navmesh" .. n .. " and navmeshng_navboot_force is 1: a new mesh is generated and applied in memory only, never saved to maps/, and rebuilt at each map load"
-	end
-
-	return who .. " ships its own navmesh" .. n .. ": kept, nothing to do; set navmeshng_navboot_force 1 to replace it in memory"
-end
+-- input: {map, enabled, ranFor (the map the flow already ran for), busy (a generation runs), action ("keep" | "regenerate"), reason (of NavSnap.Verify), shippedOn (navmeshng_navgen_shipped ~= 0),
+--         shipped = {vouched} (the addon's own maps/<map>.nav, vouched by the manifest and the hash of the map), installedBefore, save (navmeshng_navboot_save)}
 
 function NB.Plan(inp)
 	local map = tostring(inp.map)
@@ -86,47 +73,14 @@ function NB.Plan(inp)
 
 	if inp.busy then return {act = "busy", why = "a generation is already running"} end
 
-	-- NAVGMA1: a nav shipped inside a mounted addon (inp.gma = NavMeshNG.NavGma.Judge). navmeshng_navboot_force 1: ignored, the mesh is generated and applied in memory ONLY (never saved: the shipped file would
-	-- win again at the next load). force 0: the map's own addon (not ours) wins, nothing is done, when the engine has a mesh at all.
-	local gma = inp.gma or {}
-
-	if inp.force and (gma.mapAddon or gma.ourHit) then
-		local line = shipSentence(gma.mapAddon or gma.ourHit, true)
-
-		return {act = "generate", generate = true, save = false, memoryOnly = true, line = line, why = line}
-	end
-
-	if gma.mapAddon and (inp.liveAreas or 0) > 0 then
-		local line = shipSentence(gma.mapAddon, false)
-
-		return {act = "keep", line = line, why = line}
-	end
-
 	if inp.action == "keep" then return {act = "keep", why = inp.reason} end
-
-	-- THE OWNER'S RULE (2026-12-13): a mesh that exists is replaced only when it is a FILE of garrysmod/maps (inp.modFile: maps/<map>.nav in the game folder itself) that is not ours (the mapper's,
-	-- the engine's, an older one of ours). A mesh that comes from anywhere else (a Workshop addon, a .gma) is kept: the addon's file wins again at each load, so a new mesh could not be saved anyway.
-	-- navmeshng_navboot_force 1 replaces it, in memory only (never saved, rebuilt at each map load).
-	if inp.verdict ~= "none" and (inp.liveAreas or 0) > 0 and not inp.modFile then
-		local what = "the navmesh of " .. map .. " (" .. tostring(inp.liveAreas) .. " areas) is not a file of garrysmod/maps (an addon provides it)"
-
-		if inp.force then
-			local line = what .. " and navmeshng_navboot_force is 1: a new mesh is generated and applied in memory only, never saved, and rebuilt at each map load"
-
-			return {act = "generate", generate = true, save = false, memoryOnly = true, line = line, why = line}
-		end
-
-		local line = what .. ": kept, nothing to do; set navmeshng_navboot_force 1 to replace it in memory"
-
-		return {act = "keep", line = line, why = line}
-	end
 
 	local save = inp.save and true or false
 	local sh = inp.shipped
 
 	if inp.shippedOn ~= false and sh and sh.vouched then
 		if inp.installedBefore then
-			return {act = "generate", generate = true, save = save, why = "the shipped mesh was installed on an earlier boot and the engine still does not load it (another maps/" .. map .. ".nav comes first in the search path, look in garrysmod/addons/*/maps/): the mesh is generated instead"}
+			return {act = "generate", generate = true, save = save, why = "the shipped mesh was installed on an earlier boot and garrysmod/maps/" .. map .. ".nav is not it any more: the mesh is generated instead"}
 		end
 
 		return {act = "install", install = true, generate = false, save = save, fallback = "generate", why = "the addon ships a mesh for " .. map .. " that the manifest vouches for and the engine did not load: it is installed (no generation)"}
@@ -172,17 +126,36 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The write: the existing writer, its own world seam
 
+-- the file of maps/ copied before the generation writes there (NG.FitGrid). true: writing is allowed; false: it could not be copied, nothing may be written. Once per run: SaveMesh takes the copy over.
+function NB.KeepOriginal(NSW)
+	local NSV = NavMeshNG.NavSave
+	NSW = NSW or NSV.RealWorld()
+
+	if NB.kept and NB.kept.plan.map == NSW.map() then return true end
+
+	local ok, kept, why = pcall(NSV.KeepOriginal, NSW, {by = "navboot"})
+
+	if ok and kept then
+		NB.kept = kept
+
+		return true
+	end
+
+	MsgN("[NavMeshNG] the lookup grid is not resized: " .. tostring(ok and why or kept))
+
+	return false
+end
+
 -- NSW: the world of sv_navsave.lua (NS.RealWorld() on the server, a made-up one in the tests). Returns true, result | false, why.
 function NB.SaveMesh(NSW)
-	if NB.noSave and NB.noSave == game.GetMap() then return false, "navmeshng_navboot_force 1: the mesh of this map is applied in memory only and is never written to maps/" end
-
 	local NSV = NavMeshNG.NavSave
 	NSW = NSW or NSV.RealWorld()
 	local plan, why = NSV.Plan(NSW)
 
 	if not plan then return false, why end
 
-	local ok, res, why2 = pcall(NSV.Run, NSW, plan, {by = "navboot"})
+	local ok, res, why2 = pcall(NSV.Run, NSW, plan, {by = "navboot", kept = NB.kept})
+	NB.kept = nil
 
 	if not ok then return false, "the writer raised an error: " .. tostring(res) end
 
@@ -202,9 +175,20 @@ local function line(W, text)
 	W.say("navmesh check: " .. text)
 end
 
+local working = false
+
+function NB.Working()
+	return working
+end
+
+local function announce(W, info)
+	working = false
+	W.announce(info)
+end
+
 -- the end of a run that built or installed a mesh: `done` = {areas, seconds}; the mesh is written first when the plan says so. ONE announce, whatever happens.
 local function finishWith(W, done, saved, saveWhy)
-	W.announce({ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map()})
+	announce(W, {ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map()})
 end
 
 -- waits (one second at a time) for the passes that follow a generation, then writes the mesh and announces
@@ -222,16 +206,14 @@ end
 
 local function afterBuild(W, plan, res, why)
 	if not res then
-		W.announce({ok = false, why = why, map = W.map()})
+		announce(W, {ok = false, why = why, map = W.map()})
 
 		return
 	end
 
 	local done = {areas = res.areas or 0, seconds = res.seconds}
 
-	if plan.memoryOnly then
-		finishWith(W, done, "memory") -- NAVGMA1: applied in memory only, never saved (navmeshng_navboot_force)
-	elseif plan.save then
+	if plan.save then
 		saveWhenIdle(W, done, 0)
 	else
 		finishWith(W, done, "off")
@@ -239,7 +221,7 @@ local function afterBuild(W, plan, res, why)
 end
 
 local function generate(W, plan)
-	W.generate(function(res, why) afterBuild(W, plan, res, why) end)
+	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save)
 end
 
 function NB.Gather(W)
@@ -256,11 +238,6 @@ function NB.Gather(W)
 	inp.action, inp.verdict, inp.reason = v.action, v.verdict, v.reason
 	inp.shippedOn = W.cvar("navmeshng_navgen_shipped") ~= 0
 	inp.save = W.cvar("navmeshng_navboot_save") ~= 0
-	inp.liveAreas = W.liveAreas()
-	inp.modFile = W.modNav()
-	inp.force = W.cvar("navmeshng_navboot_force") == 1
-	inp.gma = v.gma
-	inp.verdictResult = v
 
 	if v.action == "regenerate" then
 		inp.shipped = W.shipped()
@@ -274,6 +251,7 @@ end
 
 function NB.Run(W)
 	W = W or NB.RealWorld()
+	NB.kept = nil
 	local inp = NB.Gather(W)
 	local plan = NB.Plan(inp)
 
@@ -281,17 +259,14 @@ function NB.Run(W)
 
 	NB.ranFor = inp.map
 	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time()}
-	NB.noSave = plan.memoryOnly and inp.map or nil -- the writer refuses this map (NB.SaveMesh)
 
-	if plan.line then
-		line(W, plan.line) -- the one sentence of a nav shipped inside an addon (NAVGMA1)
-	else
-		-- ONE console line at the start: the verdict and the plan (the end of the run has one more, NB.Announce)
-		local what = plan.act == "keep" and "nothing to do" or plan.install and "installing the mesh this addon ships" or "building the mesh" .. (plan.save and ", then saving it to maps/" or " (not saved: navmeshng_navboot_save 0)")
-		line(W, string.format("%s (%s): %s. Plan: %s.", tostring(inp.verdict), tostring(inp.action), tostring(inp.reason), what))
-	end
+	-- ONE console line at the start: the verdict and the plan (the end of the run has one more, NB.Announce)
+	local what = plan.act == "keep" and "nothing to do" or plan.install and "installing the mesh this addon ships" or "building the mesh" .. (plan.save and ", then saving it to maps/" or " (not saved: navmeshng_navboot_save 0)")
+	line(W, string.format("%s (%s): %s. Plan: %s.", tostring(inp.verdict), tostring(inp.action), tostring(inp.reason), what))
 
 	if plan.act == "keep" then return plan end
+
+	working = true
 
 	if plan.install then
 		-- W.install(shipped, cb): the rebuild runs over frames on the server (cb(ok, why, seconds) at its end), at once in the tests
@@ -315,7 +290,7 @@ function NB.Run(W)
 			plan.generate = true
 			plan.fallbackUsed = true
 			generate(W, plan)
-		end)
+		end, plan.save)
 
 		return plan
 	end
@@ -334,9 +309,6 @@ function NB.RealWorld()
 	function W.map() return game.GetMap() end
 	function W.cvar(name) return NavMeshNG.Cvar(name) end
 	function W.busy() return NavMeshNG.NavSave.RealWorld().busy() end
-	function W.liveAreas() return navmesh.GetNavAreaCount() end
-	-- "MOD" is the game folder alone (garrysmod/); "GAME" also shows the mounted addons and .gma files. The same rule as the writer of sv_navsave.lua (origin).
-	function W.modNav() return file.Exists("maps/" .. game.GetMap() .. ".nav", "MOD") end
 	function W.verify() return NavMeshNG.NavSnap.Verify() end
 	function W.say(text) MsgN("[NavMeshNG] " .. text) end
 	function W.announce(info) NB.Announce(info) end
@@ -383,7 +355,7 @@ function NB.RealWorld()
 
 	-- the shipped mesh rebuilt in memory from its bytes (the copy into maps/ is the writer's: Lua cannot copy bytes there). Over frames: a coroutine resumed by a timer that lives only while it runs
 	-- (the rebuild of 11 140 areas is 2.7 s in one call), the budget of NavMeshNG.SliceSeconds(). cb(ok, why) at the end.
-	function W.install(shipped, cb)
+	function W.install(shipped, cb, save)
 		local NR = NavMeshNG.NavRead
 		local mesh, why = NR.Parse(shipped.bytes)
 
@@ -394,27 +366,7 @@ function NB.RealWorld()
 		local t0, sliceEnd = SysTime(), 0
 
 		local co = coroutine.create(function()
-			-- the loaded mesh goes first, area by area (the generator's own way: the engine keeps its lookup grid, and no single navmesh.Reset() of 11 000 areas, 2.4 s in one call, measured).
-			-- The removal itself is sliced here too: NG.ClearMesh removes every area in one call (1.95 s of one frame on 11 140 areas, measured).
-			if navmesh.GetNavAreaCount() > 0 then
-				if NavMeshNG.Cvar("navmeshng_navgen_keep_grid") == 1 then
-					for i, a in ipairs(navmesh.GetAllNavAreas()) do
-						a:Remove()
-
-						if i % 100 == 0 and SysTime() > sliceEnd then coroutine.yield() end
-					end
-
-					for _ = 1, 200 do -- NG.CLEAR_FRAMES
-						if navmesh.GetNavAreaCount() == 0 then break end
-
-						coroutine.yield()
-					end
-				end
-
-				if navmesh.GetNavAreaCount() > 0 then navmesh.Reset() end
-			end
-
-			return NR.Rebuild(mesh, {yield = function()
+			return NR.Rebuild(mesh, {waitFrame = coroutine.yield, fitGrid = save and NB.KeepOriginal or nil, yield = function()
 				if SysTime() > sliceEnd then coroutine.yield() end
 			end})
 		end)
@@ -450,13 +402,14 @@ function NB.RealWorld()
 	end
 
 	-- the product's generation: the fine grid (navmeshng_fallback_generate_cell), the cache of the mesh when its signature fits, the 26 u grid once when the cap refuses the fine one
-	function W.generate(done)
+	function W.generate(done, save)
 		local NP = NavMeshNG.NavPrep
 
 		local function opts(cell)
 			local o = {cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, replace = true, everyone = NB.ProgressForAll()}
 			local use = NP.CacheAllowed({generate = true, replace = true, seed = "spawns"}, o)
 			o.cacheRead, o.cacheWrite = use, use
+			o.fitGrid = save and NB.KeepOriginal or nil -- the generation may write maps/<map>.nav on its way: the mesh is saved there at the end
 
 			return o
 		end
@@ -488,9 +441,10 @@ function NB.RealWorld()
 	return W
 end
 
--- armed by the map's start (NavMeshNG.MapReady): one one-shot timer, then the run
+-- armed by the map's start (NavMeshNG.MapReady): the first Think, once
 function NB.Schedule()
-	NavMeshNG.SafeTimer("navmeshng_navboot_start", NB.DELAY, 1, function()
+	NavMeshNG.Fault.Hook("Think", "navmeshng_navboot_start", function()
+		hook.Remove("Think", "navmeshng_navboot_start")
 		NB.WrapAll()
 		NB.Run()
 	end)

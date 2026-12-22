@@ -1,7 +1,7 @@
 -- LOOKING INSIDE THE GMA FILES OF THE MOUNTED ADDONS FOR maps/<map>.nav (NAVGMA1, 2026-12-13).
 --
--- The question (owner, 2026-12-13): the engine loads maps/<map>.nav through the MOD search path, and a GMA mounted from Lua (game.MountGMA) is not seen by that loader (measured, NAVNAVPRIO1).
--- What a REAL Workshop addon does is not known. So: read the file table of every mounted addon, from Lua, and see (1) whether an addon ships maps/<map>.nav, which one, how big, how many areas,
+-- The question (owner, 2026-12-13): the engine loads maps/<map>.nav from garrysmod/maps first, and from an addon (a folder, a Workshop GMA, one mounted with game.MountGMA) when there is none (measured 2026-12-22).
+-- To say WHICH addon it is: read the file table of every mounted addon, from Lua, and see (1) whether an addon ships maps/<map>.nav, which one, how big, how many areas,
 -- (2) whether the mesh that is live looks like that file. Plain words: a GMA is the archive file of an addon (a header, then a table of the files inside with their sizes, then the bytes of the files).
 --
 --   NG.ParseTable(reader) -> {version, name, author, description, dataStart, files = {{name, size, crc, offset, number}...}} | nil, why

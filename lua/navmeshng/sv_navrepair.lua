@@ -203,9 +203,9 @@ NR.State.Source = function()
 end
 
 NR.State.Busy = function()
-	local NP = NavMeshNG.NavPrep
+	local NP, NBT = NavMeshNG.NavPrep, NavMeshNG.NavBoot
 
-	return NP and NP.Busy and NP.Busy() or false
+	return NP and NP.Busy and NP.Busy() or NBT and NBT.Working() or false -- the boot flow is about to replace, save or reload the mesh
 end
 
 -- NM-19 (fperf3): the links the sliver pass took away (sv_navsliver.lua), by area id

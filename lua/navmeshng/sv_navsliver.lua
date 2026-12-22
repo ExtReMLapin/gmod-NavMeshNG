@@ -399,9 +399,9 @@ NSL.State.Source = function()
 end
 
 NSL.State.Busy = function()
-	local NP = NavMeshNG.NavPrep
+	local NP, NBT = NavMeshNG.NavPrep, NavMeshNG.NavBoot
 
-	return NP and NP.Busy and NP.Busy() or false
+	return NP and NP.Busy and NP.Busy() or NBT and NBT.Working() or false -- the boot flow is about to replace, save or reload the mesh
 end
 
 NSL.State.Repairing = function()

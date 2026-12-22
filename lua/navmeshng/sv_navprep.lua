@@ -43,7 +43,6 @@ NavMeshNG.AddCvar("navmeshng_navgen_attributes", "1", "O3 E8 (ON by default sinc
 NavMeshNG.AddCvar("navmeshng_navgen_stairs_flights", "1", "NAVREVIEW1-c: 1 = with navmeshng_navgen_attributes, the treads of every staircase of the generated mesh (our generator cuts a flight into one flat area per step, so the per-area rule never marked one: gm_construct, 8 real flights, 0 marked) get STAIRS, found by the staircase reader (all risers of the flight 6 u or more, a climb of 12 u or more; a hillside of 2 to 5 u steps is not a staircase); 0 = only the per-area rule")
 
 NavMeshNG.AddCvar("navmeshng_navgen_edge_reach", "1", "NM-15: 1 (default) = an area of the addon's navmesh generator whose side has no neighbour (a wall, a curb, a drop beside it) reaches out to the last place where the soldier's body was measured to fit, instead of stopping on the centre of its last grid cell (on the 26 u grid that left a band of 0 to 26 u along every wall without an area: half of the floor our mesh missed on rp_downtown); 0 = stop on the cell centres as before")
-NavMeshNG.AddCvar("navmeshng_navgen_keep_grid", "1", "NAVGRID1: 1 (default) = `navmeshng_nav_prepare generate replace` removes the loaded areas one by one instead of navmesh.Reset(), so the engine keeps the spatial grid the .nav file gave it: a mesh made after a Reset is about 9 times slower to query (GetNearestNavArea 2.4 -> 22.7 us on 2 271 areas; it grows with the area count) and the engine's own path search about 3 times slower; a path cost written in Lua is NOT changed by it (measured 7.7 against 7.9 ms); 0 = navmesh.Reset() as before (a map with no .nav is slow either way: save it with navmeshng_nav_save confirm and reload)")
 NavMeshNG.AddCvar("navmeshng_navgen_step_sweep", "1", "1 (default) = the addon's navmesh generator crosses a step (a riser up to the step height, 18 u) when a body kept level with the HIGHER tread passes, as a walking body does, and not only when the straight diagonal line does: on a flight of 16 u risers the diagonal hit the lip of the tread for some places of the grid, and the stairs were cut in pieces with no link (gm_melancholia); 0 = the diagonal only, as before")
 NavMeshNG.AddCvar("navmeshng_navgen_crouch", "1", "NM-11 (NAVREVIEW1-c): 1 (default) = the addon's navmesh generator also makes areas where only a CROUCHED soldier fits (a ceiling between 45 and 72 u over the floor: a crawl under a stair, a duct, a low lintel) and marks them CROUCH, as the engine's own generator does (gm_construct: 13 such areas in the engine's mesh, none before). Without this the mesh is cut at every low passage. The soldier crosses them crouched (hull cut to 36 u, walk 90 u/s) while the soldier addon's nav_crouch_real setting is 1 (its default); with that convar at 0 the area is only a place to go round (cost x3). 0 = no area under a ceiling lower than 72 u, as before")
 NavMeshNG.AddCvar("navmeshng_navgen_water", "1", "NAVWATER1: 1 = the generator makes no cell and no area where the floor lies under more than navmeshng_navgen_water_depth (64 u by default, the depth the soldier's path refuses, sv_nav.lua DEEP_WATER) of water: the lake bed is never sampled, so it costs no trace, no memory and no area. Measured on the fine grid (navmeshng_nav_prepare generate replace, 2026-12-13): gm_lakeview 14 589 -> 11 162 areas (-23 %), 1.66 M -> 0.85 M cells (-49 %), 57 s -> 36 s; with a depth of 48 u 7 254 areas (-50 %), 0.37 M cells (-78 %), 23 s (the big plateau of that lake is 63 u under the surface: the soldier wades it, so a depth of 64 keeps it); gm_construct 34 336 -> 33 418 areas (-2.7 %). The floor the soldier can walk is unchanged (engine floor covered 100 % of the engine areas that are not under deep water on gm_construct, 93.3 % both ways on gm_lakeview; areas reachable from the spawn 3 122 -> 2 204 on gm_construct = the lake bed only, 2 190 -> 2 190 on gm_lakeview; the gate and its 10 walks pass). ON by default since NAVWADE1 (2026-12-13): a soldier thrown INTO deep water has no area under him and the engine path has no start, so his wade-out reaction (soldier/sv_wade.lua) now walks straight to the nearest dry ground (the soldier addon's wade_straight setting at 1) until an area is near: gm_construct lake 760 u from the shore out in 4.1 to 4.6 s (4.2 to 4.5 s with the lake bed), gm_lakeview depth 64 and 48 out of the water in 5 to 12 s where the old path stayed waist-deep in the lake after 40 s. With that setting at 0 turn this off too. 0 = everything the body fits in is meshed, the lake bed too (as before)")
@@ -757,7 +756,7 @@ function NP.Generate(opts)
 	-- are not added here (two sets of near-duplicate spots on one mesh)
 	local hideSpots = NavMeshNG.Bridge.GeometrySpotsWanted() and not opts.world and not (opts.hiding ~= false and loadHD().Wanted())
 	local made, stats = NG.ToNavMesh(plan.G, plan.R, plan.L, {replace = opts.replace, keep = plan.keep, world = W, attributes = attrs, updateBlocked = opts.updateBlocked, hideSpots = hideSpots,
-		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), keepGrid = NavMeshNG.Cvar("navmeshng_navgen_keep_grid") == 1, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total) opts.tick(done, total, "areas") end})
+		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), fitGrid = opts.fitGrid, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total) opts.tick(done, total, "areas") end})
 	-- roomkey1 (B9): what the soldiers cached by area id (hiding spots, cover) and what the addon measured about the areas that are gone: ONE call, the same as every other place that renews the mesh
 	NavMeshNG.Bridge.Changed("generate")
 
@@ -819,7 +818,20 @@ function NP.GenerateFromCache(opts, snap)
 
 	if tick then tick(0, 1, "areas") end
 
-	NG.ClearMesh({waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, keepGrid = NavMeshNG.Cvar("navmeshng_navgen_keep_grid") == 1})
+	local extent
+
+	if opts.fitGrid then
+		local add = NG.NewExtent()
+
+		for _, a in ipairs(snap.areas) do
+			add(a.c[1], a.c[2])
+			add(a.c[7], a.c[8])
+		end
+
+		extent = add()
+	end
+
+	NG.ClearMesh({waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, fitGrid = opts.fitGrid, extent = extent})
 	NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9)
 
 	local made, created, failed, n = {}, 0, 0, #snap.areas

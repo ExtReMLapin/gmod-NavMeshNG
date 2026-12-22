@@ -1,7 +1,7 @@
 -- Reads a navigation mesh file (.nav, version 10 to 16: the format the engine writes, Garry's Mod's is 16) from a string, and rebuilds it in memory.
 --
 -- NAVSAVE-1 ("Ce qui survit a Save/Load"): Lua cannot write into garrysmod/maps, only navmesh.Save can, and the engine
--- loads maps/<map>.nav from the game folder BEFORE any addon's copy (measured: a nav-only .gma mounted with game.MountGMA is ignored by navmesh.Load() once
+-- loads maps/<map>.nav from the game folder BEFORE any addon's copy (measured 2026-12-22 for a folder addon, a Workshop .gma and a .gma mounted with game.MountGMA: each is ignored by navmesh.Load() once
 -- a file sits in the game folder). So the only way a backup of a .nav can become the live mesh again, from Lua, is to read the file ourselves and rebuild
 -- the areas with navmesh.CreateNavArea (navmeshng_nav_restore): that is what this file does. The layout was checked by parsing gm_construct.nav (7.2 MB, 2271
 -- areas) and a file written by navmesh.Save(): both end exactly at the last byte.
@@ -266,10 +266,24 @@ local function vec(t)
 	return Vector(t[1], t[2], t[3])
 end
 
--- opt.yield: called every few hundred areas (a job passes job.step); opt.noLadders
+-- opt.yield: called every few hundred areas (a job passes job.step); opt.noLadders; opt.waitFrame + opt.fitGrid: the old mesh goes and the engine's grid is sized as in NG.ClearMesh (sv_navgen.lua)
 function NR.Rebuild(mesh, opt)
 	opt = opt or {}
-	navmesh.Reset()
+	local NG = opt.waitFrame and NavMeshNG.Require("NavGen")
+
+	if NG then
+		local add = NG.NewExtent()
+
+		for _, r in ipairs(mesh.areas) do
+			add(r.nw[1], r.nw[2])
+			add(r.se[1], r.se[2])
+		end
+
+		NG.ClearMesh({waitFrame = opt.waitFrame, fitGrid = opt.fitGrid, extent = add()})
+	else
+		navmesh.Reset()
+	end
+
 	NavMeshNG.Bridge.Changed("navread rebuild") -- roomkey1 (B9): this path reset no cache at all before
 	local res = {areas = 0, links = 0, ladders = 0, spots = 0, failed = 0, unlinked = 0}
 	local byId = {}

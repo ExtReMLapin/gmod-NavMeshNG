@@ -123,9 +123,9 @@ return ({
 			end
 		},
 		{
-			name = "the end line, every case, exact: saved (faster after the next map change), not saved (save off), not saved (the write failed), failed, cancelled; one short line each",
+			name = "the end line, every case, exact: saved, not saved (save off), not saved (the write failed), failed, cancelled; one short line each",
 			func = function()
-				expect(NPG.EndText({ok = true, areas = 39561, saved = "saved", map = "gm_construct"})).to.equal("The navmesh is ready (39561 areas) and applied now. It was saved to maps/gm_construct.nav, so it will run faster after the next map change.")
+				expect(NPG.EndText({ok = true, areas = 39561, saved = "saved", map = "gm_construct"})).to.equal("The navmesh is ready (39561 areas) and applied now. It was saved to maps/gm_construct.nav.")
 				expect(NPG.EndText({ok = true, areas = 5, saved = "off", map = "gm_construct"})).to.equal("The navmesh is ready (5 areas) and applied now. It was not saved.")
 				expect(NPG.EndText({ok = true, areas = 5, saved = "failed", map = "gm_construct"})).to.equal("The navmesh is ready (5 areas) and applied now. Saving it to maps/gm_construct.nav failed, so it is not saved.")
 				expect(NPG.EndText({ok = true, areas = 1, saved = "off"})).to.equal("The navmesh is ready (1 area) and applied now. It was not saved.")

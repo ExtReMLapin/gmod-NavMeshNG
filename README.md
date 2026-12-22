@@ -9,7 +9,7 @@ A Garry's Mod map without a `.nav` file has no navigation: NextBots and bots can
 What goes wrong with the engine's generator:
 
 - **One seed.** It starts from the first `info_player_start` only, and refuses to run on a map that has none. Other spawns, and everything the first spawn cannot reach, are ignored.
-- **Areas narrower than the body.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls, narrower than a 26 u player. On `gm_construct`, 744 of 2 150 regenerated areas are such slivers, 142 links fail a body sweep, and 25 % of random paths have a bad leg.
+- **Narrow areas that nothing tells apart.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls. A small NextBot can use them, but a player-sized body (26 u) is sent through them too, and nothing in the mesh says that it does not fit. On `gm_construct`, 744 of 2 150 regenerated areas are such strips, 142 links fail a 26 u body sweep, and 25 % of random paths have a bad leg for that body. NavMeshNG makes the other choice: its meshes are for a 26 u body, so passages that only a smaller NPC could take are left out.
 - **Paths on the edge.** The engine's path puts a waypoint ON an area edge, so a body grazes the wall.
 - **The sky test.** It reads a stale trace result (present in the shipped binaries; no symptom was measured on `gm_construct`).
 - **Assumed links.** Between nodes less than 50 u apart in height, the way back is assumed walkable with no trace (read in the source, not verified at runtime).
@@ -29,14 +29,18 @@ No menu, no window. Players see one progress bar at the top of the screen while 
 
 Put this folder in `garrysmod/addons/`. The work is server-side; clients only receive the progress bar and the optional viewer.
 
-## What happens at map start (15 s after the map loads)
+## What happens at map start
 
-| The map has... | Result |
-|---|---|
-| no navmesh | one is generated, then saved to `maps/<map>.nav` |
-| a navmesh that is ours | kept |
-| a navmesh file in `garrysmod/maps` that is not ours | replaced and saved (the old file is copied to `data/navmeshng_navbackup/` first) |
-| a navmesh that comes from an addon or a `.gma` | kept. With `navmeshng_navboot_force 1` a new mesh is built **in memory only**: never saved, rebuilt at each map load |
+One question, asked in the first frame of the map: **is `garrysmod/maps/<map>.nav` one of our meshes, made on this version of the map?**
+
+- **Yes**: nothing to do.
+- **No**: a mesh is generated and saved there. "No" covers a map with no navmesh, a navmesh that is not ours (a file, a folder in `addons/`, a Workshop `.gma`), and a map that was updated since we saved its mesh. The file or the addon's navmesh it replaces is copied to `data/navmeshng_navbackup/` first.
+
+How it knows: each save records the SHA-256 of the `.nav` and a hash of the map's geometry in `data/navmeshng_navbackup/`. A mesh saved by a version of this addon that did not record the map is kept.
+
+Why it holds: the engine reads `garrysmod/maps` before the addons and the `.gma` files (measured on a dedicated server and in the game), so our file is the one loaded next time.
+
+The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)): a mesh made from Lua on a map that had none is slow to query. And loading a finished mesh back freezes the server for a time that grows with the square of its areas ([issue 7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)). So, just before it creates the areas, NavMeshNG saves and loads a tiny `.nav` (two areas, at the corners of the mesh to come): the engine sizes its grid for the new mesh in about 2 ms, whatever its size (`navmesh.GetNavArea` 5.1 -> 0.16 us on 2 610 areas). The final mesh then replaces that file.
 
 ## Commands (server console)
 
@@ -48,11 +52,10 @@ Put this folder in `garrysmod/addons/`. The work is server-side; clients only re
 |---|---|---|
 | `navmeshng_navboot` | 1 | the map-start flow above; 0 = off |
 | `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
-| `navmeshng_navboot_force` | 0 | replace a mesh that an addon provides, in memory only |
 | `navmeshng_navboot_progress` | 1 | the progress bar for every player |
 | `navmeshng_navboot_server_only` | 1 | the commands work from the server console only |
 
-58 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+56 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
 
 ## Seeing the navmesh
 
@@ -92,7 +95,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 474 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 475 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License
