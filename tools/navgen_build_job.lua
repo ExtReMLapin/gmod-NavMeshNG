@@ -154,7 +154,7 @@ if A.drops then -- one-way drop links from a ledge to a floor 40 to 200 u lower 
 end
 
 -- ng5 item 3: args.jumps = true adds the jump links (climbs up to 54 u, gaps up to 150 u, NG.JumpLinks) and the short falls back; args.ladders = true adds the ladder-end links of the map's
--- func_useableladder entities (NG.LadderLinks; sv_ladder.lua reads the entities). Counts, seconds and traces are reported; the kinds are counted once per directed link.
+-- func_useableladder entities and ladder brushes (NG.LadderLinks; sv_navladder.lua finds them). Counts, seconds and traces are reported; the kinds are counted once per directed link.
 if A.jumps then
 	local tj, tr0 = SysTime(), W.traces
 	local nj = NG.JumpLinks(W, G, R, L, {jumpMax = A.jumpMax, reach = A.reach})

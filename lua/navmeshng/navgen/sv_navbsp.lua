@@ -10,6 +10,8 @@
 --   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
 --   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
+--   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
+--   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
 
 NavMeshNG = NavMeshNG or {}
@@ -79,12 +81,20 @@ local function lumpOf(read, header, n)
 	return NB.Lzma(s)
 end
 
--- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
-function NB.Parse(read, opt)
-	local yield = opt and opt.yield
+local function headerOf(read)
 	local header = read(0, 8 + 64 * 16 + 4)
 
 	if not header or #header < 8 + 64 * 16 or sub(header, 1, 4) ~= "VBSP" then return nil, "not a Source BSP (no VBSP header)" end
+
+	return header
+end
+
+-- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
+function NB.Parse(read, opt)
+	local yield = opt and opt.yield
+	local header, whyNot = headerOf(read)
+
+	if not header then return nil, whyNot end
 
 	local bsp = {version = i32(header, 5)}
 	local L = NB.LUMP
@@ -296,20 +306,71 @@ function NB.FloorPoints(bsp, opt)
 	return pts, st
 end
 
--- The loaded map's floor points (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon). opt as FloorPoints, plus opt.yield.
-function NB.MapPoints(opt)
-	local t0 = SysTime()
+-- The ladder brushes: func_ladder and the invisible-ladder texture leave no entity in a compiled map, only a brush with CONTENTS_LADDER. The box comes from the axial planes, which the compiler gives every
+-- brush (its own, or bevels).
+function NB.LadderBoxes(read, opt)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local yield = opt and opt.yield
+	local brushes, sides, planes = lumpOf(read, header, 18), lumpOf(read, header, 19), lumpOf(read, header, NB.LUMP.PLANES)
+
+	if not (brushes and sides and planes) then return nil, "a brush lump could not be read (or decompressed)" end
+
+	local boxes = {}
+
+	for k = 0, floor(#brushes / 12) - 1 do
+		local o = k * 12 + 1
+
+		if band(i32(brushes, o + 8), CONTENTS_LADDER) ~= 0 then
+			local first, count = i32(brushes, o), i32(brushes, o + 4)
+			local b = {}
+
+			for s = first, first + count - 1 do
+				local p = u16(sides, s * 8 + 1) * 20 + 1
+
+				for axis = 0, 2 do
+					local n = f32(planes, p + axis * 4)
+
+					if n > 0.999 then b[axis + 4] = f32(planes, p + 12) elseif n < -0.999 then b[axis + 1] = -f32(planes, p + 12) end
+				end
+			end
+
+			if b[1] and b[2] and b[3] and b[4] and b[5] and b[6] then boxes[#boxes + 1] = b end
+		end
+
+		if yield and k % 2048 == 0 then yield() end
+	end
+
+	return boxes
+end
+
+-- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)
+local function withMap(fn, opt)
 	local f = file.Open("maps/" .. game.GetMap() .. ".bsp", "rb", "GAME")
 
 	if not f then return nil, "maps/" .. game.GetMap() .. ".bsp could not be opened" end
 
-	local bsp, why = NB.Parse(function(ofs, len)
+	local res, why = fn(function(ofs, len)
 		f:Seek(ofs)
 
 		return f:Read(len)
 	end, opt)
 
 	f:Close()
+
+	return res, why
+end
+
+function NB.MapLadders(opt)
+	return withMap(NB.LadderBoxes, opt)
+end
+
+-- The loaded map's floor points. opt as FloorPoints, plus opt.yield.
+function NB.MapPoints(opt)
+	local t0 = SysTime()
+	local bsp, why = withMap(NB.Parse, opt)
 
 	if not bsp then return nil, why end
 

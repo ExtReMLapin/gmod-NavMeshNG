@@ -2302,9 +2302,9 @@ function NG.JumpLinks(W, G, R, L, opt)
 	return n
 end
 
--- ng5 item 3 LADDER LINKS: the map's ladders (func_useableladder with their info_ladder_dismount, read like soldier/sv_ladder.lua does) as links between the rectangle at the foot and
+-- ng5 item 3 LADDER LINKS: the map's ladders (sv_navladder.lua: NL.Find) as links between the rectangle at the foot and
 -- the one at the top, both ways, kind "ladder" (L.ladder[a][b]); NG.Connectivity and NG.Keep count them, NG.ToNavMesh connects them in the engine only with opt.ladders (the engine's own
--- ladder object is what its path follower climbs: sv_ladder.lua makes it). ladders = {{bottom = {x, y, z}, top = {x, y, z}}, ...}: floor points (the foot of the ladder, the landing at its
+-- ladder object is what a path climbs: NL.Make makes it). ladders = {{bottom = {x, y, z}, top = {x, y, z}}, ...}: floor points (the foot of the ladder, the landing at its
 -- top). A point is snapped to the nearest cell within two cells (a ladder lies on a wall, its foot is not on a cell centre) and 30 u of height. Returns the number of directed links
 -- and {placed, missing (an end with no cell), same (both ends in one rectangle)}.
 function NG.LadderLinks(G, R, L, ladders, opt)
@@ -2355,41 +2355,9 @@ function NG.LadderLinks(G, R, L, ladders, opt)
 	return n, st
 end
 
--- The ladders of the loaded map as foot and landing floor points (engine boundary: func_useableladder, info_ladder_dismount; sv_ladder.lua's FromEntity and FindLanding do the reading, so
--- the generator and the soldier agree on where a ladder lands). Returns the list for NG.LadderLinks and {entities, usable}.
+-- The ladders of the loaded map for NG.LadderLinks (the build job; the product path reads them in NP.Generate). Returns the list and the counts of NL.Find.
 function NG.GatherLadders()
-	local Lad = NavMeshNG.Bridge.LadderEnds()
-	local list, st = {}, {entities = 0, usable = 0}
-
-	if not (Lad and Lad.FromEntity and Lad.FindLanding) then return list, st end
-
-	local tr, out = {mask = MASK_SOLID_BRUSHONLY}, {}
-
-	tr.output = out
-
-	local function floorAt(v)
-		tr.start, tr.endpos = v + Vector(0, 0, 24), v - Vector(0, 0, 80)
-		util.TraceLine(tr)
-
-		return out.Hit and not out.StartSolid and out.HitPos.z or nil
-	end
-
-	for _, ent in ipairs(ents.FindByClass("func_useableladder")) do
-		st.entities = st.entities + 1
-
-		local info = Lad.FromEntity(ent)
-		local landing = info and Lad.FindLanding(info)
-		local foot = info and (floorAt(info.bottomLine + info.normal * 40) or floorAt(info.bottomLine + info.normal * 20))
-
-		if info and landing and foot then
-			local b = info.bottomLine + info.normal * 30
-
-			list[#list + 1] = {bottom = {b.x, b.y, foot}, top = {landing.x, landing.y, landing.z}}
-			st.usable = st.usable + 1
-		end
-	end
-
-	return list, st
+	return NavMeshNG.Require("NavLadder").Find(NG.TraceWorld())
 end
 
 -- Which rectangles to keep: the connected groups of rectangles (by the links) with fewer than `minCells` cells (default 16: about 52 x 52 u of floor) are
@@ -3275,6 +3243,11 @@ function NG.ClearMesh(opt)
 			end
 
 			if a.IsValid == nil or a:IsValid() then
+				-- the engine keeps a ladder whose areas are gone, and would save it with the new mesh
+				for _, l in ipairs(a.GetLadders and a:GetLadders() or {}) do
+					if l:IsValid() then l:Remove() end
+				end
+
 				a:Remove()
 				n = n + 1
 			end

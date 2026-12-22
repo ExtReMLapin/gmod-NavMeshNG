@@ -249,6 +249,19 @@ function NP.PlanMesh(W, spec, opt)
 		gopt.yield = nil
 	end
 
+	-- the two ends of every ladder of the map (sv_navladder.lua), as extra seeds: a roof or a shaft no other seed reaches gets its areas (seed[5]: not in the memory estimate)
+	if spec.ladders and #spec.ladders > 0 then
+		local all = {}
+
+		for i = 1, #seeds do all[i] = seeds[i] end
+
+		for _, l in ipairs(spec.ladders) do
+			for _, p in ipairs({l.bottom, l.top}) do all[#all + 1] = {p[1], p[2], p[3], false, true} end
+		end
+
+		seeds = all
+	end
+
 	if #seeds == 0 then
 		return nil, "no walkable seed: no spawn, no ground node and no floor under the lattice fits a soldier"
 	end
@@ -383,6 +396,14 @@ function NP.PlanMesh(W, spec, opt)
 		extra = {drops = NG.DropLinks(W, G, R, L, {yield = phased("jumps")}), jumps = NG.JumpLinks(W, G, R, L, {yield = phased("jumps")})}
 	end
 
+	-- what only a ladder reaches is kept (NG.Keep, NG.DropSlivers and NG.Connectivity read L.ladder)
+	local ladders
+
+	if spec.ladders and #spec.ladders > 0 then
+		local _, ls = NG.LadderLinks(G, R, L, spec.ladders)
+		ladders = ls
+	end
+
 	if tick then tick(0, 1, "keep") end
 	local keep, dropped, rescued = NG.Keep(G, R, L, {seeds = seeds, yield = phased("keep")})
 	local kept = 0
@@ -437,7 +458,7 @@ function NP.PlanMesh(W, spec, opt)
 	end
 
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
-		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
+		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
 			quality = quality, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
 		diag = diag, cap = cap}
 end
@@ -710,6 +731,34 @@ local function hidingPass(opts, r)
 	end
 end
 
+-- what the generator's body traces see. NM-15: navmeshng_navgen_entities (opts.entities overrides): what they see besides the world (NG.TraceWorld opt.entities); NAV-CROUCHGATE: navmeshng_navgen_headroom
+local function traceWorld(opts)
+	local entities = opts.entities
+	if entities == nil then entities = NavMeshNG.Cvar("navmeshng_navgen_entities") end
+
+	return loadNG().TraceWorld({entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom)})
+end
+
+-- The nav ladders of the map (navmeshng_navgen_ladders, sv_navladder.lua) on the areas in memory, then those of the replaced mesh that are not among them (sv_navcarry.lua), in the frames of the
+-- generation. `list` = NL.Find's answer. Fills r.ladders and r.carry.ladders.
+local function ladderPass(r, list, found, yield)
+	local NL = NavMeshNG.Require("NavLadder")
+	local t0 = SysTime()
+	local st = NL.Make(list, {yield = yield})
+	local have = {}
+
+	for i, l in ipairs(st.ladders) do have[i] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal()} end
+
+	r.ladders = {found = found.usable + found.refused, entities = found.entities, brushes = found.brushes, refused = found.refused, why = found.why, made = st.made, unjoined = st.unjoined, oneWay = st.oneWay}
+
+	if r.carrySnap then
+		r.carry.ladders = NavMeshNG.Require("NavCarry").GiveLadders(r.carrySnap, {have = have, yield = yield})
+		r.carrySnap = nil
+	end
+
+	r.ladders.ms = math.floor((SysTime() - t0) * 1000 + 0.5)
+end
+
 -- Builds the mesh in memory. opts: cell, cap, tick(head, count, phase), replace (empty the loaded mesh first: the caller says so, never the default), world/spec
 -- (tests), noAin, spacing. Returns {areas, created, failed, cells, rects, kept, seconds, ...} or nil and the reason.
 function NP.Generate(opts)
@@ -724,10 +773,7 @@ function NP.Generate(opts)
 		return nil, "the map already has " .. navmesh.GetNavAreaCount() .. " walking areas in memory"
 	end
 
-	-- NM-15: navmeshng_navgen_entities (opts.entities overrides): what the generator's body traces see besides the world (NG.TraceWorld opt.entities)
-	local entities = opts.entities
-	if entities == nil then entities = NavMeshNG.Cvar("navmeshng_navgen_entities") end
-	local W = opts.world or NG.TraceWorld({entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom)}) -- NAV-CROUCHGATE: navmeshng_navgen_headroom
+	local W = opts.world or traceWorld(opts)
 	local before = navmesh.GetNavAreaCount()
 	-- O3: the generator's options of the product path: E7 links (navmeshng_fallback_generate_links), E8 attributes (navmeshng_navgen_attributes), the decomposition (NG.DEFAULTS.decomp)
 	local links = opts.links
@@ -739,6 +785,12 @@ function NP.Generate(opts)
 	local spec = opts.spec or NP.CollectSpec(opts)
 	if spec.doors == nil and not opts.world then spec.doors = NP.DoorBoxes() end -- NM-16: seed=mesh gives its own spec
 	if spec.exclude == nil and spec.skyboxWhy == nil and not opts.world then spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, NP.SpawnPoints()) end -- NAVSKY1: seed=mesh gives its own spec: the centres of a loaded mesh that holds the toy are not seeds either
+	local ladderStats
+
+	if not opts.world and NavMeshNG.Require("NavLadder").Wanted() then
+		spec.ladders, ladderStats = NavMeshNG.Require("NavLadder").Find(W, {yield = opts.tick and function() opts.tick(0, 1, "sampling") end})
+	end
+
 	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links, keepDiag = keepDiag}))
 
 	if not plan then
@@ -764,7 +816,7 @@ function NP.Generate(opts)
 
 	if carrySnap then
 		r.carry = NC.GiveAreas(carrySnap, navmesh.GetAllNavAreas())
-		r.carrySnap = carrySnap -- the ladders are given back in NP.finish, after the soldier's ladder pass (no ladder made twice)
+		r.carrySnap = carrySnap -- the ladders are given back in ladderPass, after ours (no ladder made twice); in NP.finish when navmeshng_navgen_ladders is 0
 	end
 
 	r.created, r.failed, r.attr, r.hidespots = stats.created, stats.failed, stats.attr, stats.hidespots
@@ -773,6 +825,8 @@ function NP.Generate(opts)
 	r.areasBefore = before
 	r.areas = navmesh.GetNavAreaCount()
 	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end) -- O3: the count hands the frame back too
+
+	if ladderStats then ladderPass(r, spec.ladders, ladderStats, opts.tick and function() opts.tick(1, 1, "areas") end) end
 
 	-- NAVREVIEW1-c: the staircases (flat tread per step) get STAIRS, in the same frames (opts.tick yields when the budget is spent)
 	if attrs and NavMeshNG.Cvar("navmeshng_navgen_stairs_flights") == 1 then
@@ -898,6 +952,12 @@ function NP.GenerateFromCache(opts, snap)
 	r.areasBefore = before
 	r.areas = navmesh.GetNavAreaCount()
 	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), tick and function() tick(1, 1, "areas") end)
+
+	-- the file keeps no ladder: they are read from the map again (a few traces each)
+	if NavMeshNG.Require("NavLadder").Wanted() then
+		local list, found = NavMeshNG.Require("NavLadder").Find(traceWorld(opts), {yield = tick and function() tick(1, 1, "areas") end})
+		ladderPass(r, list, found, tick and function() tick(1, 1, "areas") end)
+	end
 
 	hidingPass(opts, r)
 	r.seconds = SysTime() - t0
@@ -1091,9 +1151,11 @@ local function finish(res, why)
 		NF.builtFor = game.GetMap()
 		NF.lastBuild = {areas = res.areas, source = "generator", seconds = res.seconds}
 
-		-- the ladders of the map (func_useableladder), as the node-graph fallback does. O3: measured, this ONE call froze the game 7 s after a build of 39 561 areas
+		-- the ladders of the map are made already (ladderPass, navmeshng_navgen_ladders). With that switch at 0: the soldier's own pass, when he is there. O3: measured, this ONE call froze the game 7 s after a build of 39 561 areas
 		-- (gm_construct, world seeds, 26 u: the join of a lone ladder end looks at every area); it runs only up to NP.LADDERS_MAX areas (the report says when it did not)
-		if NavMeshNG.Bridge.CanBuildLadders() then
+		if NavMeshNG.Require("NavLadder").Wanted() then
+			NF.lastBuild.ladders = res.ladders and res.ladders.made or 0
+		elseif NavMeshNG.Bridge.CanBuildLadders() then
 			-- NAVREVIEW1-b: with the soldier's slice (gsol_ladders_slice_ms > 0, default) the joins run a little per frame, so the area cap is lifted; 0 = the cap as before
 			if NavMeshNG.Bridge.LadderSliceMs() > 0 or (res.areas or 0) <= NP.LADDERS_MAX then
 				local t0 = SysTime()
@@ -1440,7 +1502,7 @@ end
 -- (it is then built and written again): another .bsp, another generator version, other options, a file cut short or edited. Never maps/.
 
 NP.CACHE_FORMAT = 2 -- 2 (NAVSPEED4): the corners keep the engine's float (nine digits, not one decimal), the climb links and the time of the build are in the file
-NP.GEN_VERSION = 12 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12)
+NP.GEN_VERSION = 13 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13)
 
 NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 
@@ -1466,7 +1528,7 @@ function NP.CacheSig(opt)
 		-- NAVSPEED4: the options that change the mesh and had no letter in nm16 (a cache is read by `generate replace` now, so none may be missing): what the body traces see (entities), the BSP floor seeds,
 		-- the open sides that reach the last body position, the nudge through narrow doors, the step sweep, the stair flights
 		opts = opt.opts or ("e" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_entities")) .. "b" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds")) .. "r" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_edge_reach")) .. "n" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_nudge"))
-			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights"))),
+			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders"))),
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
 		-- NM-16: the wall rows, the flat merge and the touch links change the mesh: three digits 0 / 1
@@ -1678,7 +1740,12 @@ function NP.LoadCache(sig)
 		return nil, why
 	end
 
-	return NP.ApplySnapshot(snap)
+	local n = NP.ApplySnapshot(snap)
+	local NL = NavMeshNG.Require("NavLadder")
+
+	if NL.Wanted() then NL.Make((NL.Find(traceWorld({})))) end -- the file keeps no ladder
+
+	return n
 end
 
 -- Writes the areas in memory to data/navmeshng_nav/<map>.json; an earlier file of the map is kept as <map>_old.json. Returns the path and the number of areas.
@@ -1830,6 +1897,11 @@ function NP.RunCommand(ply, args)
 		if res.carry then
 			local l = res.carry.ladders or {}
 			say(ply, string.format("carried over from the replaced mesh (navmeshng_navgen_carry): %d areas got a place name, %d a mapper's mark, %d ladders re-made (%d already there)", res.carry.places or 0, res.carry.marks or 0, l.made or 0, l.skipped or 0))
+		end
+
+		if res.ladders then
+			local l = res.ladders
+			say(ply, string.format("ladders of the map (navmeshng_navgen_ladders): %d found (%d entities, %d brushes), %d made and joined at both ends, %d with no usable end, %d with no area at an end", l.found, l.entities, l.brushes, l.made, l.refused, l.unjoined))
 		end
 
 		if res.hiding then

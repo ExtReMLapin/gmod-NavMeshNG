@@ -23,6 +23,8 @@ It builds the mesh from the map's real floor, for a 26 x 26 x 72 u body, and sav
 
 It does not claim to be free of bugs. Not everything is settled: whether the engine's jump-area removal bridges gaps with no trace is still open, and the assumed reverse links were read in the source but not verified at runtime.
 
+It also makes the nav ladders (`CNavLadder`), from the `func_useableladder` entities of the map and from its ladder brushes (`func_ladder`, read in the BSP). Each one is joined both ways to the area at its foot and to the area at its top, and a floor that only a ladder reaches stays in the mesh. A ladder with no usable floor or no area at one end is left out (a pool ladder whose foot is in deep water, for example). Two things to know when you write a NextBot: `PathFollower:Compute` with no cost function crosses no ladder at all, the engine's own included, so give it one that accepts them (the example of the wiki does); and the climb itself is up to the bot's code. A mesh this addon saved before it made ladders is kept as it is: `navmeshng_nav_prepare generate replace`, then `navmeshng_nav_save confirm`, makes it again with them.
+
 No menu, no window. Players see one progress bar at the top of the screen while it builds, and one chat line at the end.
 
 ## Install
@@ -54,8 +56,9 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
 | `navmeshng_navboot_progress` | 1 | the progress bar for every player |
 | `navmeshng_navboot_server_only` | 1 | the commands work from the server console only |
+| `navmeshng_navgen_ladders` | 1 | the nav ladders of the map; 0 = this addon makes none |
 
-56 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+57 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
 
 ## Seeing the navmesh
 
@@ -95,7 +98,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 477 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 494 pass, 17 are skipped because they need another addon. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

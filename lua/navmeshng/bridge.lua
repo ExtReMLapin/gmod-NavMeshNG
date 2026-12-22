@@ -18,6 +18,7 @@
 --   B.CanBuildLadders() -> bool            the soldier has a ladder pass and its setting asks for it (the end of a build tests this first)
 --   B.BuildLadders() -> ok, n | nil        the ladder links of the loaded map, when the soldier's setting asks for them
 --   B.LadderEnds() -> Ladder | nil         the soldier's ladder reader (FromEntity, FindLanding)
+--   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
 --   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "fixed" for a door, a pane, a func_wall...
 --   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier
 --   B.PropFixed(ent) -> bool               a solid prop nobody moves
@@ -143,7 +144,7 @@ function B.ForgetPlaces()
 	if memory and memory.Reset then memory.Reset() end
 end
 
--- the soldier has a ladder pass AND its setting asks for it (gsol_ladders 1): the question the end of a build asks before it spends time on the ladders
+-- the soldier has a ladder pass AND its setting asks for it (gsol_ladders 1). It runs at the end of a build only when this addon makes no ladder itself (navmeshng_navgen_ladders 0): both would make each ladder twice
 function B.CanBuildLadders()
 	local ladder = module("Ladder")
 
@@ -170,6 +171,12 @@ function B.LadderEnds()
 	if ladder and ladder.FromEntity and ladder.FindLanding then return ladder end
 
 	return nil
+end
+
+function B.LadderLanding(id, pos)
+	local ladder = module("Ladder")
+
+	if ladder and ladder.landing then ladder.landing[id] = pos end
 end
 
 function B.ObstacleKind(ent)
