@@ -27,7 +27,7 @@ No menu, no window. Players see one progress bar at the top of the screen while 
 
 ## Install
 
-Put this folder in `garrysmod/addons/`. The work is server-side; clients only receive the progress bar and the optional viewer.
+Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860888613), or put this folder in `garrysmod/addons/`. The work is server-side; clients only receive the progress bar and the optional viewer.
 
 ## What happens at map start
 
