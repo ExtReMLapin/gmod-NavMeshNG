@@ -332,12 +332,12 @@ return ({
 			func = function()
 				NB.ranFor = nil
 				NB.Schedule()
-				expect(hook.GetTable().Think.navmeshng_navboot_start).to.exist()
+				expect(timer.Exists("navmeshng_navboot_start")).to.beTrue()
 				setCvar("navmeshng_navboot", 0)
-				local plan = NB.Run() -- what the hook calls
+				local plan = NB.Run() -- what the timer calls
 				expect(plan.act).to.equal("off")
 				expect(NB.ranFor).to.equal(nil)
-				hook.Remove("Think", "navmeshng_navboot_start")
+				timer.Remove("navmeshng_navboot_start")
 			end
 		},
 		{
@@ -945,7 +945,7 @@ return ({
 			end
 		},
 		{
-			name = "Schedule: the boot check runs in the first Think after the map's start (the engine's mesh is complete there, measured up to 114 923 areas) and the hook removes itself, also when the check raises an error; no timer",
+			name = "Schedule: the boot check runs at the first tick after the map's start (the engine's mesh is complete there, measured up to 114 923 areas) and its timer removes itself, also when the check raises an error; no Think hook",
 			func = function()
 				local realRun, realReport, runs, reports = NB.Run, NavMeshNG.Fault.Report, 0, 0
 				NavMeshNG.Fault.Report = function() reports = reports + 1 end -- the error of this test is on purpose: counted, not printed
@@ -958,14 +958,13 @@ return ({
 						if breaks then error("boom") end
 					end
 
-					NB.Schedule()
-					expect(timer.Exists("navmeshng_navboot_start")).to.beFalse()
+					local fn = NB.Schedule()
+					expect(timer.Exists("navmeshng_navboot_start")).to.beTrue()
+					expect((hook.GetTable().Think or {}).navmeshng_navboot_start).to.beNil()
 					expect(runs).to.equal(0) -- armed, not run: the areas are not there yet at InitPostEntity
-					local fn = hook.GetTable().Think.navmeshng_navboot_start
-					expect(fn).to.exist()
 					pcall(fn)
 					expect(runs).to.equal(1)
-					expect(hook.GetTable().Think.navmeshng_navboot_start).to.beNil()
+					expect(timer.Exists("navmeshng_navboot_start")).to.beFalse()
 				end
 
 				NB.Run, NavMeshNG.Fault.Report = realRun, realReport

@@ -7,7 +7,7 @@
 --   NB.Release() / NB.ServerOnly() / NB.ProgressForAll()    the three rules: plain 0/1 convars, read at each use (nothing of the soldier addon: navmeshng is a requirement of it, the behaviour is the same with or without it)
 --   NB.Plan(input) -> {act, why, install, generate, save, fallback}     PURE. act: off | done | busy | keep | install | generate
 --   NB.Run(W) -> plan                         the boot flow over a world seam W (NB.RealWorld() on the server): once per map, one console line with the verdict, then the plan is carried out
---   NB.Schedule()                             arms the run (the first Think after the map's start, a hook that removes itself; called by NavMeshNG.MapReady at the load)
+--   NB.Schedule()                             arms the run (the first tick after the map's start, a timer that removes itself; called by NavMeshNG.MapReady at the load)
 --   NB.Working() -> bool                      a run is building, saving or reloading the mesh (from the decision to the end message): the other passes of the map's start leave the mesh alone
 --   NB.SaveMesh(NSW) -> ok, result | false, why    the existing writer of sv_navsave.lua (backup first, verified, then navmesh.Save, read back) over its own world seam NSW
 --   NB.PutStairs(data, areas, yield) -> n     the STAIRS marks of the file on the areas the engine loaded from it (the engine drops those it does not find itself)
@@ -18,7 +18,7 @@
 -- Yes (ours_saved, ours_shipped): nothing to do. No (none, foreign, stale_map): the mesh is built and saved there, wherever the present one comes from (a file, a folder addon, a Workshop .gma).
 -- It stays ours at the next load: the engine reads garrysmod/maps BEFORE the addons and the .gma files (measured 2026-12-22, dedicated server and game: docs/RELEASE_MVP.md, "Who wins").
 --
--- THE ORDER OF EVENTS: the map starts -> the first Think (the mesh of the engine is complete there, whatever its source and size: measured up to 114 923 areas; at InitPostEntity it has 0 areas) -> NB.Run: one console line with the verdict -> keep, or: (a) the addon ships a maps/<map>.nav for this map that the manifest vouches for (the file's SHA-256 and
+-- THE ORDER OF EVENTS: the map starts -> the first tick (the mesh of the engine is complete there, whatever its source and size: measured up to 114 923 areas; at InitPostEntity it has 0 areas) -> NB.Run: one console line with the verdict -> keep, or: (a) the addon ships a maps/<map>.nav for this map that the manifest vouches for (the file's SHA-256 and
 -- the hash of the map both match): it is REBUILT in memory from its bytes (Lua cannot copy bytes into garrysmod/maps: only navmesh.Save() writes there) and saved; nothing is generated. When the rebuild fails, or when it
 -- was installed on an earlier boot and is not the file of garrysmod/maps, (b). (b) the generation of the product (fine grid, the cache of the mesh when its signature fits, the 26 u grid when the cap refuses the fine
 -- one), with progress for every player. Then the passes that still run are waited for, the mesh is saved (navmeshng_navboot_save), and the end message is sent.
@@ -28,7 +28,7 @@
 -- The verdict carries `gma`, the judge of the GMA scan (sv_navgma.lua, navmeshng_navgen_gma_scan): it names the addon that ships a nav in the console line, it decides nothing. Our own addon's nav is read inside our GMA by
 -- NB.ShippedFromScan when the GAME path shows another file.
 --
--- No permanent hook: the run is armed by a Think hook that removes itself at its first call, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
+-- No permanent hook: the run is armed by a timer that removes itself at its first call, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
 -- Research read: (all of it), lua/navmeshng/sv_navsnap.lua, sv_navsave.lua, sv_navprep.lua (NP.Start, NP.StartFallback, NP.CacheAllowed), navmeshng/core.lua (MapReady, SafeTimer, SliceSeconds).
 
 NavMeshNG = NavMeshNG or {}
@@ -185,6 +185,7 @@ end
 
 local function announce(W, info)
 	working = false
+	NavMeshNG.Awake.Release("navmeshng_navboot")
 	W.announce(info)
 end
 
@@ -493,12 +494,17 @@ function NB.RealWorld()
 	return W
 end
 
--- armed by the map's start (NavMeshNG.MapReady): the first Think, once
+-- armed by the map's start (NavMeshNG.MapReady): the first tick, once. The server is held awake from here to the announce of the run (NavMeshNG.Awake).
 function NB.Schedule()
-	NavMeshNG.Fault.Hook("Think", "navmeshng_navboot_start", function()
-		hook.Remove("Think", "navmeshng_navboot_start")
+	NavMeshNG.Awake.Hold("navmeshng_navboot")
+
+	return NavMeshNG.SafeTimer("navmeshng_navboot_start", 0, 1, function()
+		timer.Remove("navmeshng_navboot_start")
+		NavMeshNG.Awake.Hold("navmeshng_navboot") -- again: after a map change the 1 read at the map's start may be the last map's, not yet put back
 		NB.WrapAll()
-		NB.Run()
+		NavMeshNG.Fault.Step("navboot", NB.Run)
+
+		if not NB.Working() then NavMeshNG.Awake.Release("navmeshng_navboot") end
 	end)
 end
 

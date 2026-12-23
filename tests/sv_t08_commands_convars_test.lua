@@ -99,9 +99,9 @@ return ({
 	afterEach = restore,
 	cases = {
 		{
-			name = "57 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
+			name = "58 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
 			func = function()
-				expect(#NavMeshNG.CONVARS).to.equal(57)
+				expect(#NavMeshNG.CONVARS).to.equal(58)
 
 				for _, c in ipairs(NavMeshNG.CONVARS) do
 					local name, cv = c[1], GetConVar(c[1])
@@ -146,7 +146,7 @@ return ({
 
 				NavMeshNG.ForgetCvar(name)
 				expect(NavMeshNG.Cvar(name)).to.beNil()
-				expect(#NavMeshNG.CONVARS).to.equal(57)
+				expect(#NavMeshNG.CONVARS).to.equal(58)
 			end
 		},
 		{

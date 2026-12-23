@@ -448,3 +448,66 @@ if SERVER then
 		end
 	end
 end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The work spread over frames, and the server that has to stay awake for it
+--   NavMeshNG.EveryTick(id, fn) / StopTick(id)   fn at every tick, from a timer: hook.Call stops at the first Think hook of ANY addon that returns a value
+--   NavMeshNG.Awake.Hold(id) / Release(id)       a dedicated server with no player hibernates (sv_hibernate_think 0, the engine's default): one Think after the map's
+--                                                start, then no Think and no timer. While something holds it the convar is 1; only a 0 is changed, and it is put back.
+
+if SERVER then
+	local A = G.Awake or {}
+	G.Awake = A
+	A.holds = A.holds or {}
+	A.RELEASE = 1 -- s: the next job may start just after the last one ended
+
+	A.World = A.World or {
+		dedicated = game.IsDedicated,
+		get = function() return GetConVar("sv_hibernate_think"):GetInt() end,
+		set = function(v) RunConsoleCommand("sv_hibernate_think", tostring(v)) end,
+		tick = engine.TickCount,
+		later = function(delay, fn) F.SafeTimer("navmeshng_awake_release", delay, 1, fn) end,
+		cancel = function() timer.Remove("navmeshng_awake_release") end
+	}
+
+	function A.Restore()
+		if not A.changed then return end
+
+		A.changed = false
+		A.restoredAt = A.World.tick()
+		A.World.set(0)
+	end
+
+	function A.Hold(id)
+		local W = A.World
+		A.holds[id] = true
+		W.cancel()
+
+		if A.changed or not W.dedicated() or G.Cvar("navmeshng_navprep_keep_awake") == 0 then return end
+		if W.get() ~= 0 and W.tick() ~= A.restoredAt then return end -- the admin's own 1 (a value we set is read back at the next tick only)
+
+		A.changed = true
+		W.set(1)
+	end
+
+	function A.Release(id)
+		if not A.holds[id] then return end
+
+		A.holds[id] = nil
+
+		if next(A.holds) == nil and A.changed then A.World.later(A.RELEASE, A.Restore) end
+	end
+
+	-- a map change in the middle of a job: the convar lives in the engine, not in this Lua state
+	F.Hook("ShutDown", "navmeshng_awake", A.Restore)
+
+	function G.EveryTick(id, fn)
+		A.Hold(id)
+		F.SafeTimer(id, 0, 0, fn)
+	end
+
+	function G.StopTick(id)
+		timer.Remove(id)
+		A.Release(id)
+	end
+end

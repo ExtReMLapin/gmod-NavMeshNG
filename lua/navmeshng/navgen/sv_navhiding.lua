@@ -22,7 +22,7 @@
 -- FNAVHIDE (2026-11-27): it is wired, behind `navmeshng_navgen_hiding_spots` (default 1: a demonstrated gap, our generator made 0 spots). The 5 s of work of a 39 561-area mesh are spread over
 -- frames (the budget `navmeshng_navprep_ms_per_frame`):
 --   HD.Wanted() -> bool                          the convar
---   HD.Start(areas, opts, onDone) -> true | false, why   the sliced run: a Think hook that exists only while it runs (opts.clock, opts.every, opts.reason, opts.to: tests and the command)
+--   HD.Start(areas, opts, onDone) -> true | false, why   the sliced run: a timer that exists only while it runs (opts.clock, opts.every, opts.reason, opts.to: tests and the command)
 --   HD.Step()                                    one frame of it (the hook; tests call it by hand)       HD.Busy() / HD.Status() / HD.Cancel()
 --   HD.Schedule(reason, opts) -> true | false, why   start it over the mesh in memory (every path that lays down a mesh that is not the engine's calls this; inside the
 --                                                generation job NP.Generate runs HD.Apply itself in the same coroutine and the same progress bar, phase "hiding")
@@ -183,7 +183,7 @@ function HD.Apply(areas, opts)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
--- FNAVHIDE: the sliced run. A coroutine resumed by a Think hook that exists only while it runs (no permanent Think), as the generator's own (NP.Start).
+-- FNAVHIDE: the sliced run. A coroutine resumed by a timer that exists only while it runs (NavMeshNG.EveryTick), as the generator's own (NP.Start).
 
 -- the soldiers' list of spots per area (Brain.HidingNear) is by area id and never expires: dropped whenever the mesh or its spots change
 function HD.MeshChanged()
@@ -222,7 +222,7 @@ end
 local function finish(res, why)
 	local job = running
 	running = nil
-	hook.Remove("Think", "navmeshng_navhiding_run")
+	NavMeshNG.StopTick("navmeshng_navhiding_run")
 
 	if not job then return end
 
@@ -275,7 +275,7 @@ function HD.Start(areas, opts, onDone)
 	end)
 
 	running = job
-	NavMeshNG.Fault.Hook("Think", "navmeshng_navhiding_run", HD.Step)
+	NavMeshNG.EveryTick("navmeshng_navhiding_run", HD.Step)
 
 	return true
 end

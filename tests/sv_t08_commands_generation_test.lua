@@ -244,7 +244,7 @@ return ({
 				NP.finishJob(nil, "error: made up")
 				expect(why).to.equal("error: made up")
 				expect(NP.Busy()).to.beFalse()
-				expect((hook.GetTable().Think or {})["navmeshng_navprep_run"]).to.beNil()
+				expect(timer.Exists("navmeshng_navprep_run")).to.beFalse()
 				expect((hook.GetTable().PlayerFullLoad or {})["navmeshng_navprep_late"]).to.beNil()
 				start()
 			end

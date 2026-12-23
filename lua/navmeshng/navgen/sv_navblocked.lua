@@ -5,7 +5,7 @@
 -- WHY. A mesh built in memory (NG.ToNavMesh, the snapshot / cache readers) starts with none of the engine's "blocked" marks: an area whose centre is in solid is walkable for every
 -- path until the engine's own test has run. The engine's test is the console command `nav_update_blocked` (one frame, every area: 6.6 s on a mesh of 39 561 areas, measured), so the
 -- generator only asked for it up to NG.BLOCKED_MAX (10 000) areas and a bigger mesh kept NO mark (stats.blockedSkipped): a path could cross a wall there.
--- WHAT. The same test in Lua, a few hundred areas a frame (the budget `navmeshng_navprep_ms_per_frame`, a Think hook that exists only while it runs): the hull the engine uses
+-- WHAT. The same test in Lua, a few hundred areas a frame (the budget `navmeshng_navprep_ms_per_frame`, a timer that exists only while it runs): the hull the engine uses
 -- (half width MIN(size / 2 - 5, 16) on each axis, NB.BOTTOM to NB.TOP u over the centre, calibrated on the engine's marks) is traced in place against the world and the solid entities
 -- except doors and breakables (what the engine ignores); an area it does not fit in gets `MarkAsBlocked()`, and the attribute bit NAV_MESH_NAV_BLOCKER that call also sets (the engine's own
 -- marks never carry it: FIX-4 of sv_jobutil.lua) is taken off again unless the area had it. Marks only: nothing is written to maps/.
@@ -160,7 +160,7 @@ end
 local function finish(res_, why)
 	local job = running
 	running = nil
-	hook.Remove("Think", "navmeshng_navblocked_run")
+	NavMeshNG.StopTick("navmeshng_navblocked_run")
 
 	if job and job.onDone then
 		job.onDone(res_, why)
@@ -194,7 +194,7 @@ function NB.Start(areas, opts, onDone)
 
 	running = {areas = areas, i = 1, every = math.max(1, opts.every or NB.EVERY), count = NB.State.Count(), onDone = onDone, tested = 0, marked = 0, skipped = 0, frames = 0, worstMs = 0,
 		t0 = NB.State.Clock(), reason = opts.reason}
-	NavMeshNG.Fault.Hook("Think", "navmeshng_navblocked_run", NB.Step)
+	NavMeshNG.EveryTick("navmeshng_navblocked_run", NB.Step)
 
 	return true
 end

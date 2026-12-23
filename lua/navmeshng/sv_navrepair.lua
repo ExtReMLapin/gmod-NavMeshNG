@@ -11,7 +11,7 @@
 --   - IN MEMORY ONLY: CNavArea:ConnectTo. navmesh.Save is never called, nothing is written to maps/. Every link is recorded so that navmeshng_navrepair_undo takes it back (CNavArea:Disconnect);
 --   - once per mesh: the mark is the hash of the mesh AFTER the repair (a second look at the same mesh does nothing; a mesh given back by navmesh.Reset + Load is the first state again,
 --     so it may be repaired again); never on a mesh our generator made or a backup rebuilt (NavPrep.MeshSource ~= "engine": fmesh linked those already), never while a generation runs;
---   - time-sliced like the other mesh passes: a Think hook that exists only while it runs, the budget navmeshng_navprep_ms_per_frame, every loop yields.
+--   - time-sliced like the other mesh passes: a timer that exists only while it runs, the budget navmeshng_navprep_ms_per_frame, every loop yields.
 -- Convar navmeshng_navrepair (1 = on, a bug fix; 0 = never). Console: navmeshng_navrepair_now (superadmin or console: runs it now, once per mesh), navmeshng_navrepair_undo (takes the links back).
 -- Research read: NM-16 (the lint, the generator's touch-link rule, the numbers of the three maps), sv_navpatch.lua (N-4: the addon already patches the loaded mesh
 -- in memory only: ConnectTo, jump edges, Clear), sv_navobstacle.lua (GLASS-1: what is an obstacle; the fpane refusal of areas inside a thin breakable wall).
@@ -19,7 +19,7 @@
 --   NR.Orphan(id) -> bool                                an area with no link at all that the repair could not join (sv_navbad.lua marks it)
 --   NR.Enabled() -> bool                                 NR.Plan(areas, opt) -> {links, pairs, unlinked, refused = {reason = n}}   (pure) opt.walk, opt.yield
 --   NR.Read(list, opt) -> areas, index                   the CNavAreas as lint areas (+ blocked / water)        NR.Hash(areas, yield) -> string      (pure) the mesh's mark
---   NR.Run(opt) -> res                                   the whole repair now (opt.yield: a job's job:step)     NR.Start() -> bool, why     the sliced run (a Think hook while it runs)
+--   NR.Run(opt) -> res                                   the whole repair now (opt.yield: a job's job:step)     NR.Start() -> bool, why     the sliced run (a timer while it runs)
 --   NR.Tick() / NR.Running() / NR.Reset()                NR.Undo() -> n                                         NR.Links() -> list {from, to, ...}   NR.Added() -> n   NR.Result() -> res
 --   NR.Line() -> string | nil                            "N links added by the repair" (navmeshng_nav_check_now, the Navigation window)                   NR.Summary(res) -> string
 -- Test seams: NR.State.Areas() -> list, .Source() -> "engine" | ..., .Busy() -> bool, .Walk() -> walk function, .Budget() -> seconds, .Connect(from, to), .Disconnect(from, to), .Print(line), .Cut(idFrom, idTo) -> bool (a link the sliver pass cut: navmeshng_navrepair_keep_cuts).
@@ -587,7 +587,7 @@ end
 -- sliced
 
 local function finish(res)
-	hook.Remove("Think", HOOK)
+	NavMeshNG.StopTick(HOOK)
 	run = nil
 
 	if res and not res.skipped and ((res.unlinked or 0) > 0 or (res.stairs or 0) > 0) then NR.State.Print(NR.Summary(res)) end
@@ -595,7 +595,7 @@ end
 
 function NR.Tick()
 	if not run then
-		hook.Remove("Think", HOOK)
+		NavMeshNG.StopTick(HOOK)
 
 		return
 	end
@@ -644,7 +644,7 @@ function NR.Start()
 	end
 
 	run.co = coroutine.create(function() return execute({yield = slice}) end)
-	NavMeshNG.Fault.Hook("Think", HOOK, NR.Tick)
+	NavMeshNG.EveryTick(HOOK, NR.Tick)
 
 	return true
 end
@@ -653,7 +653,7 @@ end
 local epoch = 0
 
 function NR.Reset()
-	if run then hook.Remove("Think", HOOK) end
+	if run then NavMeshNG.StopTick(HOOK) end
 
 	epoch = epoch + 1
 	run, links, count, done, result, orphans = nil, {}, 0, nil, nil, {}

@@ -729,7 +729,7 @@ end
 -- sliced
 
 local function finish(res)
-	hook.Remove("Think", HOOK)
+	NavMeshNG.StopTick(HOOK)
 	run = nil
 
 	if res and not res.skipped and (res.removed or 0) + (res.precise or 0) > 0 then NSL.State.Print(NSL.Summary(res)) end
@@ -737,7 +737,7 @@ end
 
 function NSL.Tick()
 	if not run then
-		hook.Remove("Think", HOOK)
+		NavMeshNG.StopTick(HOOK)
 
 		return
 	end
@@ -785,7 +785,7 @@ function NSL.Start()
 	end
 
 	run.co = coroutine.create(function() return execute({yield = slice}) end)
-	NavMeshNG.Fault.Hook("Think", HOOK, NSL.Tick)
+	NavMeshNG.EveryTick(HOOK, NSL.Tick)
 
 	return true
 end
@@ -793,7 +793,7 @@ end
 local epoch = 0
 
 function NSL.Reset()
-	if run then hook.Remove("Think", HOOK) end
+	if run then NavMeshNG.StopTick(HOOK) end
 
 	epoch = epoch + 1
 	run, links, marks, count, done, result, marksSig = nil, {}, {}, 0, nil, nil, nil

@@ -17,7 +17,7 @@
 --   NP.ParseArgs(args) -> {generate, save, fine, unknown}
 --   NP.PlanMesh(W, spec, opt) -> plan | nil, reason       seeds, sampling, rectangles, links, keep: pure over the world seam W (tests use a made-up one)
 --   NP.Generate(opts) -> result | nil, reason             plan + the areas in memory (navmesh.CreateNavArea), in the caller's frames (opts.tick)
---   NP.Start(opts, onDone) -> started, reason             the same, spread over frames by a Think hook that lives only while it runs
+--   NP.Start(opts, onDone) -> started, reason             the same, spread over frames by a timer that lives only while it runs
 --   NP.Snapshot() / EncodeSnapshot / DecodeSnapshot / Save() / SavePath(map)    the areas as plain data, and data/navmeshng_nav/<map>.json
 
 NavMeshNG = NavMeshNG or {}
@@ -37,6 +37,7 @@ NavMeshNG.AddCvar("navmeshng_fallback_generate_cell", "13", "Side in units of th
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cap", "0", "Most grid cells a mesh of the addon's generator may use; 0 (the default) = what the memory cap allows (10 GB on a 64-bit game, 1.5 GB on a 32-bit one; 220 bytes a cell at the peak: about 7 million cells for 1500 MB). The cells are estimated BEFORE the build: a bigger map is refused at once with the numbers instead of eating the memory")
 NavMeshNG.AddCvar("navmeshng_navprep_ms_per_frame", "8", "O3: milliseconds of work per frame of a generation of the addon's navmesh generator (navmeshng_nav_prepare generate, navmeshng_fallback_generate): every phase (sampling, rectangles, links, areas) hands the frame back after this, so the game does not freeze (1 to 100; more = faster but jerkier)")
 NavMeshNG.AddCvar("navmeshng_navprep_idle_ms_per_frame", "30", "NAVSPEED3: milliseconds of work per frame of a generation (and of the passes that follow it) while NO human player is connected (a dedicated server alone, a server with only bots): nobody feels a long frame there, and 30 ms instead of 8 made the same generation 7 to 15 % faster on a real-time server ( 6.1). With a human connected the 8 ms of navmeshng_navprep_ms_per_frame stay. The larger of the two numbers is used. 0 = off, always navmeshng_navprep_ms_per_frame (0 to 100; 0 turns it off)")
+NavMeshNG.AddCvar("navmeshng_navprep_keep_awake", "1", "1 (default) = while the addon builds or works on the mesh, a dedicated server with no player is kept awake (sv_hibernate_think 1, put back to 0 after): a hibernating server runs no Lua at all, so the build would stop until somebody joins. 0 = never touch sv_hibernate_think")
 NavMeshNG.AddCvar("navmeshng_nav_cache_generate", "1", "NAVSPEED4: 1 (default) = `navmeshng_nav_prepare generate replace` (and the Navigation window's Generate) reads the mesh it made earlier for this map from data/navmeshng_nav/<map>_cache.json instead of building it again when the file's signature fits (the same map file, generator version, grid, decomposition and every option that changes the areas): 6 s for 14 594 areas against 61 s (gm_lakeview; most of the 6 s is the engine taking the old areas away), the mesh is the same (corners, attributes, links), the hiding spots and the blocked marks are computed again as after a build; after a build the file is written (about 2.4 MB, in data/, never in maps/). Any other option, another map file or a new generator version builds it. Add the word `fresh` to build it once without the cache. 0 = never read and never written")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (navmeshng_fallback_generate, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
 NavMeshNG.AddCvar("navmeshng_navgen_attributes", "1", "O3 E8 (ON by default since 2026-12-13, owner: options are on unless there is a reason): 1 = the mesh our generator builds marks its areas STAIRS (steps, not a ramp), CLIFF (an edge over a drop of 300 u), NO_JUMP (a ceiling under 90 u) and PRECISE (a corridor the body barely fits), as the engine's generator does; they act on the soldier only with the soldier addon's nav_stairs, nav_cliff and nav_attributes settings. 0 = no attribute")
@@ -993,7 +994,7 @@ function NP.GenerateFromCache(opts, snap)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
--- Running it over frames: a coroutine resumed by a Think hook that exists only while the generation runs (no permanent Think).
+-- Running it over frames: a coroutine resumed by a timer that exists only while the generation runs (NavMeshNG.EveryTick).
 
 local running -- {co, since, cells, phase, onDone}
 
@@ -1194,7 +1195,7 @@ end
 local function finish(res, why)
 	local job = running
 	running = nil
-	hook.Remove("Think", "navmeshng_navprep_run")
+	NavMeshNG.StopTick("navmeshng_navprep_run")
 	hook.Remove("PlayerInitialSpawn", "navmeshng_navprep_late")
 	NP.lastFail = (not res) and {why = tostring(why), at = os.time(), cancelled = why == "cancelled"} or nil
 
@@ -1347,7 +1348,7 @@ function NP.Start(opts, onDone)
 		end)
 	end
 
-	NavMeshNG.Fault.Hook("Think", "navmeshng_navprep_run", function()
+	NavMeshNG.EveryTick("navmeshng_navprep_run", function()
 		local t0 = SysTime()
 		sliceEnd = t0 + NavMeshNG.SliceSeconds()
 		local ok, res, why = coroutine.resume(job.co)

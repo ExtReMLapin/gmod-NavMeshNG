@@ -167,7 +167,7 @@ return ({
 			end
 		},
 		{
-			name = "Start: the work is spread over frames by a Think hook that exists only while it runs; every frame stays inside the budget; the end reports the spots",
+			name = "Start: the work is spread over frames by a timer that exists only while it runs; every frame stays inside the budget; the end reports the spots",
 			func = function()
 				local compute = stubCompute()
 				setCvar("navmeshng_navprep_ms_per_frame", 8)
@@ -176,7 +176,7 @@ return ({
 				expect(HD.Busy()).to.beFalse()
 				expect(HD.Start(areas, {clock = fakeClock(), every = 1}, function(r) done = r end)).to.beTrue()
 				expect(HD.Busy()).to.beTrue()
-				expect(hook.GetTable()["Think"]["navmeshng_navhiding_run"]).to.exist()
+				expect(timer.Exists("navmeshng_navhiding_run")).to.beTrue()
 				expect(compute()).to.equal(0) -- nothing is done in the caller's frame
 				local frames, worst, last = 0, 0, 0
 
@@ -191,7 +191,7 @@ return ({
 				expect(worst <= 9).to.beTrue() -- 8 ms of a clock that moves 1 ms a read: about 8 areas a frame
 				expect(compute()).to.equal(60)
 				expect(HD.Busy()).to.beFalse()
-				expect(hook.GetTable()["Think"]["navmeshng_navhiding_run"]).to.beNil()
+				expect(timer.Exists("navmeshng_navhiding_run")).to.beFalse()
 				expect(done.areas).to.equal(60)
 				expect(done.spots).to.equal(60)
 				expect(done.frames).to.equal(frames)
@@ -217,7 +217,7 @@ return ({
 			end
 		},
 		{
-			name = "Start: refused while one runs; Cancel stops it and removes the hook; a mesh that changed under the run stops it with a reason, no Lua error",
+			name = "Start: refused while one runs; Cancel stops it and removes the timer; a mesh that changed under the run stops it with a reason, no Lua error",
 			func = function()
 				stubCompute()
 				local areas = fakeAreas(40)
@@ -227,7 +227,7 @@ return ({
 				expect(why).to.contain("already")
 				HD.Cancel()
 				expect(HD.Busy()).to.beFalse()
-				expect(hook.GetTable()["Think"]["navmeshng_navhiding_run"]).to.beNil()
+				expect(timer.Exists("navmeshng_navhiding_run")).to.beFalse()
 				-- the area count changed (a generation replaced the mesh): the list in hand is stale
 				local result
 				stub(navmesh, "GetNavAreaCount", function() return 40 end)

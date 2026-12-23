@@ -632,7 +632,7 @@ return ({
 			end
 		},
 		{
-			name = "NM-18 start: sliced over frames by a Think hook that exists only while it runs, the budget of navmeshng_navprep_ms_per_frame, ends with the same links as the synchronous run",
+			name = "NM-18 start: sliced over frames by a timer that exists only while it runs, the budget of navmeshng_navprep_ms_per_frame, ends with the same links as the synchronous run",
 			func = function()
 				local list, byId = rowMesh(300)
 
@@ -640,7 +640,7 @@ return ({
 				NR.State.Budget = function() return 0 end -- every yield hands the frame back
 
 				expect(NR.Start()).to.beTrue()
-				expect(hook.GetTable().Think["NavMeshNG navrepair"]).toNot.beNil()
+				expect(timer.Exists("NavMeshNG navrepair")).to.beTrue()
 				expect(NR.Running()).to.beTrue()
 
 				local ticks = 0
@@ -652,7 +652,7 @@ return ({
 
 				expect(NR.Running()).to.beFalse()
 				expect(ticks).to.beGreaterThan(5)
-				expect(hook.GetTable().Think["NavMeshNG navrepair"]).to.beNil()
+				expect(timer.Exists("NavMeshNG navrepair")).to.beFalse()
 				expect(NR.Added()).to.equal(2 * 299)
 				expect(#byId[1].connects).to.equal(1)
 			end
