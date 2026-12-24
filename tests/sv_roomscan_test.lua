@@ -1,0 +1,544 @@
+-- THE SCAN OF THE ROOMS (lua/navmeshng/sv_roomscan.lua), GLuaTest, server realm. The level is made up: boxes, and lines that meet them as the engine's do. Nothing of the loaded map is read.
+--   RoomScan.World(raw) / Leaf(rec, byId) are pure; Run(yield, progress) -> World, info; Shoot(...) -> bool
+
+local S
+local saved, level
+
+local G = 16
+local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "shotBlocks"}
+
+-- ------------------------------------------------------------------------------------------------------------------------------------
+-- The made-up level: level.boxes[i] = {x0, y0, z0, x1, y1, z1, sky, ent, crust}; crust = only the top face is there, for a line that comes from above (terrain)
+
+local function allowed(q, ent)
+	if not ent then return true end
+
+	for _, e in ipairs(q.filter or {}) do
+		if e == ent then return true end
+	end
+
+	return false
+end
+
+local function sweep(q, mins, maxs)
+	local a, b = {q.start.x, q.start.y, q.start.z}, {q.endpos.x, q.endpos.y, q.endpos.z}
+	local lo, hi = {mins.x, mins.y, mins.z}, {maxs.x, maxs.y, maxs.z}
+	local best, hit, axis, left, solid, all = 1, nil, 3, 0, false, false
+
+	for _, box in ipairs(level.boxes) do
+		if allowed(q, box.ent) and not (box.see and q.mask == MASK_BLOCKLOS) then
+			local t0, t1, k0 = -math.huge, math.huge, 3
+
+			for k = 1, 3 do
+				local d, u, v = b[k] - a[k], box[k] - hi[k], box[k + 3] - lo[k]
+
+				if d == 0 then
+					if a[k] <= u or a[k] >= v then t0 = math.huge end
+				else
+					local s, e = (u - a[k]) / d, (v - a[k]) / d
+					if s > e then s, e = e, s end
+					if s > t0 then t0, k0 = s, k end
+					t1 = math.min(t1, e)
+				end
+			end
+
+			if t0 < t1 and t1 > 0 and t0 < 1 then
+				if box.crust then
+					if k0 == 3 and t0 >= 0 and b[3] < a[3] and t0 < best then best, hit, axis = t0, box, 3 end
+				elseif t0 < 0 then
+					solid, left, all = true, math.max(left, math.min(t1, 1)), all or t1 >= 1
+				elseif t0 < best then
+					best, hit, axis = t0, box, k0
+				end
+			end
+		end
+	end
+
+	local tr = q.output or {}
+	tr.StartSolid, tr.AllSolid, tr.FractionLeftSolid = solid, all, solid and left or 0
+	tr.Hit = solid or hit ~= nil
+	tr.Fraction = solid and 0 or best
+	tr.HitSky = not solid and hit ~= nil and hit.sky == true
+	tr.HitNormal = Vector(0, 0, not solid and hit and axis == 3 and (b[3] < a[3] and 1 or -1) or 0)
+	tr.HitTexture = hit and hit.crust and "**displacement**" or "TEST"
+	tr.Contents = CONTENTS_SOLID
+	tr.Entity = hit and hit.ent
+	level.lines = level.lines + 1
+
+	return tr
+end
+
+local ZERO = Vector(0, 0, 0)
+
+local function box(x0, y0, z0, x1, y1, z1, more)
+	local b = {x0, y0, z0, x1, y1, z1}
+	for k, v in pairs(more or {}) do b[k] = v end
+	level.boxes[#level.boxes + 1] = b
+
+	return b
+end
+
+-- a closed world: a slab under it, the sky over it, four walls
+local function ground(w, h, top)
+	level.size = {w, h, top}
+	box(-32, -32, -32, w + 32, h + 32, 0)
+	box(-32, -32, top, w + 32, h + 32, top + 32, {sky = true})
+	box(-32, -32, 0, 0, h + 32, top)
+	box(w, -32, 0, w + 32, h + 32, top)
+	box(0, -32, 0, w, 0, top)
+	box(0, h, 0, w, h + 32, top)
+end
+
+-- walls 8 u thick on the inside of x0..x1, y0..y1 and a roof
+local function house(x0, y0, x1, y1, height, roofless)
+	box(x0, y0, 0, x0 + 8, y1, height)
+	box(x1 - 8, y0, 0, x1, y1, height)
+	box(x0, y0, 0, x1, y0 + 8, height)
+	box(x0, y1 - 8, 0, x1, y1, height)
+	if not roofless then box(x0, y0, height, x1, y1, height + 8) end
+end
+
+-- a hole x0..x1 in the wall on the row y (a wall 8 u thick), the wall is cut in two
+local function doorway(wall, x0, x1, top)
+	local w, h = wall[4], wall[6]
+	wall[4] = x0
+	box(x1, wall[2], wall[3], w, wall[5], h)
+	if top and top < h then box(x0, wall[2], top, x1, wall[5], h) end
+end
+
+local function area(x0, y0, x1, y1, z)
+	local a = {
+		GetCorner = function(_, i) return i == 0 and Vector(x0, y0, z) or Vector(x1, y1, z) end,
+		GetZ = function() return z end,
+	}
+	level.areas[#level.areas + 1] = a
+
+	return a
+end
+
+local function entity(class, more)
+	local id = #level.entities + 1
+	local e = {vars = {}, pos = Vector(0, 0, 0), yaw = 0, lo = Vector(0, 0, 0), hi = Vector(0, 0, 0), solid = true}
+	for k, v in pairs(more or {}) do e[k] = v end
+	e.IsValid = function() return true end
+	e.GetClass = function() return class end
+	e.EntIndex = function() return id end
+	e.MapCreationID = function() return 1000 + id end
+	e.GetPos = function() return e.pos end
+	e.GetAngles = function() return Angle(0, e.yaw, 0) end
+	e.OBBMins = function() return e.lo end
+	e.OBBMaxs = function() return e.hi end
+	e.GetParent = function() return e.parent or NULL end
+	e.GetInternalVariable = function(_, k) return e.vars[k] end
+	e.HasSpawnFlags = function() return false end
+	e.IsSolid = function() return e.solid end
+	e.Health = function() return e.health or 0 end
+	e.WorldSpaceAABB = function() return e.pos + e.lo, e.pos + e.hi end
+	level.entities[id] = e
+
+	return e
+end
+
+local function run()
+	return S.Run(function() level.rests = level.rests + 1 end)
+end
+
+-- the cell of the World over (x, y) with its floor nearest to z
+local function cell(W, x, y, z)
+	local best
+
+	for i = 1, W.n do
+		if math.abs(W.x0 + W.ix[i] * G - x) <= 8 and math.abs(W.y0 + W.iy[i] * G - y) <= 8 and math.abs(W.f[i] - (z or 0)) < 8 then best = i end
+	end
+
+	return best
+end
+
+local function linkOf(W, i, j)
+	for l = 1, W.m do
+		if W.a[l] == i and W.b[l] == j or W.a[l] == j and W.b[l] == i then return l end
+	end
+end
+
+local function count(list, want)
+	local n = 0
+	for _, v in ipairs(list) do if v == want then n = n + 1 end end
+
+	return n
+end
+
+-- ------------------------------------------------------------------------------------------------------------------------------------
+-- A raw scan drawn as text, for the pure part: one row of columns, "." = floor under a roof, "s" = under the sky; f = the floors; every link is free unless walls[i] says its bits
+
+local function drawn(text, f, walls)
+	local raw = {n = #text, m = #text - 1, x0 = 8, y0 = 8, f = {}, c = {}, pos = {}, flag = {}, link = {}}
+
+	for i = 1, #text do
+		raw.f[i], raw.c[i], raw.pos[i] = f and f[i] or 0, 200, i * 65536 + 5
+		raw.flag[i] = 4 + 8 + (text:sub(i, i) == "s" and 1 or 0)
+		if i > 1 then raw.link[i - 1] = S.Pack(i - 1, i, 0, walls and walls[i - 1] or 255) end
+	end
+
+	return raw
+end
+
+return ({
+	groupName = "RoomScan: the floors, ceilings and walls of the roofed places (server)",
+	beforeAll = function()
+		if not NavMeshNG.RoomScan then NavMeshNG.Include("navmeshng/sv_roomscan.lua") end
+		S = NavMeshNG.RoomScan
+	end,
+	beforeEach = function()
+		saved = {}
+		for _, k in ipairs(SEAMS) do saved[k] = S[k] end
+		level = {boxes = {}, areas = {}, entities = {}, lines = 0, rests = 0, size = {0, 0, 0}}
+		S.Trace = function(q) return sweep(q, ZERO, ZERO) end
+		S.Hull = function(q) return sweep(q, q.mins, q.maxs) end
+		S.InWorld = function(p) return p.x > 0 and p.y > 0 and p.z > 0 and p.x < level.size[1] and p.y < level.size[2] and p.z < level.size[3] end
+		S.Areas = function() return level.areas end
+		S.Entities = function() return level.entities end
+		S.Ladders = function() return level.ladders or {} end
+		S.Bounds = function() return Vector(-32, -32, -32), Vector(level.size[1] + 32, level.size[2] + 32, level.size[3] + 32) end
+		S.Solid = function(e) return e.fixed == true end
+	end,
+	afterEach = function()
+		for _, k in ipairs(SEAMS) do S[k] = saved[k] end
+	end,
+	cases = {
+		{
+			name = "a map without a navmesh or without a roof gives an empty World",
+			func = function()
+				ground(640, 640, 512)
+				local W, info = run()
+				expect(W.n).to.equal(0)
+				expect(W.m).to.equal(0)
+				area(0, 0, 640, 640, 0)
+				W, info = run()
+				expect(W.n).to.equal(0)
+				expect(W.m).to.equal(0)
+				expect(#W.doors).to.equal(0)
+				expect(info.columns).to.equal(0)
+			end
+		},
+		{
+			name = "a closed room: all its cells, its height, and nothing outside",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				area(270, 270, 330, 330, 0)
+				local W, info = run()
+				expect(W.n).to.equal(15 * 15) -- the columns at 264.31 .. 488.31 stand between the walls at 264 and 504
+				expect(count(W.sky, false)).to.equal(W.n)
+				expect(count(W.fill, true)).to.equal(0)
+				expect(W.f[1]).to.equal(0)
+				expect(W.c[1]).to.equal(128)
+				expect(W.m).to.equal(2 * 15 * 14)
+				expect(count(W.walk, 15)).to.equal(W.m)
+				expect(count(W.see, 15)).to.equal(W.m)
+				expect(math.abs(W.x0 - 264.31) < 0.001).to.beTrue()
+				expect(info.columns < 400).to.beTrue()
+				expect(level.rests > 200).to.beTrue()
+			end
+		},
+		{
+			name = "an open doorway: three columns of open ground, no more",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				doorway(level.boxes[9], 352, 400, 108)
+				area(270, 270, 330, 330, 0)
+				local W, info = run()
+				expect(cell(W, 376, 240) ~= nil).to.beTrue()
+				expect(W.sky[cell(W, 376, 240)]).to.beTrue()
+				expect(cell(W, 376, 212) ~= nil).to.beTrue()
+				expect(cell(W, 376, 180)).to.equal(nil)
+				expect(info.cut).to.equal(0)
+				-- the lintel stops the line 8 u under the ceiling of the room
+				expect(W.walk[linkOf(W, cell(W, 376, 248), cell(W, 376, 264))]).to.equal(7)
+				expect(W.walk[linkOf(W, cell(W, 376, 280), cell(W, 376, 264))]).to.equal(15)
+			end
+		},
+		{
+			name = "the mesh in the open air does not call the scan there",
+			func = function()
+				ground(4096, 4096, 512)
+				house(256, 256, 512, 512, 128)
+				area(0, 0, 4096, 4096, 0)
+				local W, info = run()
+				expect(W.n).to.equal(15 * 15)
+				expect(info.columns < 400).to.beTrue()
+				expect(info.traces < 20000).to.beTrue()
+			end
+		},
+		{
+			name = "a skylight is read whole, the strip round a kiosk is followed until it is larger than its roof",
+			func = function()
+				ground(2048, 2048, 512)
+				-- a hall 480 x 480 with a hole of 160 x 160 in the middle of its roof
+				house(256, 256, 736, 736, 128, true)
+				box(256, 256, 128, 736, 416, 136)
+				box(256, 576, 128, 736, 736, 136)
+				box(256, 416, 128, 416, 576, 136)
+				box(576, 416, 128, 736, 576, 136)
+				-- a roof on four posts in the open
+				box(1200, 1200, 128, 1520, 1520, 136)
+				area(270, 270, 330, 330, 0)
+				area(1220, 1220, 1500, 1500, 0)
+				local W, info = run()
+				local hole, out, kiosk = 0, 0, 0
+
+				for i = 1, W.n do
+					local inHall = W.x0 + W.ix[i] * G < 800
+
+					if W.sky[i] then
+						if inHall then hole = hole + 1 else out = out + 1 end
+					elseif not inHall then
+						kiosk = kiosk + 1
+					end
+				end
+
+				expect(hole).to.equal(100)
+				expect(kiosk).to.equal(400)
+				expect(out > kiosk).to.beTrue()
+				expect(info.cut).to.equal(0)
+				expect(out < 3 * kiosk).to.beTrue()
+			end
+		},
+		{
+			name = "a table is furniture even when the mesh has an area on it, a gallery is a floor",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 768, 768, 300)
+				box(400, 400, 0, 464, 464, 40)
+				box(264, 600, 120, 760, 760, 128)
+				area(270, 270, 330, 330, 0)
+				area(404, 404, 460, 460, 40)
+				area(270, 610, 750, 750, 128)
+				local W = run()
+				local t = cell(W, 430, 430, 40)
+				expect(t ~= nil).to.beTrue()
+				expect(W.fill[t]).to.beTrue()
+				expect(W.fill[cell(W, 300, 300)]).to.beFalse()
+				expect(W.fill[cell(W, 500, 700, 128)]).to.beFalse()
+				expect(count(W.fill, true)).to.equal(16)
+			end
+		},
+		{
+			name = "a door that stands open is not in the way, its leaf is read closed",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				doorway(level.boxes[9], 352, 400, 108)
+				local e = entity("prop_door_rotating", {pos = Vector(352, 260, 54), yaw = 90, lo = Vector(-2, -1, -54), hi = Vector(48, 1, 54), vars = {m_angRotationClosed = Angle(0, 0, 0)}})
+				box(350, 260, 0, 354, 308, 108, {ent = e})
+				area(270, 270, 330, 330, 0)
+				local W = run()
+				expect(#W.doors).to.equal(1)
+				expect(W.doors[1].id).to.equal(1001)
+				expect(math.abs(W.doors[1].seg[3] - 400) < 0.01).to.beTrue()
+				expect(math.abs(W.doors[1].seg[4] - 260) < 0.01).to.beTrue()
+				-- three links cross the closed leaf, along y
+				expect(count(W.door, 1)).to.equal(3)
+				local l = linkOf(W, cell(W, 376, 248), cell(W, 376, 264))
+				expect(W.door[l]).to.equal(1)
+				expect(W.walk[l]).to.equal(7)
+				-- the open leaf hides nothing in the room
+				expect(count(W.sky, false)).to.equal(15 * 15)
+			end
+		},
+		{
+			name = "what the map fixed in place is a wall, a loose prop is not there",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				local fixed = entity("prop_dynamic", {fixed = true, lo = Vector(300, 256, 0), hi = Vector(304, 512, 128)})
+				local loose = entity("prop_physics", {lo = Vector(400, 256, 0), hi = Vector(440, 512, 128)})
+				box(300, 256, 0, 304, 512, 128, {ent = fixed})
+				box(400, 256, 0, 440, 512, 128, {ent = loose})
+				area(330, 270, 390, 330, 0)
+				local W = run()
+				expect(cell(W, 420, 400) ~= nil).to.beTrue()
+				expect(cell(W, 280, 400)).to.equal(nil)
+				expect(W.n).to.equal(12 * 15)
+			end
+		},
+		{
+			name = "the hollow under terrain is no place",
+			func = function()
+				ground(1024, 1024, 512)
+				box(0, 0, 0, 1024, 1024, 100, {crust = true})
+				box(256, 256, 228, 512, 512, 236)
+				area(260, 260, 500, 500, 100)
+				local W = run()
+				expect(W.n > 200).to.beTrue()
+				for i = 1, W.n do expect(W.f[i]).to.equal(100) end
+				expect(count(W.disp, true)).to.equal(W.n)
+			end
+		},
+		{
+			name = "a pane stops the feet and not the eyes, a hole lets a bullet through",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 768, 512, 128)
+				local wall = box(496, 256, 0, 504, 512, 128)
+				wall[5] = 336
+				box(496, 400, 0, 504, 512, 128)
+				local e = entity("func_breakable", {lo = Vector(499, 336, 0), hi = Vector(501, 400, 128), health = 5, vars = {m_Material = 0, m_takedamage = 2}})
+				box(499, 336, 0, 501, 400, 128, {ent = e})
+				area(270, 270, 330, 330, 0)
+				local W = run()
+				expect(#W.panes).to.equal(1)
+				expect(W.panes[1].kind).to.equal("breakable")
+				local l = linkOf(W, cell(W, 492, 360), cell(W, 508, 360))
+				expect(W.walk[l]).to.equal(0)
+				expect(W.see[l]).to.equal(15)
+				expect(cell(W, 700, 300) ~= nil).to.beTrue()
+				expect(S.Shoot(500, 336, 500, 400, 0, 128)).to.beTrue()
+				expect(S.Shoot(500, 264, 500, 330, 0, 128)).to.beFalse()
+				-- the same pane in glass that does not break
+				e.vars.m_Material = 7
+				W = run()
+				expect(W.panes[1].kind).to.equal("solid")
+				expect(S.Shoot(500, 336, 500, 400, 0, 128)).to.beFalse()
+			end
+		},
+		{
+			name = "a hole in the floor over an empty slab as large as the map: the scan stays near the mesh and the slab is no place",
+			func = function()
+				level.size = {4096, 4096, 1200}
+				box(-32, -32, -32, 4128, 4128, 0)
+				box(-32, -32, 1200, 4128, 4128, 1232, {sky = true})
+				box(-32, -32, 256, 1024, 4128, 600)
+				box(1088, -32, 256, 4128, 4128, 600)
+				box(1024, -32, 256, 1088, 1024, 600)
+				box(1024, 1088, 256, 1088, 4128, 600)
+				box(960, 960, 600, 968, 1300, 728)
+				box(1292, 960, 600, 1300, 1300, 728)
+				box(960, 960, 600, 1300, 968, 728)
+				box(960, 1292, 600, 1300, 1300, 728)
+				box(960, 960, 728, 1300, 1300, 736)
+				area(1100, 1100, 1280, 1280, 600)
+				local W, info = run()
+				expect(W.n > 300).to.beTrue()
+				expect(count(W.f, 0)).to.equal(0)
+				expect(info.columns < 5000).to.beTrue()
+			end
+		},
+		{
+			name = "the order of the areas does not change the World",
+			func = function()
+				ground(1600, 1024, 512)
+				house(256, 256, 768, 768, 128)
+				doorway(level.boxes[9], 352, 400, 108)
+				box(496, 256, 0, 504, 700, 128)
+				area(270, 270, 330, 330, 0)
+				area(600, 600, 700, 700, 0)
+				-- a roof on posts, so that a piece of sky has to be followed
+				box(900, 300, 128, 1300, 700, 136)
+				area(910, 310, 990, 410, 0)
+				local A, info = run()
+				expect(info.followed > 0).to.beTrue()
+				level.areas = {level.areas[3], level.areas[2], level.areas[1]}
+				local B = run()
+				expect(A.n).to.equal(B.n)
+				expect(A.m).to.equal(B.m)
+				for _, k in ipairs({"f", "c", "ix", "iy", "a", "b", "walk", "see"}) do expect(table.concat(A[k], ",") == table.concat(B[k], ",")).to.beTrue() end
+			end
+		},
+		{
+			name = "pure: furniture, the sky beside it, and what nobody reaches",
+			func = function()
+				-- floor, a box of 40, the sky on the other side of a window sill, a shelf at 150 that only air joins
+				local raw = drawn("...s.", {0, 0, 40, 30, 150})
+				raw.reach = {true, true, false, false, false}
+				local W = S.World(raw)
+				expect(W.n).to.equal(4)
+				expect(table.concat({tostring(W.fill[1]), tostring(W.fill[2]), tostring(W.fill[3]), tostring(W.fill[4])}, " ")).to.equal("false false true false")
+				expect(W.sky[4]).to.beTrue()
+				expect(W.m).to.equal(3)
+				expect(W.ix[1]).to.equal(0)
+				expect(W.x0).to.equal(8 + 16)
+				expect(W.y0).to.equal(8 + 5 * 16)
+			end
+		},
+		{
+			name = "pure: on foot = steps of 18, falls, ladders; not up a wall of 40",
+			func = function()
+				local function used(raw)
+					raw.flag[1] = raw.flag[1] + 64 -- the mesh is at the first cell
+					local n = raw.n
+					local W = S.World(raw)
+					local t = {}
+					for i = 1, n do t[i] = "-" end
+					for i = 1, W.n do t[(W.x0 - 8) / 16 + W.ix[i]] = W.fill[i] and "f" or "x" end
+
+					return table.concat(t)
+				end
+
+				expect(used(drawn("....", {0, 18, 36, 54}))).to.equal("xxxx")
+				expect(used(drawn("....", {120, 0, 0, 0}))).to.equal("xxxx")
+				expect(used(drawn("....", {0, 0, 120, 120}))).to.equal("xx--")
+				local raw = drawn("....", {0, 0, 120, 120})
+				raw.ladders = {{{40, 88, 0}, {56, 88, 120}}}
+				expect(used(raw)).to.equal("xxxx")
+			end
+		},
+		{
+			name = "pure: the closed leaf of a sliding door, of a turning one, on a parent, and no leaf for a hatch",
+			func = function()
+				local function near(seg, want)
+					for i = 1, 6 do
+						if math.abs(seg[i] - want[i]) > 0.01 then return false end
+					end
+
+					return true
+				end
+
+				local slide = {pos = {100, 0, 50}, yaw = 0, mins = {-1, -32, -50}, maxs = {1, 32, 50}, pos1 = {0, 0, 50}}
+				expect(near(S.Leaf(slide, {}), {0, -32, 0, 32, 0, 100})).to.beTrue()
+				-- it stands open at 90 degrees, closed it is along x
+				local turning = {pos = {10, 20, 54}, yaw = 90, mins = {0, -1, -54}, maxs = {48, 1, 54}, turn = 0}
+				expect(near(S.Leaf(turning, {}), {10, 20, 58, 20, 0, 108})).to.beTrue()
+				-- without a closed angle the pose of now stays
+				turning.turn = nil
+				expect(near(S.Leaf(turning, {}), {10, 20, 10, 68, 0, 108})).to.beTrue()
+				-- the closed position of a child is in the space of its parent, itself read closed
+				local base = {pos = {500, 0, 0}, yaw = 90, mins = {0, 0, 0}, maxs = {0, 0, 0}, pos1 = {400, 0, 0}}
+				local child = {pos = {0, 0, 0}, yaw = 90, mins = {-32, -1, 0}, maxs = {32, 1, 100}, pos1 = {10, 0, 0}, parent = 7}
+				expect(near(S.Leaf(child, {[7] = base}), {400, -22, 400, 42, 0, 100})).to.beTrue()
+				expect(S.Leaf({pos = {0, 0, 0}, yaw = 0, mins = {-32, -32, -2}, maxs = {32, 32, 2}}, {})).to.equal(nil)
+				expect(S.Leaf({pos = {0, 0, 0}, yaw = 0, mins = {-60, -60, 0}, maxs = {60, 60, 100}}, {})).to.equal(nil)
+			end
+		},
+		{
+			name = "the engine's lines, whitelist and closed angles are there",
+			func = function()
+				for _, k in ipairs(SEAMS) do S[k] = saved[k] end
+				-- the empty whitelist still meets the world and not a player or a prop
+				local out = {}
+				local p = game.GetWorld():GetModelBounds()
+				local spawn = ents.FindByClass("info_player_start")[1]
+				local from = IsValid(spawn) and spawn:GetPos() + Vector(0, 0, 40) or p
+				util.TraceLine({start = from, endpos = from - Vector(0, 0, 4000), mask = MASK_PLAYERSOLID, filter = {}, whitelist = true, output = out})
+				expect(out.HitWorld).to.beTrue()
+				local prop = ents.Create("prop_physics")
+				prop:SetModel("models/props_c17/oildrum001.mdl")
+				prop:SetPos(from)
+				prop:Spawn()
+				util.TraceLine({start = from + Vector(60, 0, 0), endpos = from - Vector(60, 0, 0), mask = MASK_PLAYERSOLID, filter = {}, whitelist = true, output = out})
+				expect(out.Entity ~= prop).to.beTrue()
+				util.TraceLine({start = from + Vector(60, 0, 0), endpos = from - Vector(60, 0, 0), mask = MASK_PLAYERSOLID, filter = {prop}, whitelist = true, output = out})
+				expect(out.Entity == prop).to.beTrue()
+				expect(S.Solid(prop)).to.beFalse()
+				prop:Remove()
+				local door = ents.Create("prop_door_rotating")
+				door:SetModel("models/props_c17/door01_left.mdl")
+				door:SetPos(from)
+				door:SetAngles(Angle(0, 30, 0))
+				door:Spawn()
+				expect(math.abs(math.AngleDifference(S.Record(door).turn, 30)) < 0.1).to.beTrue()
+				door:Remove()
+			end
+		},
+	}
+})
