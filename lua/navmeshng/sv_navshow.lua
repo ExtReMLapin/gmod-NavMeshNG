@@ -1,5 +1,5 @@
 -- The navmesh viewer, server half (the client half is cl_navshow.lua). One switch, no window: `sv_cheats 1` then `navmeshng_navshow 1` draws the LIVE navmesh (the one the engine uses now, ours
--- or the map's) in the world around the player: the outline and a faint fill of each area, a line for each link. 0 = nothing, and nothing runs (no hook on the client, no timer here).
+-- or the map's) in the world around the player: the outline and a faint fill of each area, a line for each link. 0 = nothing, and nothing runs (no hook on the client, no timer here). A super admin can also tick the view in the Q menu, for themself only, without either command.
 --   * The navmesh exists only on the server, so a client that has the switch on asks for it (net message "navmeshng_navshow"); the server reads the live mesh into flat arrays (Snapshot), cuts
 --     it into batches (Plan) and sends one batch every 0.1 s to that player (paced: a big mesh never floods the reliable channel).
 --   * Who may ask: sv_cheats on, an admin, or a single-player game (Allowed). The switch is a CHEAT convar, replicated: on a dedicated server it is set from the server console.

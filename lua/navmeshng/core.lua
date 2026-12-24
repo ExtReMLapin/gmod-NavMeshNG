@@ -8,7 +8,7 @@
 --   NavMeshNG.MapReady.Add(id, fn)           the map-start work, with a timer fallback when another addon's InitPostEntity hook stops the chain
 --   NavMeshNG.Include(path) / Read / exists / Require(name)   loading of the files of this addon (the Lua path, or a folder mounted with lua_mount that carries lua/)
 -- NavMeshNG.Bridge bridge.lua: the ONE place that talks to the soldier addon, when there is one
--- The paced net messages (netpaced.lua), the list of commands (sh_commands.lua) and the list of the files (files.lua) are the other files of this folder. There is no menu on the main branch.
+-- The paced net messages (netpaced.lua), the list of commands (sh_commands.lua) and the list of the files (files.lua) are the other files of this folder. The only menu is the panel of cl_navmenu.lua.
 -- The names of the convars (navmeshng_navgen_*, navmeshng_navprep_*...), of the net messages and of the commands did NOT change: the owner's saved settings and binds keep working.
 -- Research read: (NAVSPLIT1 analysis)
 

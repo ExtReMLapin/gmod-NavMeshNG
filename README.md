@@ -1,6 +1,9 @@
 # NavMeshNG
 
-A navmesh generator for Garry's Mod, written in Lua. It builds a navigation mesh on any map, and avoids the flaws of the Source engine's own generator.
+Two things for Garry's Mod, written in Lua:
+
+- **It generates the navmesh** of any map, and avoids the flaws of the Source engine's own generator.
+- **It tells other addons whether a place is indoors or outdoors**: `NavMeshNG.Zones.IsIndoor(pos)`, on the server and on the client ([details](#indoors-and-outdoors)).
 
 ## The problem
 
@@ -27,11 +30,29 @@ It also makes the nav ladders (`CNavLadder`), from the `func_useableladder` enti
 
 It treats as walls the entities a body cannot cross: locked `func_door` / `func_door_rotating`, `func_brush`, `func_wall`, breakables, panes of glass, and the solid props the map itself fixed in place (`prop_dynamic`, a `prop_physics` the mapper froze). On `rp_downtown_v4c_v2`, 108 of 7 258 links crossed one of them before this rule and none does now; on `gm_lakeview`, 463 of 48 904, and 23 are left. A door that opens is not a wall, and a `prop_door_rotating` counts as one that opens even when it is locked. Props that players or scripts spawned, or that can move, are ignored, so they never end up in a saved mesh. A fixed prop is a wall but not a floor: a walkway made of a `prop_dynamic` gets no area. As with the ladders, a mesh this addon saved before this rule is kept until you generate it again.
 
-No menu, no window. Players see one progress bar at the top of the screen while it builds, and one chat line at the end.
+The areas and links that no body can use (slivers, ledges as narrow as a railing, steep links into the scenery) are removed during the generation, so the saved `.nav` holds the result. On a mesh that is not ours, the same pass runs in memory after each load.
+
+Players see one progress bar at the top of the screen while it builds, and one chat line at the end. The only menu is a panel for super admins: Q menu, Utilities, NavMeshNG, "Navmesh and zones".
+
+## The panel
+
+It draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair). Each super admin switches their own view on, on their own screen: no `sv_cheats`, nothing changes for the others.
+
+## Indoors and outdoors
+
+When a mesh is ready, the server works out which places are indoors: from points on the areas, rays go up: a place under a roof that is not the sky is indoors, a big hall included. The result is kept in `data/navmeshng_zones/<map>.dat` (about 8 KB on `gm_construct`), apart from the `.nav`, read back while the mesh and the map stay the same, and sent to the players. The method comes from [GryMod](https://github.com/ExtReMLapin/GryMod).
+
+Only places with navmesh are in the map: nothing is guessed for the places around, so they count as outdoors.
+
+For another addon, on the server and on the client: `NavMeshNG.Zones.IsIndoor(pos)` and `NavMeshNG.Zones.Lookup(pos)`. A place the map does not know counts as outdoors. The air above each floor is in the map too, so a jump reads the same answer; asking is a table read, no ray. On a client, the hook `NavMeshNG_ZonesReady({map, boxes})` fires when the map has arrived.
+
+## Calls to the engine's generator
+
+A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Load()` and `navmesh.Reset()` also update the hooks below. The console command `nav_generate` is still the engine's. `navmeshng_detour 0` leaves the library untouched.
 
 ## Install
 
-Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860888613), or put this folder in `garrysmod/addons/`. The work is server-side; clients only receive the progress bar and the optional viewer.
+Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860888613), or put this folder in `garrysmod/addons/`. The work is server-side; clients receive the progress bar, the in/out map, the optional viewer and the panel.
 
 ## What happens at map start
 
@@ -48,9 +69,23 @@ Why it holds: the engine reads `garrysmod/maps` before the addons and the `.gma`
 
 The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)): a mesh made from Lua on a map that had none is slow to query. And loading a finished mesh back freezes the server for a time that grows with the square of its areas ([issue 7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)). So, just before it creates the areas, NavMeshNG saves and loads a tiny `.nav` (two areas, at the corners of the mesh to come): the engine sizes its grid for the new mesh in about 2 ms, whatever its size (`navmesh.GetNavArea` 5.1 -> 0.16 us on 2 610 areas). The final mesh then replaces that file.
 
+## Hooks (server)
+
+| Hook | Arguments | When |
+|---|---|---|
+| `NavMeshNG_GenerationStarted` | `{map, cell, replace}` | a generation starts |
+| `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
+| `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
+| `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `shipped`, `cache` or `restored` |
+| `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
+| `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
+| `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded` |
+
+`NavMeshNG.ReadyInfo()` returns what the last `NavMeshNG_MeshReady` carried (nil while the mesh is being renewed), for code that loads late. After a map load, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
+
 ## Commands (server console)
 
-`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navsliver_now`, `navmeshng_navwave_now`.
+`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navrepair_undo`, `navmeshng_navsliver_now`, `navmeshng_navsliver_undo`, `navmeshng_navwave_now`, `navmeshng_zones_rebuild`.
 
 ## Main switches
 
@@ -59,16 +94,18 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `navmeshng_navboot` | 1 | the map-start flow above; 0 = off |
 | `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
 | `navmeshng_navboot_progress` | 1 | the progress bar for every player |
-| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only |
+| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (except `navmeshng_zones_rebuild`, the button of the panel: any super admin) |
+| `navmeshng_detour` | 1 | `navmesh.BeginGeneration` and the related functions lead to this addon |
+| `navmeshng_zones` | 1 | make the in/out map |
 | `navmeshng_navgen_ladders` | 1 | the nav ladders of the map; 0 = this addon makes none |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map (see above); 1 = a pane a shot breaks is not one |
 | `navmeshng_navprep_keep_awake` | 1 | a dedicated server with no player sleeps and runs no Lua: while the addon builds, `sv_hibernate_think` is 1, then 0 again; 0 = never touch it |
 
-58 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+60 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
 
 ## Seeing the navmesh
 
-One cheat switch draws the live navmesh (ours or the map's) around you: green outlines and a faint fill for the areas, yellow lines for the links.
+One cheat switch draws the live navmesh (ours or the map's) around you: green outlines and a faint fill for the areas, yellow lines for the links. A super admin can also tick it in [the panel](#the-panel), without `sv_cheats`.
 
 ```
 sv_cheats 1
@@ -104,7 +141,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 754 pass, 43 are skipped because they need another addon or a map of their own. The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 827 pass, 43 are skipped because they need another addon or a map of their own; the 10 cases of `tests/cl_zones_test.lua` and `tests/cl_navview_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

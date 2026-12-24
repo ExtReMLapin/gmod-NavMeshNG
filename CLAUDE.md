@@ -1,7 +1,7 @@
 # NavMeshNG: rules for every session and agent of this repository
 
 One product: the navmesh generator for Garry's Mod (global `NavMeshNG`, prefix `navmeshng_`), with the fixes of the Source engine's navmesh bugs (see README.md).
-Soldier options (gaze, patrol, squads, zones...) are never part of it. This addon needs nothing of the soldier addon.
+Soldier options (gaze, patrol, squads, patrol zones...) are never part of it. This addon needs nothing of the soldier addon.
 
 - The ONLY file that names the soldier addon is `lua/navmeshng/bridge.lua` (through the table `NavMeshNG.Host` that the soldier sets). The soldier's settings and modules are `gsol_*` / `GSOL.*`
   there and nowhere else (outside comments). A convar, command, net message, timer or hook that THIS addon defines is `navmeshng_*`.
