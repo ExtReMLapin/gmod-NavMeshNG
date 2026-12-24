@@ -1,0 +1,105 @@
+-- THE DETOURS of the navmesh library (server, navmeshng_detour): a gamemode or an addon that calls the engine's functions reaches our generator.
+--   BeginGeneration   our generation, saved as the boot flow does (NavMeshNG.NavBoot.Rebuild)
+--   IsGenerating      ours is running, or the engine's (someone who loaded before this addon may hold the original)
+--   AddWalkableSeed, ClearWalkableSeeds   kept as seeds of our generator (Lua cannot read the engine's list), and still given to the engine
+--   Load, Reset       the engine's, then the hooks and caches are told the mesh is another one (not during our own work, which calls them)
+--   IsLoaded          also true once a mesh is ready (the engine only looks at the load of the map)
+-- navmesh.GetPlayerSpawnName needs no detour (the generator reads it). The console command nav_generate is the engine's: Lua cannot take it.
+--   D.Original[name]  the engine's functions
+
+NavMeshNG = NavMeshNG or {}
+
+NavMeshNG.AddCvar("navmeshng_detour", "1", "1 = navmesh.BeginGeneration, IsGenerating, IsLoaded, Load, Reset and the walkable seeds lead to this addon (a gamemode or an addon that asks the engine for a navmesh gets ours). 0 = the engine's functions, untouched")
+
+local D = NavMeshNG.Detour or {}
+NavMeshNG.Detour = D
+D.seeds = D.seeds or {}
+
+local NAMES = {"BeginGeneration", "IsGenerating", "AddWalkableSeed", "ClearWalkableSeeds", "Load", "Reset", "IsLoaded"}
+
+D.Original = D.Original or {} -- kept over a reload of this file: never a detour of a detour
+
+for _, name in ipairs(NAMES) do
+	D.Original[name] = D.Original[name] or navmesh[name]
+end
+
+local function on()
+	return NavMeshNG.Cvar("navmeshng_detour") ~= 0
+end
+
+-- our own generation, boot flow or install is at work (it loads and resets the engine's mesh itself)
+local function working()
+	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
+
+	return NP and NP.Busy and NP.Busy() or NB and NB.Working and NB.Working() or false
+end
+
+-- the mesh in memory was loaded or dropped by someone else
+local function renewed(reason)
+	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
+
+	if NP and NP.ClearReplaced then NP.ClearReplaced() end
+
+	NavMeshNG.Bridge.Fallback().builtFor = nil
+
+	if NB then NB.last = nil end
+
+	NavMeshNG.ForgetReady()
+	NavMeshNG.Bridge.Changed(reason)
+end
+
+function D.BeginGeneration()
+	if not on() or not NavMeshNG.NavBoot then return D.Original.BeginGeneration() end
+
+	local ok, why = NavMeshNG.NavBoot.Rebuild()
+
+	if not ok then MsgN("[NavMeshNG] navmesh.BeginGeneration: " .. tostring(why)) end
+end
+
+function D.IsGenerating()
+	if on() and working() then return true end
+
+	return D.Original.IsGenerating()
+end
+
+function D.AddWalkableSeed(pos, dir)
+	if isvector(pos) then D.seeds[#D.seeds + 1] = Vector(pos.x, pos.y, pos.z) end
+
+	return D.Original.AddWalkableSeed(pos, dir)
+end
+
+function D.ClearWalkableSeeds()
+	D.seeds = {}
+
+	return D.Original.ClearWalkableSeeds()
+end
+
+function D.Load(...)
+	local result = D.Original.Load(...)
+
+	if on() and not working() then
+		renewed("load")
+
+		if navmesh.GetNavAreaCount() > 0 then
+			NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator")
+		end
+	end
+
+	return result
+end
+
+function D.Reset(...)
+	local result = D.Original.Reset(...)
+
+	if on() and not working() then renewed("reset") end
+
+	return result
+end
+
+function D.IsLoaded()
+	return D.Original.IsLoaded() or (on() and NavMeshNG.ReadyInfo() ~= nil) or false
+end
+
+for _, name in ipairs(NAMES) do
+	navmesh[name] = D[name]
+end

@@ -587,6 +587,20 @@ function NP.SpawnPoints()
 		end
 	end
 
+	-- what a gamemode or an addon asked the engine for (sv_navdetour.lua): its spawn class and its walkable seeds
+	local class = navmesh.GetPlayerSpawnName and navmesh.GetPlayerSpawnName()
+
+	if class and class ~= "" and class:sub(1, 12) ~= "info_player_" and class ~= "gmod_player_start" then
+		for _, e in ipairs(ents.FindByClass(class)) do
+			local p = e:GetPos()
+			spawns[#spawns + 1] = {p.x, p.y, p.z}
+		end
+	end
+
+	for _, p in ipairs(NavMeshNG.Detour and NavMeshNG.Detour.seeds or {}) do
+		spawns[#spawns + 1] = {p.x, p.y, p.z}
+	end
+
 	return spawns
 end
 
@@ -1787,6 +1801,9 @@ function NP.CacheAllowed(a, opts)
 	opts = opts or {}
 
 	if not a or not a.generate or not a.replace then return false, "not a replacement of the loaded mesh" end
+
+	-- the signature of the cache does not hold the seeds a script added
+	if NavMeshNG.Detour and #NavMeshNG.Detour.seeds > 0 then return false, "walkable seeds were added (navmesh.AddWalkableSeed)" end
 	if NavMeshNG.Cvar("navmeshng_nav_cache_generate") ~= 1 then return false, "navmeshng_nav_cache_generate is 0" end
 	if a.fresh then return false, "fresh" end
 	if a.seed == "mesh" or opts.spec or opts.world or opts.seeds then return false, "the seeds are not the product's" end
@@ -1893,7 +1910,7 @@ function NP.Facts()
 		map = map,
 		hasNavFile = file.Exists("maps/" .. map .. ".nav", "GAME"),
 		navState = NP.NavState(header, file.Size("maps/" .. map .. ".bsp", "GAME")),
-		navLoaded = navmesh.IsLoaded(),
+		navLoaded = (NavMeshNG.Detour and NavMeshNG.Detour.Original or navmesh).IsLoaded(),
 		hasAin = file.Exists("maps/graphs/" .. map .. ".ain", "GAME"),
 		areas = areas,
 		builtBy = NF.builtFor == map and NF.lastBuild and (NF.lastBuild.source == "generator" and "own mesh generator" or "node graph") or nil,

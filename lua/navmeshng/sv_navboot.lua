@@ -254,8 +254,22 @@ function NB.PutStairs(data, areas, yield)
 	return n
 end
 
-local function generate(W, plan)
-	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save)
+local function generate(W, plan, fresh)
+	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save, fresh)
+end
+
+-- a generation asked for at any time (navmesh.BeginGeneration, sv_navdetour.lua): a fresh mesh, not the cached one, saved and announced as at boot
+function NB.Rebuild(W)
+	W = W or NB.RealWorld()
+
+	if working or W.busy() then return false, "a generation is already running" end
+
+	working = true
+	NB.kept = nil
+	NavMeshNG.Awake.Hold("navmeshng_navboot")
+	generate(W, {save = W.cvar("navmeshng_navboot_save") ~= 0}, true)
+
+	return true
 end
 
 function NB.Gather(W)
@@ -470,13 +484,13 @@ function NB.RealWorld()
 	end
 
 	-- the product's generation: the fine grid (navmeshng_fallback_generate_cell), the cache of the mesh when its signature fits, the 26 u grid once when the cap refuses the fine one
-	function W.generate(done, save)
+	function W.generate(done, save, fresh)
 		local NP = NavMeshNG.NavPrep
 
 		local function opts(cell)
 			local o = {cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, replace = true, everyone = NB.ProgressForAll()}
 			local use = NP.CacheAllowed({generate = true, replace = true, seed = "spawns"}, o)
-			o.cacheRead, o.cacheWrite = use, use
+			o.cacheRead, o.cacheWrite = use and not fresh, use
 			o.fitGrid = save and NB.KeepOriginal or nil -- the generation may write maps/<map>.nav on its way: the mesh is saved there at the end
 
 			return o

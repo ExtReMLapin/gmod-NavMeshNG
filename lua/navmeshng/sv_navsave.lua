@@ -91,11 +91,14 @@ function NS.RealWorld()
 	function W.map() return game.GetMap() end
 	function W.now() return os.time() end
 	function W.areaCount() return navmesh.GetNavAreaCount() end
-	function W.isLoaded() return navmesh.IsLoaded() end
+	function W.isLoaded() return (NavMeshNG.Detour and NavMeshNG.Detour.Original or navmesh).IsLoaded() end -- "loaded from the map's file"
 
 	function W.busy()
 		-- FNAVHIDE: also while the hiding spots are being computed (the file would hold half of them)
-		return (navmesh.IsGenerating and navmesh.IsGenerating()) or (NavMeshNG.NavPrep and NavMeshNG.NavPrep.Busy and NavMeshNG.NavPrep.Busy()) or (NavMeshNG.Require("NavHiding") and NavMeshNG.NavHiding.Busy()) or false
+		-- the ENGINE's generation (the detour also answers true for our boot flow, which saves while it works)
+		local engine = NavMeshNG.Detour and NavMeshNG.Detour.Original.IsGenerating or navmesh.IsGenerating
+
+		return (engine and engine()) or (NavMeshNG.NavPrep and NavMeshNG.NavPrep.Busy and NavMeshNG.NavPrep.Busy()) or (NavMeshNG.Require("NavHiding") and NavMeshNG.NavHiding.Busy()) or false
 	end
 
 	function W.counts()
