@@ -1,9 +1,10 @@
 # NavMeshNG
 
-Two things for Garry's Mod, written in Lua:
+Three things for Garry's Mod, written in Lua:
 
 - **It generates the navmesh** of any map, and avoids the flaws of the Source engine's own generator.
 - **It tells other addons whether a place is indoors or outdoors**: `NavMeshNG.Zones.IsIndoor(pos)`, on the server and on the client ([details](#indoors-and-outdoors)).
+- **It finds the buildings, their rooms and the openings between them** (doors, windows, passages, stairs...), for other addons: `NavMeshNG.Rooms`, on the server ([details](#rooms-openings-and-buildings)).
 
 ## The problem
 
@@ -36,7 +37,7 @@ Players see one progress bar at the top of the screen while it builds, and one c
 
 ## The panel
 
-It draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair). Each super admin switches their own view on, on their own screen: no `sv_cheats`, nothing changes for the others.
+It draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own view on, on their own screen: no `sv_cheats`, nothing changes for the others.
 
 ## Indoors and outdoors
 
@@ -46,13 +47,33 @@ Only places with navmesh are in the map: nothing is guessed for the places aroun
 
 For another addon, on the server and on the client: `NavMeshNG.Zones.IsIndoor(pos)` and `NavMeshNG.Zones.Lookup(pos)`. A place the map does not know counts as outdoors. The air above each floor is in the map too, so a jump reads the same answer; asking is a table read, no ray. On a client, the hook `NavMeshNG_ZonesReady({map, boxes})` fires when the map has arrived.
 
+## Rooms, openings and buildings
+
+When a mesh is ready, the server works out the rooms of the level, in the background: a few seconds on most maps, a minute or so on the largest one tried (70 s on `gm_everpine_mall`, in a running game). The result is kept in `data/navmeshng_rooms/<map>.dat` and read back at the next map load. The mesh can be used meanwhile.
+
+It scans every roofed place the mesh covers, on a 16 u grid, with traces. Doors count as closed, whatever they are doing. The places are then cut where they narrow: a door, a doorway, a lintel, the top of a flight of stairs. Rooms that a body can walk between, or drop between through a hole in the floor, are one building. What no spawn, door or object of the map leads to is left out, and so is the hollow under the terrain.
+
+On the server:
+
+| Call | Answer |
+|---|---|
+| `NavMeshNG.Rooms.Ready()`, `.Info()`, `.Count()` | are the rooms known; what they are; how many rooms, openings, buildings |
+| `NavMeshNG.Rooms.At(pos)` | the number of the room at this place, 0 = none (a table read, no trace) |
+| `NavMeshNG.Rooms.Room(id)` | `building`, `level` (0 = the lowest of its building), `center`, `mins`, `maxs`, `area`, `length`, `width`, `floor`, `ceiling`, `openings`, `sees` (rooms in view through an opening one cannot walk through), `rects` |
+| `NavMeshNG.Rooms.Opening(id)` | `kind` (`door`, `passage`, `window`, `ledge`, `stairs`, `ladder`), `rooms` = its two sides (0 = outdoors), `a`, `b`, `center`, `width`, `bottom`, `top`, `sills`, `walk`, `see`, `shoot`, `glass`, `entity` (the `MapCreationID` of the door or the pane) |
+| `NavMeshNG.Rooms.Building(id)` | `rooms`, `openings`, `exits`, `levels`, `links`, `mins`, `maxs` |
+
+These tables are to read, never to change. A tunnel between two buildings is a room with `link = true` and `building = 0`. `lua/navmeshng/sh_roommap.lua` describes every field.
+
+What to expect: on six maps, 85 of 88 rooms marked by hand are found as marked. Caves are cut more or less at random, a ribbed corridor is sometimes cut in two, a very thin window can be missed, and a ruin with no roof is not a room. Walls made of models need their content on the server: a map whose models are missing gives wrong rooms.
+
 ## Calls to the engine's generator
 
 A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Load()` and `navmesh.Reset()` also update the hooks below. The console command `nav_generate` is still the engine's. `navmeshng_detour 0` leaves the library untouched.
 
 ## Install
 
-Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860888613), or put this folder in `garrysmod/addons/`. The work is server-side; clients receive the progress bar, the in/out map, the optional viewer and the panel.
+Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedetails/?id=3860888613), or put this folder in `garrysmod/addons/`. The work is server-side; clients receive the progress bar, the in/out map, the optional viewer and the panel (the rooms only go to a super admin who draws them).
 
 ## What happens at map start
 
@@ -80,12 +101,16 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded` |
+| `NavMeshNG_RoomsStarted` | `{map}` | the rooms are being computed |
+| `NavMeshNG_RoomsFinished` | `ok, why` | the computation ends |
+| `NavMeshNG_RoomsReady` | `{map, key, rooms, openings, buildings, source}` | the rooms can be asked; the same result has the same `key` |
+| `NavMeshNG_RoomsDropped` | | the rooms are no longer valid: a new mesh is being made |
 
 `NavMeshNG.ReadyInfo()` returns what the last `NavMeshNG_MeshReady` carried (nil while the mesh is being renewed), for code that loads late. After a map load, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
 
 ## Commands (server console)
 
-`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navrepair_undo`, `navmeshng_navsliver_now`, `navmeshng_navsliver_undo`, `navmeshng_navwave_now`, `navmeshng_zones_rebuild`.
+`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navrepair_undo`, `navmeshng_navsliver_now`, `navmeshng_navsliver_undo`, `navmeshng_navwave_now`, `navmeshng_zones_rebuild`, `navmeshng_rooms_rebuild`.
 
 ## Main switches
 
@@ -94,14 +119,15 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `navmeshng_navboot` | 1 | the map-start flow above; 0 = off |
 | `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
 | `navmeshng_navboot_progress` | 1 | the progress bar for every player |
-| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (except `navmeshng_zones_rebuild`, the button of the panel: any super admin) |
+| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (except `navmeshng_zones_rebuild` and `navmeshng_rooms_rebuild`, the buttons of the panel: any super admin) |
 | `navmeshng_detour` | 1 | `navmesh.BeginGeneration` and the related functions lead to this addon |
 | `navmeshng_zones` | 1 | make the in/out map |
+| `navmeshng_rooms` | 1 | find the rooms, the openings and the buildings |
 | `navmeshng_navgen_ladders` | 1 | the nav ladders of the map; 0 = this addon makes none |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map (see above); 1 = a pane a shot breaks is not one |
 | `navmeshng_navprep_keep_awake` | 1 | a dedicated server with no player sleeps and runs no Lua: while the addon builds, `sv_hibernate_think` is 1, then 0 again; 0 = never touch it |
 
-60 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+61 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
 
 ## Seeing the navmesh
 
@@ -141,7 +167,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). 827 pass, 43 are skipped because they need another addon or a map of their own; the 10 cases of `tests/cl_zones_test.lua` and `tests/cl_navview_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 909 pass and 43 are skipped because they need another addon or a map of their own (four cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

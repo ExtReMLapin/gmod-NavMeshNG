@@ -12,7 +12,7 @@
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_rooms", "1", "1 = when a navmesh is ready, the addon works out the rooms, the openings and the buildings of the level (for other addons: NavMeshNG.Rooms) and keeps them in data/navmeshng_rooms: a minute or less in the background, once per map. 0 = no rooms")
+NavMeshNG.AddCvar("navmeshng_rooms", "1", "1 = when a navmesh is ready, the addon works out the rooms, the openings and the buildings of the level (for other addons: NavMeshNG.Rooms) and keeps them in data/navmeshng_rooms: up to a minute or two in the background on the largest maps, once per map. 0 = no rooms")
 
 local S = NavMeshNG.RoomsServer or {}
 NavMeshNG.RoomsServer = S
