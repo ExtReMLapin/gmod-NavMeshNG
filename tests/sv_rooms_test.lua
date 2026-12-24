@@ -90,6 +90,7 @@ return ({
 		stub(S, "Find", function() return found end)
 		stub(S, "Shoot", function() return true end)
 		stub(S, "MapSize", function() return 1000 end)
+		stub(S, "Areas", function() return 5 end)
 		stub(S, "Read", function(path) return files[path] end)
 		stub(S, "Write", function(path, bytes) files[path] = bytes return true end)
 		stub(S, "Forget", function(path) files[path] = nil end)
@@ -312,7 +313,7 @@ return ({
 			end
 		},
 		{
-			name = "a level with no roof, or with no navmesh: ready with zero rooms, the finder is not asked, and the file is read the next time",
+			name = "a level with no roof: ready with zero rooms, the finder is not asked, and the file is read the next time",
 			func = function()
 				world, found = level(0)
 				stub(S, "Find", function() error("nothing to find") end)
@@ -326,6 +327,57 @@ return ({
 				S.Start({sync = true})
 				expect(R.Info().source).to.equal("loaded")
 				expect(#errors).to.equal(0)
+			end
+		},
+		{
+			name = "the mesh is replaced, or the map cleaned up, in the middle of the computation: it starts again, and a forced one stays forced",
+			func = function()
+				local clean = hook.GetTable().PostCleanupMap.navmeshng_rooms
+				clean()
+				expect(S.Busy()).to.beFalse() -- nothing to start again
+				S.Start({sync = true})
+				local path, old = next(files)
+
+				for _, event in ipairs({function() NavMeshNG.EmitReady("loaded", true, 2) end, clean}) do
+					local count = #undo
+					stub(NavMeshNG, "SliceSeconds", function() return -1 end)
+					S.Start({force = true})
+					tick()
+					seen = {}
+					files[path] = old -- must not be read
+					local before = scans
+					event()
+					expect(names()).to.equal("RoomsFinished")
+					expect(seen[1].a).to.beFalse()
+					expect(S.Busy()).to.beTrue()
+					tick(200)
+					expect(names()).to.equal("RoomsFinished RoomsStarted RoomsFinished RoomsReady")
+					expect(scans).to.equal(before + 1)
+					expect(R.Info().source).to.equal("computed")
+
+					for i = #undo, count + 1, -1 do
+						undo[i]()
+						undo[i] = nil
+					end
+				end
+			end
+		},
+		{
+			name = "no mesh in memory, or a generation under way: a rebuild makes nothing and the file stays",
+			func = function()
+				S.Start({sync = true})
+				local path, good = next(files)
+				seen = {}
+				stub(S, "Areas", function() return 0 end)
+				expect(S.Start({sync = true, force = true})).to.beFalse()
+				expect(files[path]).to.equal(good)
+				expect(#seen).to.equal(0)
+				expect(R.Info().rooms).to.equal(2)
+				stub(S, "Areas", function() return 5 end)
+				stub(NavMeshNG.NavPrep, "Busy", function() return true end)
+				concommand.GetTable()["navmeshng_rooms_rebuild"](player("super"), "navmeshng_rooms_rebuild", {}, "")
+				expect(S.Busy()).to.beFalse()
+				expect(files[path]).to.equal(good)
 			end
 		},
 		{

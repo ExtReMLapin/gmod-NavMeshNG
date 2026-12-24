@@ -44,7 +44,14 @@ local function sweep(q, mins, maxs)
 
 			if t0 < t1 and t1 > 0 and t0 < 1 then
 				if box.crust then
-					if k0 == 3 and t0 >= 0 and b[3] < a[3] and t0 < best then best, hit, axis = t0, box, 3 end
+					local under = box[6] - a[3]
+
+					-- the engine meets the terrain again, at once, from just under its face
+					if box.sticky and under > 0 and under < 12 and a[1] > box[1] and a[1] < box[4] and a[2] > box[2] and a[2] < box[5] and b[3] < a[3] then
+						best, hit, axis = 0, box, 3
+					elseif k0 == 3 and t0 >= 0 and b[3] < a[3] and t0 < best then
+						best, hit, axis = t0, box, 3
+					end
 				elseif t0 < 0 then
 					solid, left, all = true, math.max(left, math.min(t1, 1)), all or t1 >= 1
 				elseif t0 < best then
@@ -108,7 +115,12 @@ end
 
 local function area(x0, y0, x1, y1, z)
 	local a = {
-		GetCorner = function(_, i) return i == 0 and Vector(x0, y0, z) or Vector(x1, y1, z) end,
+		GetCorner = function(a, i)
+			if a.gone then error("Tried to use a NULL CNavArea!") end
+
+			return i == 0 and Vector(x0, y0, z) or Vector(x1, y1, z)
+		end,
+		IsValid = function(a) return not a.gone end,
 		GetZ = function() return z end,
 		next = {},
 		steps = {},
@@ -488,6 +500,59 @@ return ({
 				-- a cellar has the terrain above its roof: a place like any other
 				a.next = {b}
 				expect((run()).n).to.equal(2 * 225)
+			end
+		},
+		{
+			name = "a bump of the terrain over the flat plane of an area is no hollow: the house behind it is kept; a soundscape marks a place",
+			func = function()
+				ground(2048, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				house(1280, 256, 1536, 512, 128)
+				house(1700, 256, 1956, 512, 128)
+				box(860, 128, 40, 940, 700, 50, {crust = true})
+				local a, open, b = area(270, 270, 330, 330, 0), area(600, 270, 1200, 330, 0), area(1300, 270, 1360, 330, 0)
+				area(1720, 270, 1780, 330, 0)
+				a.next, open.next = {open}, {b}
+				entity("info_player_start", {pos = Vector(300, 300, 8)})
+				expect((run()).n).to.equal(2 * 225)
+				entity("env_soundscape", {pos = Vector(1750, 300, 60)})
+				expect((run()).n).to.equal(3 * 225)
+			end
+		},
+		{
+			name = "an area removed while the scan runs is left out, with no error",
+			func = function()
+				ground(1600, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				house(768, 256, 1024, 512, 128)
+				area(270, 270, 330, 330, 0)
+				local b = area(780, 270, 840, 330, 0)
+				local steps, total = 0, 0
+				S.Run(function() total = total + 1 end)
+
+				for _, at in ipairs({1, 2, 3, 10, math.floor(total / 2), total - 5}) do
+					steps, b.gone = 0, false
+					local W = S.Run(function()
+						steps = steps + 1
+						if steps == at then b.gone = true end
+					end)
+					expect(cell(W, 300, 300) ~= nil).to.beTrue()
+				end
+			end
+		},
+		{
+			name = "the terrain that is met again from under its face does not cost a line every half unit",
+			func = function()
+				ground(1024, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				area(270, 270, 330, 330, 0)
+				local terrain = box(100, 100, 290, 900, 900, 300, {crust = true})
+				local _, plain = run()
+				terrain.sticky = true
+				local W, info = run()
+				expect(W.n).to.equal(225)
+				expect(info.columns).to.equal(plain.columns)
+				expect((info.traces - plain.traces) / info.columns <= 4).to.beTrue()
 			end
 		},
 		{

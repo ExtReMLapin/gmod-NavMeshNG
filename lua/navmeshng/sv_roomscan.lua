@@ -844,7 +844,7 @@ local DX, DY = {1, -1, 0, 0}, {0, 0, 1, -1}
 
 -- what a mapper puts where somebody goes. Not the grubs, they sit in the rock
 local MARKS = {"^info_player_", "^gmod_player_start$", "^info_landmark$", "^info_teleport_destination$", "^item_", "^weapon_", "^npc_", "^func_door", "^prop_door_rotating$", "^func_button$", "^func_breakable",
-	"^prop_physics", "^prop_vehicle"}
+	"^prop_physics", "^prop_vehicle", "^env_soundscape"}
 local NO_MARK = {npc_antlion_grub = true, npc_bullseye = true}
 
 local function marks(e)
@@ -859,7 +859,10 @@ local function marks(e)
 	return false
 end
 
--- is this area under the terrain: from one of its points a line up goes out through the back of the ground, and the way down meets it (rocks can hide the other points; no area is on both sides)
+-- is this area under the terrain: from one of its points a line up goes out through the back of the ground, and the way down meets it (rocks can hide the other points; no area is on both sides).
+-- An area is flat and the terrain is not: a bump through its plane is no hollow, hence BUMP
+local BUMP = 64 -- the bumps of gm_construct reach 51; at 80 low hollows of gm_lakeview come back
+
 local function buried(area, top)
 	local a, b = area:GetCorner(0), area:GetCorner(2)
 	local far = max(abs(b.x - a.x), abs(b.y - a.y)) > 64 and 1 or 0
@@ -876,9 +879,10 @@ local function buried(area, top)
 
 			if not q.output.StartSolid then
 				local high = z + (top - z) * up - 1
-				q.start, q.endpos = Vector(p.x, p.y, high), Vector(p.x, p.y, z)
-				S.Trace(q)
-				if high > z and q.output.Hit and q.output.HitTexture == "**displacement**" then return true end
+				local low = z - 36 + BUMP
+				q.start, q.endpos = Vector(p.x, p.y, high), Vector(p.x, p.y, low)
+				if high > low then S.Trace(q) end
+				if high > low and q.output.Hit and q.output.HitTexture == "**displacement**" then return true end
 			end
 		end
 	end
@@ -893,7 +897,7 @@ function S.Lived(areas, entities, rest)
 	for i, area in ipairs(areas) do
 		lived[area] = false
 
-		for _, ladder in ipairs(area:GetLadders()) do
+		for _, ladder in ipairs(IsValid(area) and area:GetLadders() or {}) do
 			local id = ladder:GetID()
 			rungs[id] = rungs[id] or {}
 			table.insert(rungs[id], area)
@@ -923,17 +927,22 @@ function S.Lived(areas, entities, rest)
 		end
 	end
 
-	if #todo == 0 then return areas, 0 end -- nothing marks any place
+	local all = #todo == 0 -- nothing marks any place
 
 	local steps = 0
 
 	while #todo > 0 do
 		local area = table.remove(todo)
 
-		for _, other in ipairs(area:GetAdjacentAreas()) do reach(other) end
+		-- an addon can remove an area between two frames
+		if IsValid(area) then
+			for _, other in ipairs(area:GetAdjacentAreas()) do reach(other) end
 
-		for _, ladder in ipairs(area:GetLadders()) do
-			for _, other in ipairs(rungs[ladder:GetID()] or {}) do reach(other) end
+			for _, ladder in ipairs(area:GetLadders()) do
+				for _, other in ipairs(rungs[ladder:GetID()] or {}) do
+					if IsValid(other) then reach(other) end
+				end
+			end
 		end
 
 		steps = steps + 1
@@ -944,7 +953,7 @@ function S.Lived(areas, entities, rest)
 	local out = {}
 
 	for _, area in ipairs(areas) do
-		if lived[area] then out[#out + 1] = area end
+		if (all or lived[area]) and IsValid(area) then out[#out + 1] = area end
 	end
 
 	return out, #areas - #out
@@ -1045,7 +1054,9 @@ function S.Run(yield, progress)
 					end
 				end
 
-				above, z = fz, fz - 0.5
+				-- just under its face the terrain is met again at once, for 12 u: the line starts lower then
+				local again = above and texture == "**displacement**" and z - fz < 0.1
+				above, z = fz, fz - (again and G or 0.5)
 			end
 		end
 
@@ -1215,6 +1226,8 @@ function S.Run(yield, progress)
 	local function meshBlock(ix, iy, z) return (floor(ix / 8) * 8192 + floor(iy / 8)) * 512 + floor((z + 16384) / 128) + 1 end
 
 	for _, area in ipairs(areas) do
+		if not IsValid(area) then continue end
+
 		local a, b = area:GetCorner(0), area:GetCorner(2)
 		local low, high = min(a.z, b.z), max(a.z, b.z)
 
@@ -1321,14 +1334,16 @@ function S.Run(yield, progress)
 
 	-- 1. every place under a roof that the mesh covers: a point every 3 columns, a line up only where the scan has not come yet
 	for k, area in ipairs(areas) do
+		if not IsValid(area) then continue end
+
 		local ix0, ix1, iy0, iy1 = columnsOf(area)
 		expected = expected + (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
 		local ix = ix0
 
-		while ix <= ix1 do
+		while ix <= ix1 and IsValid(area) do
 			local iy = iy0
 
-			while iy <= iy1 do
+			while iy <= iy1 and IsValid(area) do
 				if ix >= 0 and iy >= 0 and ix <= nx and iy <= ny then
 					local x, y = x0 + ix * G, y0 + iy * G
 					p:SetUnpacked(x, y, 0)
@@ -1358,6 +1373,8 @@ function S.Run(yield, progress)
 	-- 2. where the mesh is, among what was read
 	local function markMesh()
 		for _, area in ipairs(areas) do
+			if not IsValid(area) then continue end
+
 			local ix0, ix1, iy0, iy1 = columnsOf(area)
 
 			for ix = ix0, ix1 do

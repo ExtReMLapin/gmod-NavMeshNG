@@ -8,7 +8,7 @@
 --   NavMeshNG.RoomsServer.Start({force, sync}) / Drop() / Busy()
 -- S.RULE goes up when a rule of the scan, of the finder or of the records changes: the files made with another one are computed again.
 -- The clients get nothing, but a super admin who draws the rooms (cl_rooms.lua) gets the file, and again each time it changes.
--- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Read, S.Write, S.Forget, S.Send, S.Progress.
+-- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Areas, S.Read, S.Write, S.Forget, S.Send, S.Progress.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -33,6 +33,7 @@ S.Shoot = function(o) return NavMeshNG.RoomScan.Shoot(o.x0, o.y0, o.x1, o.y1, o.
 S.MapSize = function() return file.Size("maps/" .. game.GetMap() .. ".bsp", "GAME") or 0 end
 S.Read = function(path) return file.Read(path, "DATA") end
 S.Forget = function(path) file.Delete(path, "DATA") end
+S.Areas = function() return navmesh.GetNavAreaCount() end
 
 S.Write = function(path, bytes)
 	file.CreateDir(S.DIR)
@@ -207,7 +208,8 @@ function S.Start(opts)
 
 	if job then giveUp(job, "cancelled") end
 
-	if NavMeshNG.Cvar("navmeshng_rooms") == 0 then return false end
+	-- without a mesh there is nothing to find, and "no room" would be written in place of the good file
+	if NavMeshNG.Cvar("navmeshng_rooms") == 0 or S.Areas() == 0 then return false end
 
 	local j = {force = opts.force}
 
@@ -250,16 +252,35 @@ end
 hook.Add("NavMeshNG_MeshReady", ID, function(info)
 	local fresh = info and info.source == "generated"
 
-	-- a backup restored, a repair: the walls did not move
-	if not fresh and (job or NavMeshNG.Rooms.Ready()) then return end
+	-- a computation under way holds areas of the mesh before: it starts again. Rooms that are there stay with a backup restored or a repair: the walls did not move
+	if job then
+		fresh = fresh or job.force
+	elseif not fresh and NavMeshNG.Rooms.Ready() then
+		return
+	end
 
 	S.Start({force = fresh})
+end)
+
+-- the cleanup makes the entities of the map again: the scan would go through the walls of those it knew
+hook.Add("PostCleanupMap", ID, function()
+	if job then S.Start({force = job.force}) end
 end)
 
 hook.Add("NavMeshNG_GenerationStarted", ID, function() S.Drop() end)
 
 concommand.Add("navmeshng_rooms_rebuild", function(ply)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end
+
+	local NP = NavMeshNG.NavPrep
+
+	if S.Areas() == 0 or NP and NP.Busy() then
+		local text = "[NavMeshNG] rooms: no finished navmesh yet, nothing was made"
+
+		if IsValid(ply) then ply:ChatPrint(text) else MsgN(text) end
+
+		return
+	end
 
 	S.Start({force = true})
 end, nil, "Works out the rooms, the openings and the buildings of the level again (superadmin or console)")
