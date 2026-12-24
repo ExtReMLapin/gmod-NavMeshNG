@@ -64,7 +64,7 @@ local fired
 -- the arguments that make each command do its work
 local WORK = {
 	navmeshng_nav_prepare = {"generate", "replace"}, navmeshng_nav_save = {"confirm"}, navmeshng_nav_backups = {}, navmeshng_nav_restore = {"t08_backup", "confirm"}, navmeshng_nav_cleanup = {"confirm"},
-	navmeshng_nav_check_now = {}, navmeshng_navrepair_now = {}, navmeshng_navrepair_undo = {}, navmeshng_navsliver_now = {}, navmeshng_navsliver_undo = {}, navmeshng_navshow_refresh = {}, navmeshng_navwave_now = {}, navmeshng_zones_rebuild = {}
+	navmeshng_nav_check_now = {}, navmeshng_navrepair_now = {}, navmeshng_navrepair_undo = {}, navmeshng_navsliver_now = {}, navmeshng_navsliver_undo = {}, navmeshng_navshow_refresh = {}, navmeshng_navwave_now = {}, navmeshng_zones_rebuild = {}, navmeshng_rooms_rebuild = {}
 }
 
 local HOSTILE = {
@@ -120,6 +120,7 @@ return ({
 		trip(NS, "OnSwitch", "navmeshng_navshow_refresh", 0)
 		trip(NW, "Start", "navmeshng_navwave_now", true, 0)
 		trip(NavMeshNG.ZonesServer, "Start", "navmeshng_zones_rebuild", true)
+		trip(NavMeshNG.RoomsServer, "Start", "navmeshng_rooms_rebuild", true)
 
 		-- the viewer's switch is read with GetConVar: a cheat convar, never archived
 		local show = GetConVar("navmeshng_navshow")
@@ -164,8 +165,10 @@ return ({
 			name = "server_only 1: a guest, an admin and a superadmin start nothing (but the panel's rebuild, for the superadmin), whatever the arguments and the case of the name, and each refusal is told; the listen host starts everything",
 			func = function()
 				cvar({navmeshng_navboot_server_only = 1})
-				-- the ONE exception (owner, 2026-12-24): the button of the super admins' panel (sv_navview_test.lua)
-				expect(table.concat(table.GetKeys(NB.PANEL), " ")).to.equal("navmeshng_zones_rebuild")
+				-- the ONE exception (owner, 2026-12-24): the two buttons of the super admins' panel (sv_navview_test.lua, sv_rooms_test.lua)
+				local panel = table.GetKeys(NB.PANEL)
+				table.sort(panel)
+				expect(table.concat(panel, " ")).to.equal("navmeshng_rooms_rebuild navmeshng_zones_rebuild")
 
 				for _, role in ipairs({"guest", "admin", "super"}) do
 					for name, work in pairs(WORK) do

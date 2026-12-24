@@ -545,7 +545,7 @@ NavMeshNG.MapReady.Add("NavMeshNG navboot", function() NB.Schedule() end)
 -- every console command of this addon's server files; a test reads the sources and fails when a file registers one that is not here
 NB.COMMANDS = {
 	"navmeshng_nav_prepare", "navmeshng_nav_save", "navmeshng_nav_backups", "navmeshng_nav_restore", "navmeshng_nav_cleanup", "navmeshng_nav_check_now", "navmeshng_navrepair_now", "navmeshng_navrepair_undo",
-	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now", "navmeshng_zones_rebuild"
+	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now", "navmeshng_zones_rebuild", "navmeshng_rooms_rebuild"
 }
 
 -- who may run a command while the rule is on: the server console and rcon (no player), and the host of a listen server. A superadmin or an admin of the game is refused.
@@ -564,7 +564,7 @@ function NB.Allowed(ply, serverOnly, panel)
 end
 
 -- the buttons of the Q menu panel (cl_navmenu.lua): a superadmin may run them even while the rule is on. Harmless ones only.
-NB.PANEL = {navmeshng_zones_rebuild = true}
+NB.PANEL = {navmeshng_zones_rebuild = true, navmeshng_rooms_rebuild = true}
 
 NB.wrapped = NB.wrapped or setmetatable({}, {__mode = "k"})
 

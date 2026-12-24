@@ -143,10 +143,13 @@ return {
 				-- the mesh is announced ready at the end, which starts the in/out map: a job of its own, with its own hold, not the one looked at here
 				local zonesStart = NavMeshNG.ZonesServer.Start
 				NavMeshNG.ZonesServer.Start = function() end
+				local roomsStart = NavMeshNG.RoomsServer.Start
+				NavMeshNG.RoomsServer.Start = function() end
 				expect(NP.Start({cell = 26, spec = {seeds = {}}})).to.beTrue()
 				local timed, hooked, set = timer.Exists("navmeshng_navprep_run"), (hook.GetTable().Think or {}).navmeshng_navprep_run, sets()
 				NP.Cancel()
 				NavMeshNG.ZonesServer.Start = zonesStart
+				NavMeshNG.RoomsServer.Start = roomsStart
 				expect(timed).to.beTrue()
 				expect(hooked).to.equal(nil)
 				expect(set).to.equal("1")

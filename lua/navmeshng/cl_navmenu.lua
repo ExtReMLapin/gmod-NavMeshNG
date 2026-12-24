@@ -1,5 +1,5 @@
--- THE PANEL OF THE Q MENU (Utilities, NavMeshNG): the two drawings of this addon for a super admin, the live navmesh (cl_navshow.lua) and the in/out map
--- (cl_zones.lua). Every box and slider is bound to a convar of this client. The server decides who gets the mesh; the drawings check the rank again.
+-- THE PANEL OF THE Q MENU (Utilities, NavMeshNG): the drawings of this addon for a super admin, the live navmesh (cl_navshow.lua), the in/out map (cl_zones.lua)
+-- and the rooms (cl_rooms.lua). Every box and slider is bound to a convar of this client. The server decides who gets the mesh; the drawings check the rank again.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -29,6 +29,13 @@ function M.Build(panel)
 	panel:CheckBox("Edges and roof height", "navmeshng_zones_show_edges")
 	panel:NumSlider("Distance (units)", "navmeshng_zones_range", 256, 20000, 0)
 	panel:Button("Make the in/out map again", "navmeshng_zones_rebuild")
+
+	panel:Help("ROOMS")
+	panel:Help(NavMeshNG.RoomsView.StatusText())
+	panel:CheckBox("Rooms (a floor colour each)", "navmeshng_rooms_show")
+	panel:CheckBox("Openings (a frame, coloured by kind)", "navmeshng_rooms_show_openings")
+	panel:CheckBox("Buildings (a box each)", "navmeshng_rooms_show_buildings")
+	panel:Button("Make the rooms again", "navmeshng_rooms_rebuild")
 end
 
 hook.Add("AddToolMenuCategories", HOOK, function()

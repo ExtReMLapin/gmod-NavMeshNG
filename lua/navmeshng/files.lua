@@ -37,12 +37,14 @@ NavMeshNG.LISTS = {
 		"navmeshng/sh_navshowsel.lua", -- the navmesh viewer: what to draw around the player (pure)
 		"navmeshng/sh_navwave.lua", -- the shockwave over a fresh mesh: the distance index, the band and the colour (pure)
 		"navmeshng/sh_zonemap.lua", -- the in/out map: the pure model and NavMeshNG.Zones.IsIndoor / Lookup
+		"navmeshng/sh_roommap.lua", -- the rooms, openings and buildings: the records, the file and NavMeshNG.Rooms.At / Room / Opening / Building
 	},
 	client = {
 		"navmeshng/cl_navprogress.lua", -- O3: the bar at the top of the screen
 		"navmeshng/cl_navshow.lua", -- the navmesh viewer, client half: draws the live mesh when navmeshng_navshow is 1 (cheat convar)
 		"navmeshng/cl_navwave.lua", -- the shockwave over a fresh mesh, client half: a ring over the areas the server sent, then nothing stays
 		"navmeshng/cl_zones.lua", -- the in/out map, client half: the answers and the debug drawing
+		"navmeshng/cl_rooms.lua", -- the rooms, client half: the three drawings of a super admin
 		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the switches and sliders of the two drawings
 	},
 	server = {
@@ -64,6 +66,9 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_navshow.lua", -- the navmesh viewer, server half: reads the live mesh and streams it to the client that asked (navmeshng_navshow, a cheat convar)
 		"navmeshng/sv_navwave.lua", -- the shockwave over a fresh mesh, server half: sends the areas to the admins at the end of a generation (navmeshng_navwave), navmeshng_navwave_now plays it by hand
 		"navmeshng/sv_zones.lua", -- the in/out map of the level from the areas, navmeshng_zones
+		"navmeshng/sv_roomscan.lua", -- the rooms, 1: floors, ceilings and walls read with rays
+		"navmeshng/sv_roomfind.lua", -- the rooms, 2: rooms, openings and buildings found in the scan (pure)
+		"navmeshng/sv_rooms.lua", -- the rooms, 3: when they are made, their file, the hooks and the super admins who draw them, navmeshng_rooms
 		"navmeshng/sv_navdetour.lua", -- navmesh.BeginGeneration, IsGenerating, Load... lead to this addon, navmeshng_detour
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},

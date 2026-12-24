@@ -105,11 +105,11 @@ return ({
 			end
 		},
 		{
-			name = "the panel has every switch and slider of the two drawings, and each names a convar that exists",
+			name = "the panel has every switch and slider of the drawings, and each names a convar that exists",
 			func = function()
 				local p = fakePanel()
 				NavMeshNG.Menu.Build(p)
-				expect(table.concat(p.checks, " ")).to.equal("navmeshng_view_mesh navmeshng_zones_show navmeshng_zones_show_in navmeshng_zones_show_out navmeshng_zones_show_faces navmeshng_zones_show_edges")
+				expect(table.concat(p.checks, " ")).to.equal("navmeshng_view_mesh navmeshng_zones_show navmeshng_zones_show_in navmeshng_zones_show_out navmeshng_zones_show_faces navmeshng_zones_show_edges navmeshng_rooms_show navmeshng_rooms_show_openings navmeshng_rooms_show_buildings")
 				expect(table.concat(p.sliders, " ")).to.equal("navmeshng_view_radius navmeshng_view_max_draw navmeshng_view_lift navmeshng_zones_range")
 
 				for _, list in ipairs({p.checks, p.sliders}) do
