@@ -5,7 +5,7 @@ local S
 local saved, level
 
 local G = 16
-local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "shotBlocks"}
+local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "shotBlocks"}
 
 -- ------------------------------------------------------------------------------------------------------------------------------------
 -- The made-up level: level.boxes[i] = {x0, y0, z0, x1, y1, z1, sky, ent, crust}; crust = only the top face is there, for a line that comes from above (terrain)
@@ -110,7 +110,11 @@ local function area(x0, y0, x1, y1, z)
 	local a = {
 		GetCorner = function(_, i) return i == 0 and Vector(x0, y0, z) or Vector(x1, y1, z) end,
 		GetZ = function() return z end,
+		next = {},
+		steps = {},
 	}
+	a.GetAdjacentAreas = function() return a.next end
+	a.GetLadders = function() return a.steps end
 	level.areas[#level.areas + 1] = a
 
 	return a
@@ -122,6 +126,7 @@ local function entity(class, more)
 	for k, v in pairs(more or {}) do e[k] = v end
 	e.IsValid = function() return true end
 	e.GetClass = function() return class end
+	e.CreatedByMap = function() return not e.spawned end
 	e.EntIndex = function() return id end
 	e.MapCreationID = function() return 1000 + id end
 	e.GetPos = function() return e.pos end
@@ -132,6 +137,7 @@ local function entity(class, more)
 	e.GetInternalVariable = function(_, k) return e.vars[k] end
 	e.HasSpawnFlags = function() return false end
 	e.IsSolid = function() return e.solid end
+	e.WorldSpaceCenter = function() return e.pos + (e.lo + e.hi) / 2 end
 	e.Health = function() return e.health or 0 end
 	e.WorldSpaceAABB = function() return e.pos + e.lo, e.pos + e.hi end
 	level.entities[id] = e
@@ -200,6 +206,12 @@ return ({
 		S.Ladders = function() return level.ladders or {} end
 		S.Bounds = function() return Vector(-32, -32, -32), Vector(level.size[1] + 32, level.size[2] + 32, level.size[3] + 32) end
 		S.Solid = function(e) return e.fixed == true end
+		S.Nearest = function(p)
+			for _, a in ipairs(level.areas) do
+				local lo, hi = a:GetCorner(0), a:GetCorner(2)
+				if p.x >= lo.x and p.x <= hi.x and p.y >= lo.y and p.y <= hi.y and math.abs(p.z - lo.z) <= 100 then return a end
+			end
+		end
 	end,
 	afterEach = function()
 		for _, k in ipairs(SEAMS) do S[k] = saved[k] end
@@ -422,6 +434,60 @@ return ({
 				expect(W.n > 300).to.beTrue()
 				expect(count(W.f, 0)).to.equal(0)
 				expect(info.columns < 5000).to.beTrue()
+			end
+		},
+		{
+			name = "a piece of mesh with nothing in it (a hollow of the map) is not scanned; a door, a spawn or a link to a piece that has one keeps it",
+			func = function()
+				ground(2048, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				house(768, 256, 1024, 512, 128)
+				house(1280, 256, 1536, 512, 128)
+				local a, b, c = area(270, 270, 330, 330, 0), area(780, 270, 840, 330, 0), area(1300, 270, 1360, 330, 0)
+				-- nothing marks any piece: all of them count
+				expect((run()).n).to.equal(3 * 225)
+				entity("info_player_start", {pos = Vector(300, 300, 8)})
+				local W, info = run()
+				expect(W.n).to.equal(225)
+				expect(cell(W, 300, 300) ~= nil).to.beTrue()
+				expect(info.empty).to.equal(2)
+				-- what sits in the walls of a map or came with the players proves nothing
+				entity("npc_antlion_grub", {pos = Vector(800, 300, 8)})
+				entity("prop_physics", {pos = Vector(800, 300, 8), spawned = true})
+				expect((run()).n).to.equal(225)
+				entity("prop_physics", {pos = Vector(800, 300, 8)})
+				expect((run()).n).to.equal(2 * 225)
+				-- a drop goes one way: from the hollow into the house is not a way into the hollow; a ladder goes both ways
+				level.entities[4] = nil
+				b.next = {a}
+				expect((run()).n).to.equal(225)
+				b.next, a.next = {}, {b}
+				expect((run()).n).to.equal(2 * 225)
+				b.steps, c.steps = {{GetID = function() return 7 end}}, {{GetID = function() return 7 end}}
+				expect((run()).n).to.equal(3 * 225)
+			end
+		},
+		{
+			name = "a drop beside a rock leads under the terrain: the mesh is not followed through there",
+			func = function()
+				ground(2048, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				house(1280, 256, 1536, 512, 128)
+				-- the terrain is met from above only
+				box(560, 128, 190, 1700, 700, 200, {crust = true})
+				local a, under, b = area(270, 270, 330, 330, 0), area(600, 270, 1200, 330, 0), area(1300, 270, 1360, 330, 0)
+				a.next, under.next = {under}, {b}
+				entity("info_player_start", {pos = Vector(300, 300, 8)})
+				local W, info = run()
+				expect(W.n).to.equal(225)
+				expect(info.empty).to.equal(2)
+				-- one point of the area under the ground is enough: rocks hide the rest of it
+				box(600, 128, 100, 1100, 700, 110)
+				expect((run()).n).to.equal(225)
+				level.boxes[#level.boxes] = nil
+				-- a cellar has the terrain above its roof: a place like any other
+				a.next = {b}
+				expect((run()).n).to.equal(2 * 225)
 			end
 		},
 		{

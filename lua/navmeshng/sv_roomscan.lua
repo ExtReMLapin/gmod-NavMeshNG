@@ -15,7 +15,8 @@
 -- a solid tells where it ends for a brush (FractionLeftSolid) and not for a prop or terrain; the outside of the map is hit like a floor (util.IsInWorld).
 -- No entity is changed. The lines meet the world, its static props and the entities of a WHITELIST: what the map made and nobody moves (NavMeshNG.NavObstacle, the rule of the generator). Doors, what they carry, breakables,
 -- players, NPCs, weapons, items, ragdolls, movers and loose props are not in it, whenever they spawn. The engine reads the list again at each line (56 entities: 10 us a line, 2: 3 us), hence one short list per block of the map.
--- Test seams: S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds.
+-- The mesh also goes where nobody does: the hollows between the walls and under the terrain. What no spawn, door or object leads to is not scanned (S.Lived).
+-- Test seams: S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds, S.Nearest.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -44,6 +45,7 @@ S.Hull = S.Hull or util.TraceHull
 S.InWorld = S.InWorld or util.IsInWorld
 S.Areas = S.Areas or function() return navmesh.GetAllNavAreas() end
 S.Entities = S.Entities or function() return ents.GetAll() end
+S.Nearest = S.Nearest or function(p) return navmesh.GetNearestNavArea(p, false, 100, false, false) end
 
 S.Bounds = S.Bounds or function()
 	local lo, hi = game.GetWorld():GetModelBounds()
@@ -840,6 +842,114 @@ end
 
 local DX, DY = {1, -1, 0, 0}, {0, 0, 1, -1}
 
+-- what a mapper puts where somebody goes. Not the grubs, they sit in the rock
+local MARKS = {"^info_player_", "^gmod_player_start$", "^info_landmark$", "^info_teleport_destination$", "^item_", "^weapon_", "^npc_", "^func_door", "^prop_door_rotating$", "^func_button$", "^func_breakable",
+	"^prop_physics", "^prop_vehicle"}
+local NO_MARK = {npc_antlion_grub = true, npc_bullseye = true}
+
+local function marks(e)
+	local class = IsValid(e) and e:GetClass()
+
+	if not class or NO_MARK[class] or not e:CreatedByMap() then return false end
+
+	for _, pattern in ipairs(MARKS) do
+		if string.find(class, pattern) then return true end
+	end
+
+	return false
+end
+
+-- is this area under the terrain: from one of its points a line up goes out through the back of the ground, and the way down meets it (rocks can hide the other points; no area is on both sides)
+local function buried(area, top)
+	local a, b = area:GetCorner(0), area:GetCorner(2)
+	local far = max(abs(b.x - a.x), abs(b.y - a.y)) > 64 and 1 or 0
+	local q = {mask = MASK_PLAYERSOLID, filter = {}, whitelist = true, output = {}}
+	local p = Vector(0, 0, 0)
+
+	for i = -far, far do
+		for j = -far, far do
+			p:SetUnpacked(a.x + (b.x - a.x) * (0.5 + i / 3), a.y + (b.y - a.y) * (0.5 + j / 3), 0)
+			local z = area:GetZ(p) + 36
+			q.start, q.endpos = Vector(p.x, p.y, z), Vector(p.x, p.y, top)
+			S.Trace(q)
+			local up = q.output.Fraction
+
+			if not q.output.StartSolid then
+				local high = z + (top - z) * up - 1
+				q.start, q.endpos = Vector(p.x, p.y, high), Vector(p.x, p.y, z)
+				S.Trace(q)
+				if high > z and q.output.Hit and q.output.HitTexture == "**displacement**" then return true end
+			end
+		end
+	end
+
+	return false
+end
+
+-- Lived(areas, entities, rest) -> the areas that can be walked to, not through the hollow under the terrain, from a place where the map put something, how many were left out. All of them when nothing marks any place
+function S.Lived(areas, entities, rest)
+	local rungs, lived, todo = {}, {}, {}
+
+	for i, area in ipairs(areas) do
+		lived[area] = false
+
+		for _, ladder in ipairs(area:GetLadders()) do
+			local id = ladder:GetID()
+			rungs[id] = rungs[id] or {}
+			table.insert(rungs[id], area)
+		end
+
+		if i % 256 == 0 then rest() end
+	end
+
+	local _, hi = S.Bounds()
+	local top, dark = min(hi.z + 64, 16300), {}
+
+	local function reach(area)
+		if lived[area] ~= false or dark[area] then return end
+
+		dark[area] = buried(area, top)
+		if dark[area] then return end
+
+		lived[area] = true
+		todo[#todo + 1] = area
+	end
+
+	for _, e in ipairs(entities) do
+		if marks(e) then
+			local area = S.Nearest(e:WorldSpaceCenter())
+
+			if area then reach(area) end
+		end
+	end
+
+	if #todo == 0 then return areas, 0 end -- nothing marks any place
+
+	local steps = 0
+
+	while #todo > 0 do
+		local area = table.remove(todo)
+
+		for _, other in ipairs(area:GetAdjacentAreas()) do reach(other) end
+
+		for _, ladder in ipairs(area:GetLadders()) do
+			for _, other in ipairs(rungs[ladder:GetID()] or {}) do reach(other) end
+		end
+
+		steps = steps + 1
+
+		if steps % 16 == 0 then rest() end
+	end
+
+	local out = {}
+
+	for _, area in ipairs(areas) do
+		if lived[area] then out[#out + 1] = area end
+	end
+
+	return out, #areas - #out
+end
+
 function S.Run(yield, progress)
 	yield, progress = yield or function() end, progress or function() end
 
@@ -852,7 +962,8 @@ function S.Run(yield, progress)
 		idle = idle + SysTime() - t
 	end
 
-	local areas = S.Areas()
+	local areas
+	areas, info.empty = S.Lived(S.Areas(), S.Entities(), rest)
 	local lo, hi = S.Bounds()
 	local bx, by = floor(lo.x / G) - 2, floor(lo.y / G) - 2
 	local nx, ny = min(65535, floor(hi.x / G) + 3 - bx), min(65535, floor(hi.y / G) + 3 - by)
