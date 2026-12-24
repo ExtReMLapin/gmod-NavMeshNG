@@ -34,8 +34,8 @@
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_navsliver", "1", "NM-19: areas of the navmesh the soldier's body does not fit in are cut off or made dearer, and a link that climbs onto a railing-wide ledge is removed (in memory only). 0 = off")
-NavMeshNG.AddCvar("navmeshng_navsteep", "1", "NM-19: a link over a slope steeper than 45 degrees where the body starts inside the world is removed (in memory only). 0 = off")
+NavMeshNG.AddCvar("navmeshng_navsliver", "1", "NM-19: areas of the navmesh a body does not fit in are cut off or made dearer, and a link that climbs onto a railing-wide ledge is removed. Part of the generation for our meshes (regenerate after a change), in memory at each load for the others. 0 = off")
+NavMeshNG.AddCvar("navmeshng_navsteep", "1", "NM-19: a link over a slope steeper than 45 degrees where the body starts inside the world is removed. Part of the generation for our meshes (regenerate after a change), in memory at each load for the others. 0 = off")
 
 local NSL = {}
 NavMeshNG.NavSliver = NSL
@@ -52,6 +52,7 @@ NSL.SIDE = 14 -- u: the perch test looks for floor this far outside the long edg
 NSL.INTO = 12 -- u: the steep test stands the body this far inside each area
 NSL.RISER_MAX = 30 -- u: a stair riser (sv_navstairs.lua)
 NSL.DELAY = 11 -- s after InitPostEntity (the repair of sv_navrepair.lua starts at 8 s)
+NSL.BAKED_GEN = 16 -- issue 1: the meshes of this generator version on hold the pass already (NSL.Bake): a load does not run it again
 NSL.State = {}
 -- fnavred (2026-12-04): the marks are keyed by area id, and a generated mesh that replaces the loaded one numbers its areas again (navgen_gate_job: 15 ids of the map's own slivers
 -- fell on the generated mesh's areas, one of them a 1248 u corridor priced 8 times, and a walk of 24 s took 33 s by a detour). A mark is only about the mesh it was made on: the
@@ -403,6 +404,17 @@ NSL.State.Areas = function()
 	return navmesh.GetAllNavAreas()
 end
 
+-- is the mesh in memory one the pass was already part of?
+NSL.State.Baked = function()
+	local NP = NavMeshNG.NavPrep
+
+	if not (NP and NP.MeshOrigin) then return false end
+
+	local source, gen = NP.MeshOrigin()
+
+	return source == "generator" and (gen or 0) >= NSL.BAKED_GEN
+end
+
 NSL.State.Source = function()
 	local NP = NavMeshNG.NavPrep
 
@@ -520,8 +532,10 @@ local function skip(why)
 	return {skipped = why, isolate = 0, precise = 0, perch = 0, steep = 0, removed = 0}
 end
 
-local function gates()
+local function gates(baking)
 	if not NSL.Enabled() then return "off" end
+
+	if baking then return nil end -- the generation itself asks (NSL.Bake)
 
 	if NSL.State.Busy() then return "a generation runs" end
 
@@ -558,7 +572,7 @@ end
 
 local function execute(opt)
 	local yield = opt.yield or noop
-	local why = gates()
+	local why = gates(opt.baking)
 
 	if why then return skip(why) end
 
@@ -582,11 +596,13 @@ local function execute(opt)
 	if done and pre == done.pre then done, result = nil, nil end
 
 	local plan = NSL.PlanMesh(areas, yield)
-	local why2 = gates()
+	local why2 = gates(opt.baking)
 
 	if why2 then return skip(why2) end
 
 	local function cut(a, b, kind)
+		if opt.marksOnly then return end -- a baked mesh: its links are as saved
+
 		local from, to = list[a], list[b]
 
 		if IsValid(from) and IsValid(to) and areas[a].to[b] then
@@ -647,6 +663,21 @@ function NSL.Run(opt)
 	return execute(opt or {})
 end
 
+-- issue 1: the pass as the last step of a generation: its cuts are in the mesh that is counted, cached and saved
+function NSL.Bake(yield)
+	if run then
+		NavMeshNG.StopTick(HOOK)
+		run = nil
+	end
+
+	local res = execute({yield = yield, baking = true})
+	res.baked = true
+
+	if not res.skipped and res.removed + res.precise > 0 then NSL.State.Print(NSL.Summary(res)) end
+
+	return res
+end
+
 function NSL.Marked(id)
 	return marks[id] == true and (marksSig == nil or marksSig == NSL.State.MeshSig())
 end
@@ -697,8 +728,8 @@ function NSL.Summary(res)
 		return "[NavMeshNG] navmesh slivers: nothing done (" .. res.skipped .. ")" .. (count > 0 and (": " .. count .. " links removed earlier") or "")
 	end
 
-	return string.format("[NavMeshNG] navmesh slivers: %d areas cut off, %d made dearer, %d climbs onto a ledge and %d steep links removed (%d links in all, %.2f s; in memory only)",
-		res.isolate, res.precise, res.perch, res.steep, res.removed, res.seconds or 0)
+	return string.format("[NavMeshNG] navmesh slivers: %d areas cut off, %d made dearer, %d climbs onto a ledge and %d steep links removed (%d links in all, %.2f s; %s)",
+		res.isolate, res.precise, res.perch, res.steep, res.removed, res.seconds or 0, res.baked and "part of the generated mesh" or "in memory only")
 end
 
 -- Gives every removed link back. Returns how many.
@@ -748,11 +779,14 @@ function NSL.Tick()
 		return
 	end
 
+	local mine = run
 	local t0 = SysTime()
 	run.sliceEnd = t0 + NSL.State.Budget()
 
 	local ok, res = coroutine.resume(run.co)
 	local ms = (SysTime() - t0) * 1000
+
+	if run ~= mine then return end -- the mesh was renewed inside the slice: the run is over
 
 	run.ticks, run.ms = run.ticks + 1, run.ms + ms
 	if ms > run.maxMs then run.maxMs = ms end
@@ -771,7 +805,7 @@ function NSL.Tick()
 	end
 end
 
-function NSL.Start()
+function NSL.Start(opt)
 	if run then return false, "already running" end
 
 	local why = gates()
@@ -784,10 +818,20 @@ function NSL.Start()
 		if run and run.sliceEnd and SysTime() >= run.sliceEnd then coroutine.yield() end
 	end
 
-	run.co = coroutine.create(function() return execute({yield = slice}) end)
+	local marksOnly = opt and opt.marksOnly
+	run.co = coroutine.create(function() return execute({yield = slice, marksOnly = marksOnly}) end)
 	NavMeshNG.EveryTick(HOOK, NSL.Tick)
 
 	return true
+end
+
+-- the pass at map load. A baked mesh is left as saved; only the "dearer" marks, which no .nav holds, are computed again, for the soldier addon that reads them
+function NSL.LoadPass()
+	if not NSL.State.Baked() then return NSL.Start() end
+
+	if NavMeshNG.Bridge.Soldier() then return NSL.Start({marksOnly = true}) end
+
+	return false, "baked"
 end
 
 local epoch = 0
@@ -816,7 +860,7 @@ NavMeshNG.MapReady.Add("NavMeshNG navsliver", function()
 	local function attempt()
 		if mine ~= epoch or not NSL.Enabled() then return end
 
-		local ok, why = NSL.Start()
+		local ok, why = NSL.LoadPass()
 
 		-- the repair of sv_navrepair.lua (or a generation) is still at work: look again in two seconds
 		if not ok and (why == "the repair runs" or why == "a generation runs") and tries < TICKS_WAIT then

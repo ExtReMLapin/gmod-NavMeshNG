@@ -859,6 +859,9 @@ function NP.Generate(opts)
 	r.crouch = stats.crouch -- NM-11: the areas marked CROUCH (navmeshng_navgen_crouch)
 	r.areasBefore = before
 	r.areas = navmesh.GetNavAreaCount()
+	-- issue 1: the narrow and steep links are taken out HERE, before the mesh is counted, cached or saved, not again at each load (sv_navsliver.lua)
+	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas") end) end
+
 	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end) -- O3: the count hands the frame back too
 
 	if ladderStats then ladderPass(r, spec.ladders, ladderStats, opts.tick and function() opts.tick(1, 1, "areas") end) end
@@ -1586,7 +1589,7 @@ end
 -- (it is then built and written again): another .bsp, another generator version, other options, a file cut short or edited. Never maps/.
 
 NP.CACHE_FORMAT = 2 -- 2 (NAVSPEED4): the corners keep the engine's float (nine digits, not one decimal), the climb links and the time of the build are in the file
-NP.GEN_VERSION = 15 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14, the .ain ground nodes are seeds without him too / the edge cases of the obstacle rule and the ladders of a map that were missed or badly placed / narrow doors, treads of 12 u, the side and the length of a link, edges of nudged cells, the toy room of a 3D skybox left out on more maps = 15)
+NP.GEN_VERSION = 16 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14, the .ain ground nodes are seeds without him too / the edge cases of the obstacle rule and the ladders of a map that were missed or badly placed / narrow doors, treads of 12 u, the side and the length of a link, edges of nudged cells, the toy room of a 3D skybox left out on more maps = 15, the narrow / steep pass baked into the mesh = 16)
 
 NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 
@@ -1613,7 +1616,7 @@ function NP.CacheSig(opt)
 		-- NAVSPEED4: the options that change the mesh and had no letter in nm16 (a cache is read by `generate replace` now, so none may be missing): what the body traces see (entities), the BSP floor seeds,
 		-- the open sides that reach the last body position, the nudge through narrow doors, the step sweep, the stair flights
 		opts = opt.opts or ("e" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_entities")) .. "b" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds")) .. "r" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_edge_reach")) .. "n" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_nudge"))
-			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders"))),
+			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))),
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
 		-- NM-16: the wall rows, the flat merge and the touch links change the mesh: three digits 0 / 1

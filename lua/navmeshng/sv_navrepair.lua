@@ -199,7 +199,8 @@ end
 NR.State.Source = function()
 	local NP = NavMeshNG.NavPrep
 
-	return NP and NP.MeshSource and NP.MeshSource() or "engine"
+	-- who MADE the mesh, not where it was read from: a mesh of ours loaded again (no boot flow) is read by the engine and is still ours
+	return NP and NP.MeshOrigin and (NP.MeshOrigin()) or "engine"
 end
 
 NR.State.Busy = function()
@@ -607,11 +608,14 @@ function NR.Tick()
 		return
 	end
 
+	local mine = run
 	local t0 = SysTime()
 	run.sliceEnd = t0 + NR.State.Budget()
 
 	local ok, res = coroutine.resume(run.co)
 	local ms = (SysTime() - t0) * 1000
+
+	if run ~= mine then return end -- the mesh was renewed inside the slice: the run is over
 
 	run.ticks, run.ms = run.ticks + 1, run.ms + ms
 	if ms > run.maxMs then run.maxMs = ms end
