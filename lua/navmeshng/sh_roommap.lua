@@ -25,6 +25,7 @@ local RM = NavMeshNG.RoomMap
 RM.FORMAT_VERSION = 1
 RM.FLOORS, RM.CEILINGS = 24, 64 -- how far apart the floors and the ceilings of one rect may be
 RM.LEVEL = 96 -- a room this much over the one before it starts a level
+RM.MAN = 72 -- a standing player
 RM.BELOW = 24 -- a foot this much under the sampled floor (a step between two columns) is still in the room
 RM.PANE = 16 -- how far from a pane the middle of its opening may be
 RM.KINDS = {"door", "passage", "window", "breach", "ledge", "stairs", "ladder"}
@@ -183,8 +184,8 @@ local function median(t)
 end
 
 -- The cells of a room cut into rectangles: from the first free cell (lowest row, then lowest column) as far as it goes in x, then in y. list is in the order row, column, floor.
-local function rectangles(world, list, wide, yield)
-	local ix, iy, f, c, g = world.ix, world.iy, world.f, world.c, world.g
+local function rectangles(world, c, list, wide, yield)
+	local ix, iy, f, g = world.ix, world.iy, world.f, world.g
 	local first = {} -- [column] = its first place in the list; the other floors of the column follow
 
 	for p = #list, 1, -1 do first[iy[list[p]] * wide + ix[list[p]]] = p end
@@ -337,8 +338,26 @@ local function sides(world, list, yield)
 	return q(max(long, wide)), q(min(long, wide))
 end
 
+-- the ceilings of the cells of a room. Under a hole in the roof it is the highest ceiling of the room and not the sky, but never less than a man over the floor
+local function lids(world, list)
+	local f, c, sky, roof = world.f, world.c, world.sky, -math.huge
+
+	for _, i in ipairs(list) do
+		if not sky[i] then roof = max(roof, c[i]) end
+	end
+
+	if roof == -math.huge then return c end
+
+	local out = {}
+
+	for _, i in ipairs(list) do out[i] = sky[i] and min(c[i], max(roof, f[i] + RM.MAN)) or c[i] end
+
+	return out
+end
+
 local function measure(world, list, wide, yield)
-	local ix, iy, f, c, fill = world.ix, world.iy, world.f, world.c, world.fill
+	local ix, iy, f, fill = world.ix, world.iy, world.f, world.fill
+	local c = lids(world, list)
 	local plain, low = {}, {}
 
 	for _, i in ipairs(list) do
@@ -374,7 +393,7 @@ local function measure(world, list, wide, yield)
 	local r = {area = #list * world.g * world.g, floor = q(median(floors)), ceiling = q(median(heights)), link = false, building = 0, level = 0}
 	r.center = Vector(q(world.x0 + ix[middle] * world.g), q(world.y0 + iy[middle] * world.g), q(f[middle]))
 	r.length, r.width = sides(world, list, yield)
-	r.rects = rectangles(world, list, wide, yield)
+	r.rects = rectangles(world, c, list, wide, yield)
 
 	return r
 end

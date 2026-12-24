@@ -696,6 +696,27 @@ return ({
 			end
 		},
 		{
+			name = "a hole in the roof: the open part of a room goes up to its roof, not to the sky; a floor above that roof keeps the height of a man",
+			func = function()
+				local w, found = empty()
+				floor(w, found, {"11111111", "11111111", "11111111", "11111111"}, {ceil = function(ix) return ix < 6 and 128 or 1920 end, floor = function(ix) return ix == 7 and 100 or 0 end})
+				for i = 1, w.n do w.sky[i] = w.c[i] == 1920 end
+				found.buildings[1] = {1}
+				local map = RM.Build(w, found, yes)
+				expect(map.rooms[1].maxs.z).to.equal(172)
+				expect(map.buildings[1].maxs.z).to.equal(172)
+				expect(map.rooms[1].ceiling).to.equal(128)
+				local at = RM.Index(map)
+				expect(RM.At(at, 100, 32, 60)).to.equal(1)
+				expect(RM.At(at, 100, 32, 300)).to.equal(0)
+				expect(RM.At(at, 120, 32, 100)).to.equal(1)
+				expect(w.c[8]).to.equal(1920) -- the World is not changed
+				-- without any roof the height stays as it was read
+				for i = 1, w.n do w.sky[i] = true end
+				expect(RM.Build(w, found, yes).rooms[1].maxs.z).to.equal(1920)
+			end
+		},
+		{
 			name = "At on a staircase from one room to the other: every step answers a room, the lower one then the upper one, once",
 			func = function()
 				local w, found = empty()
