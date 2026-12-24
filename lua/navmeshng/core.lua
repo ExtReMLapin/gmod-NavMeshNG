@@ -450,6 +450,47 @@ if SERVER then
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The hooks other addons (and this one) plug into, server side:
+--   NavMeshNG_GenerationStarted(info)        {map, cell, replace}
+--   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
+--   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
+--   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "shipped" | "cache" | "restored", ours}: the areas are there to be read
+--                                            (the repair and narrow-area passes may still change links some seconds after a load)
+--   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
+
+if SERVER then
+	local ready
+
+	G.ReportHookError = G.ReportHookError or ErrorNoHaltWithStack
+
+	-- a listener that raises must not stop the work that announces
+	function G.Emit(name, ...)
+		local ok, err = pcall(hook.Run, name, ...)
+
+		if not ok then G.ReportHookError("[NavMeshNG] a " .. name .. " hook failed: " .. tostring(err) .. "\n") end
+	end
+
+	function G.EmitStarted(info)
+		ready = nil
+		G.Emit("NavMeshNG_GenerationStarted", info)
+	end
+
+	function G.EmitReady(source, ours, areas)
+		ready = {map = game.GetMap(), areas = areas or navmesh.GetNavAreaCount(), source = source, ours = ours and true or false}
+		G.Emit("NavMeshNG_MeshReady", ready)
+	end
+
+	-- the mesh is being renewed or was dropped
+	function G.ForgetReady()
+		ready = nil
+	end
+
+	function G.ReadyInfo()
+		return ready
+	end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The work spread over frames, and the server that has to stay awake for it
 --   NavMeshNG.EveryTick(id, fn) / StopTick(id)   fn at every tick, from a timer: hook.Call stops at the first Think hook of ANY addon that returns a value
 --   NavMeshNG.Awake.Hold(id) / Release(id)       a dedicated server with no player hibernates (sv_hibernate_think 0, the engine's default): one Think after the map's

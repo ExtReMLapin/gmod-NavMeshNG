@@ -339,6 +339,10 @@ function NS.Run(W, plan, ctx)
 		plan.unlinked = res.unlinked or 0
 		-- NAVGUI-1: the mesh in memory is now the backup's, rebuilt: not the engine's (the window's orange banner)
 		if NavMeshNG.NavPrep and NavMeshNG.NavPrep.MarkReplaced then NavMeshNG.NavPrep.MarkReplaced("restore", res.areas) end
+
+		-- a restored backup is not a mesh of ours for the next starts (manifest.source below)
+		NavMeshNG.Emit("NavMeshNG_MeshRestored", {map = plan.map, areas = res.areas})
+		NavMeshNG.EmitReady("restored", false, res.areas)
 	end
 
 	-- who made it, asked while the file it was loaded from is still there: only a mesh of our generator is ours at the next starts (NavSnap.SavedHashes)

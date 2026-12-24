@@ -1247,8 +1247,18 @@ local function finish(res, why)
 		if job.replace then NP.MarkReplaced("generator", res.areas) end
 	end
 
+	NavMeshNG.Emit("NavMeshNG_GenerationFinished", res, why)
+
+	-- the boot flow announces its own mesh once it is saved (sv_navboot.lua), which may happen inside onDone: asked before
+	local boot = NavMeshNG.NavBoot
+	local booting = boot and boot.Working()
+
 	if job.onDone then
 		job.onDone(res, why)
+	end
+
+	if not booting and not running and navmesh.GetNavAreaCount() > 0 then
+		NavMeshNG.EmitReady(res and (res.fromCache and "cache" or "generated") or "loaded", res ~= nil or NP.MeshOrigin() == "generator")
 	end
 end
 
@@ -1351,6 +1361,8 @@ function NP.Start(opts, onDone)
 		end)
 	end
 
+	NavMeshNG.EmitStarted({map = game.GetMap(), cell = opts.cell, replace = job.replace})
+
 	NavMeshNG.EveryTick("navmeshng_navprep_run", function()
 		local t0 = SysTime()
 		sliceEnd = t0 + NavMeshNG.SliceSeconds()
@@ -1393,6 +1405,7 @@ function NP.StartFallback()
 			NF.builtFor = game.GetMap()
 			NF.lastBuild = {areas = n, source = "generator cache", seconds = SysTime() - t0}
 			print(string.format("[NavMeshNG] This map has neither a navmesh nor a node graph: read %d walking areas of the addon's generator from data/%s in %.2f s (navmeshng_nav_cache).", n, NP.CachePath(game.GetMap()), SysTime() - t0))
+			NavMeshNG.EmitReady("cache", true, n)
 
 			return true
 		end

@@ -183,15 +183,24 @@ function NB.Working()
 	return working
 end
 
-local function announce(W, info)
+local function liveAreas(W)
+	return W.liveAreas and W.liveAreas() or 0
+end
+
+-- the one announce of a run; then the mesh that is in memory, when there is one, is ready (after a failure: the one that was there, not ours)
+local function announce(W, info, source)
 	working = false
 	NavMeshNG.Awake.Release("navmeshng_navboot")
 	W.announce(info)
+
+	local areas = liveAreas(W)
+
+	if areas > 0 then NavMeshNG.EmitReady(info.ok and (source or "generated") or "loaded", info.ok, areas) end
 end
 
 -- the end of a run that built or installed a mesh: `done` = {areas, seconds}; the mesh is written first when the plan says so. ONE announce, whatever happens.
 local function finishWith(W, done, saved, saveWhy)
-	announce(W, {ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map()})
+	announce(W, {ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map()}, done.source)
 end
 
 -- waits (one second at a time) for the passes that follow a generation, then writes the mesh and announces
@@ -214,7 +223,7 @@ local function afterBuild(W, plan, res, why)
 		return
 	end
 
-	local done = {areas = res.areas or 0, seconds = res.seconds}
+	local done = {areas = res.areas or 0, seconds = res.seconds, source = res.fromCache and "cache" or "generated"}
 
 	if plan.save then
 		saveWhenIdle(W, done, 0)
@@ -280,6 +289,9 @@ function NB.Run(W)
 	local inp = NB.Gather(W)
 	local plan = NB.Plan(inp)
 
+	-- with the flow off the mesh the engine loaded is still announced
+	if plan.act == "off" and liveAreas(W) > 0 then NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator", liveAreas(W)) end
+
 	if plan.act == "off" or plan.act == "done" or plan.act == "busy" then return plan end
 
 	NB.ranFor = inp.map
@@ -299,6 +311,8 @@ function NB.Run(W)
 
 		if W.stairs then W.stairs() end
 
+		if liveAreas(W) > 0 then NavMeshNG.EmitReady("loaded", inp.ours, liveAreas(W)) end
+
 		return plan
 	end
 
@@ -312,7 +326,7 @@ function NB.Run(W)
 				st[inp.map] = {installed = inp.shipped.sha, at = os.time()}
 				W.writeState(st)
 				NB.last.ours, NB.last.gen = true, inp.shipped.entry and inp.shipped.entry.gen
-				local done = {areas = inp.shipped.entry and inp.shipped.entry.areas or inp.shipped.areas, seconds = seconds}
+				local done = {areas = inp.shipped.entry and inp.shipped.entry.areas or inp.shipped.areas, seconds = seconds, source = "shipped"}
 
 				if plan.save then
 					saveWhenIdle(W, done, 0)
@@ -365,6 +379,7 @@ function NB.RealWorld()
 	local W = {}
 
 	function W.map() return game.GetMap() end
+	function W.liveAreas() return navmesh.GetNavAreaCount() end
 	function W.cvar(name) return NavMeshNG.Cvar(name) end
 	function W.busy() return NavMeshNG.NavSave.RealWorld().busy() end
 	function W.verify() return NavMeshNG.NavSnap.Verify() end

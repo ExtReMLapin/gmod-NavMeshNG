@@ -589,6 +589,30 @@ return ({
 			end
 		},
 		{
+			name = "restore: the hooks say the backup is in memory (MeshRestored, then MeshReady, not ours)",
+			func = function()
+				local W = fakeWorld({mod = {["maps/gm_test.nav"] = ORIGINAL}, areas = 7})
+				NS.Command(superAdmin(), "save", {"confirm"}, W)
+				local base = "gm_test_" .. NS.Stamp(1798000000)
+				local W2 = fakeWorld({now = 1798000500, data = W.files.data, mod = W.files.mod, areas = 7})
+				local seen = {}
+
+				for _, name in ipairs({"NavMeshNG_MeshRestored", "NavMeshNG_MeshReady"}) do
+					hook.Add(name, "navmeshng_test_restore", function(info) seen[#seen + 1] = {name = name, info = info} end)
+				end
+
+				NS.Command(superAdmin(), "restore", {base, "confirm"}, W2)
+				hook.Remove("NavMeshNG_MeshRestored", "navmeshng_test_restore")
+				hook.Remove("NavMeshNG_MeshReady", "navmeshng_test_restore")
+				expect(#seen).to.equal(2)
+				expect(seen[1].name).to.equal("NavMeshNG_MeshRestored")
+				expect(seen[1].info.areas).to.equal(2)
+				expect(seen[2].name).to.equal("NavMeshNG_MeshReady")
+				expect(seen[2].info.source).to.equal("restored")
+				expect(seen[2].info.ours).to.beFalse()
+			end
+		},
+		{
 			name = "restore: a rebuild that is not complete is NOT saved and says the mesh in memory is incomplete",
 			func = function()
 				local W = fakeWorld({mod = {["maps/gm_test.nav"] = ORIGINAL}})
