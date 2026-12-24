@@ -161,12 +161,16 @@ return ({
 			end
 		},
 		{
-			name = "server_only 1: a guest, an admin and a superadmin start nothing, whatever the arguments and the case of the name, and each refusal is told; the listen host starts everything",
+			name = "server_only 1: a guest, an admin and a superadmin start nothing (but the panel's rebuild, for the superadmin), whatever the arguments and the case of the name, and each refusal is told; the listen host starts everything",
 			func = function()
 				cvar({navmeshng_navboot_server_only = 1})
+				-- the ONE exception (owner, 2026-12-24): the button of the super admins' panel (sv_navview_test.lua)
+				expect(table.concat(table.GetKeys(NB.PANEL), " ")).to.equal("navmeshng_zones_rebuild")
 
 				for _, role in ipairs({"guest", "admin", "super"}) do
 					for name, work in pairs(WORK) do
+						if role == "super" and NB.PANEL[name] then continue end
+
 						local p = fakePlayer(role)
 						run(p, name, work)
 						run(p, string.upper(name), work)

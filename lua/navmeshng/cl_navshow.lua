@@ -38,7 +38,13 @@ end
 
 resetData()
 
--- the settings: replicated convars read at each selection (five times a second), clamped
+-- MY view, the box of the Q menu (cl_navmenu.lua): a switch and settings of this client only, not saved for the switch. The server's switch works as before.
+local mine = CreateClientConVar("navmeshng_view_mesh", "0", false, false, "1 = draw the live navmesh around you (super admins; the Q menu, Utilities, NavMeshNG)")
+CreateClientConVar("navmeshng_view_radius", "2500", true, false, "my navmesh view: how far around me, in units", 500, 20000)
+CreateClientConVar("navmeshng_view_max_draw", "1500", true, false, "my navmesh view: most areas drawn at once, the nearest first", 50, 20000)
+CreateClientConVar("navmeshng_view_lift", "4", true, false, "my navmesh view: how many units above the floor the drawing floats", 0, 30)
+
+-- the settings: read at each selection (five times a second), clamped. Mine while my box is ticked, else the server's (replicated convars)
 local function num(name, default)
 	local c = GetConVar(name)
 
@@ -46,16 +52,18 @@ local function num(name, default)
 end
 
 function V.Cfg()
+	local from = mine:GetBool() and "navmeshng_view_" or "navmeshng_navshow_"
+
 	return {
-		radius = math.Clamp(num("navmeshng_navshow_radius", 2500), 500, 20000),
-		maxDraw = math.Clamp(num("navmeshng_navshow_max_draw", 1500), 50, 20000),
-		lift = math.Clamp(num("navmeshng_navshow_lift", 4), 0, 30),
+		radius = math.Clamp(num(from .. "radius", 2500), 500, 20000),
+		maxDraw = math.Clamp(num(from .. "max_draw", 1500), 50, 20000),
+		lift = math.Clamp(num(from .. "lift", 4), 0, 30),
 		fast = num("navmeshng_navshow_fast", 1) ~= 0
 	}
 end
 
 function V.On()
-	return num("navmeshng_navshow", 0) > 0
+	return mine:GetBool() or num("navmeshng_navshow", 0) > 0
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -326,6 +334,10 @@ local function ask()
 	net.SendToServer()
 end
 
+function V.AskMine()
+	if pcall(net.Start, "navmeshng_navshow_me") then net.SendToServer() end
+end
+
 net.Receive("navmeshng_navshow", function()
 	local kind = net.ReadUInt(3)
 
@@ -367,11 +379,20 @@ end)
 cvars.AddChangeCallback("navmeshng_navshow", function(_, _, new)
 	if (tonumber(new) or 0) > 0 then
 		ask()
-	else
+	elseif not mine:GetBool() then
 		resetData()
 		refreshHook()
 	end
 end, "navmeshng_navshow")
+
+cvars.AddChangeCallback("navmeshng_view_mesh", function(_, _, new)
+	if (tonumber(new) or 0) > 0 then
+		V.AskMine()
+	elseif not V.On() then
+		resetData()
+		refreshHook()
+	end
+end, "navmeshng_view_mesh")
 
 -- a player who joins with the switch already on
 hook.Add("InitPostEntity", "navmeshng_navshow", function()

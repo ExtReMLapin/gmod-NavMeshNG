@@ -208,6 +208,15 @@ net.Receive("navmeshng_navshow", NavMeshNG.Fault.Entry("navshow request", functi
 	NS.Send(ply)
 end))
 
+-- One super admin asks for the mesh for itself (the box of the Q menu, cl_navmenu.lua): it needs neither the server's switch nor sv_cheats.
+util.AddNetworkString("navmeshng_navshow_me")
+
+net.Receive("navmeshng_navshow_me", NavMeshNG.Fault.Entry("navshow own request", function(_, ply)
+	if not IsValid(ply) or not (ply:IsSuperAdmin() or ply:IsListenServerHost()) or NS.Sending(ply) then return end
+
+	NS.Send(ply)
+end))
+
 -- The switch going on: the server sends by itself to every human it may send to (the client's own change callback does not fire for the host of a listen server, where the convar is one object).
 -- Returns how many sends started. 0 (off) sends nothing and stops the sends in progress.
 function NS.OnSwitch(value)

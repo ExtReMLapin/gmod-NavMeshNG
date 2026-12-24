@@ -550,8 +550,11 @@ NB.COMMANDS = {
 
 -- who may run a command while the rule is on: the server console and rcon (no player), and the host of a listen server. A superadmin or an admin of the game is refused.
 -- Returns allowed, why. serverOnly false: the command's own rule decides (this answers true).
-function NB.Allowed(ply, serverOnly)
+-- panel: the command is the button of the super admins' panel (NB.PANEL), which a superadmin may press
+function NB.Allowed(ply, serverOnly, panel)
 	if not serverOnly then return true end
+
+	if panel and IsValid(ply) and ply.IsSuperAdmin and ply:IsSuperAdmin() then return true, "a superadmin, from the panel" end
 
 	if not IsValid(ply) then return true, "the server console" end
 
@@ -559,6 +562,9 @@ function NB.Allowed(ply, serverOnly)
 
 	return false, "this command is for the server console (or rcon) only"
 end
+
+-- the buttons of the Q menu panel (cl_navmenu.lua): a superadmin may run them even while the rule is on. Harmless ones only.
+NB.PANEL = {navmeshng_zones_rebuild = true}
 
 NB.wrapped = NB.wrapped or setmetatable({}, {__mode = "k"})
 
@@ -574,7 +580,7 @@ function NB.Wrap(name)
 	if not isfunction(orig) or NB.wrapped[orig] then return false end
 
 	local function wrapper(ply, cmd, args, argStr)
-		local ok, why = NB.Allowed(ply, NB.ServerOnly())
+		local ok, why = NB.Allowed(ply, NB.ServerOnly(), NB.PANEL[name])
 
 		if not ok then
 			local text = "[NavMeshNG] " .. tostring(cmd or name) .. ": " .. why

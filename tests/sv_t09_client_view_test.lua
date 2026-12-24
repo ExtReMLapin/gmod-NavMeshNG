@@ -315,7 +315,8 @@ return ({
 				for _, path in ipairs(NavMeshNG.LISTS.client) do expect(C.sent[path]).to.beTrue() end
 
 				for ev, list in pairs(C.hooks) do
-					if ev ~= "InitPostEntity" then expect(table.Count(list)).to.equal(0) end
+					-- the two events of the Q menu register a panel: they draw and think nothing
+					if ev ~= "InitPostEntity" and ev ~= "AddToolMenuCategories" and ev ~= "PopulateToolMenu" then expect(table.Count(list)).to.equal(0) end
 				end
 
 				-- every message a server file declares has its receiver on the client

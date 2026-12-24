@@ -4,7 +4,7 @@
 --
 --   core     the base of the addon, loaded first in both realms (NavMeshNG.Cvar, Fault, Chat, MapReady, the bridge to the soldier addon, the paced net messages)
 --   shared   loaded in both realms, before the others (the progress model of the bar)
---   client   loaded by the clients only: the progress bar and the navmesh viewer (a 3D drawing of the live mesh, off until navmeshng_navshow is 1). No menu, no window, no text on the screen
+--   client   loaded by the clients only: the progress bar and the navmesh viewer (a 3D drawing of the live mesh, off until navmeshng_navshow is 1), the in/out map, and ONE panel in the Q menu for super admins (owner, 2026-12-24). No window
 -- (owner, 2026-12-13/14). The menu, the Navigation window and the 3D before/after comparison live on the local branch navmeshng-ui.
 --   server   loaded by the server only, in this order; a bare name ("NavBlocked") is a helper of navmeshng/navgen loaded with NavMeshNG.Require, a path is a file of this addon
 --
@@ -43,6 +43,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/cl_navshow.lua", -- the navmesh viewer, client half: draws the live mesh when navmeshng_navshow is 1 (cheat convar)
 		"navmeshng/cl_navwave.lua", -- the shockwave over a fresh mesh, client half: a ring over the areas the server sent, then nothing stays
 		"navmeshng/cl_zones.lua", -- the in/out map, client half: the answers and the debug drawing
+		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the switches and sliders of the two drawings
 	},
 	server = {
 		"navmeshng/sh_commands.lua", -- the commands of the nav addon, listed with what they do (a registry for the docs and the tests; no window reads it on this branch)
