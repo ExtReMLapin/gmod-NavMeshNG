@@ -319,7 +319,7 @@ return ({
 				end
 
 				-- every message a server file declares has its receiver on the client
-				for _, name in ipairs({"navmeshng_navprep_progress", "navmeshng_navshow", "navmeshng_navwave"}) do expect(C.receivers[name]).to.exist() end
+				for _, name in ipairs({"navmeshng_navprep_progress", "navmeshng_navshow", "navmeshng_navwave", "navmeshng_zones_data"}) do expect(C.receivers[name]).to.exist() end
 
 				noErrors(C)
 			end

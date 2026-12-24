@@ -8,7 +8,7 @@ Soldier options (gaze, patrol, squads, zones...) are never part of it. This addo
   `python -I tools/separation_lint.py` checks it; `python -I -m unittest discover -s tools -p test_separation_lint.py` tests the lint.
 - The soldier adopts this addon's settings through the hooks `NavMeshNG_CvarAdded(name, default, help, flags)` / `NavMeshNG_CvarForgotten(name)` and `NavMeshNG.CONVARS` / `NavMeshNG.CvarFlagsOf`
   (core.lua, shape pinned in tests/sv_navmeshngbridge_test.lua). Do not change them without the soldier repo.
-- Keep it small: a feature that is not "generate a mesh" or "fix an engine mesh bug" belongs elsewhere.
+- Keep it small: a feature that is not "generate a mesh" or "fix an engine mesh bug" belongs elsewhere. Exception (owner, 2026-12-24): the in/out map of the level (and later the rooms of its buildings), the hooks other addons plug into, and one Q menu panel for super admins that draws the navmesh and that map.
 - TDD: the test first, see it fail for the right reason, then the code; never loosen an assertion. Features and fixes ship ON; the convar is only the switch.
 - Tests: `lua_mount` of this folder on a benchmark dedicated server (`instances_launch {kind:"srcds", bench:true}`), `tests_run tests/*.lua`, then `errors_since`. The README gives the true count.
 - Commits: English, no `Co-Authored-By` / `Claude-Session` / `Generated with` line; nothing is pushed without the owner's word.

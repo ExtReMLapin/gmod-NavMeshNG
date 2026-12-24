@@ -64,7 +64,7 @@ local fired
 -- the arguments that make each command do its work
 local WORK = {
 	navmeshng_nav_prepare = {"generate", "replace"}, navmeshng_nav_save = {"confirm"}, navmeshng_nav_backups = {}, navmeshng_nav_restore = {"t08_backup", "confirm"}, navmeshng_nav_cleanup = {"confirm"},
-	navmeshng_nav_check_now = {}, navmeshng_navrepair_now = {}, navmeshng_navrepair_undo = {}, navmeshng_navsliver_now = {}, navmeshng_navsliver_undo = {}, navmeshng_navshow_refresh = {}, navmeshng_navwave_now = {}
+	navmeshng_nav_check_now = {}, navmeshng_navrepair_now = {}, navmeshng_navrepair_undo = {}, navmeshng_navsliver_now = {}, navmeshng_navsliver_undo = {}, navmeshng_navshow_refresh = {}, navmeshng_navwave_now = {}, navmeshng_zones_rebuild = {}
 }
 
 local HOSTILE = {
@@ -119,6 +119,7 @@ return ({
 		trip(NSL, "Undo", "navmeshng_navsliver_undo", 0)
 		trip(NS, "OnSwitch", "navmeshng_navshow_refresh", 0)
 		trip(NW, "Start", "navmeshng_navwave_now", true, 0)
+		trip(NavMeshNG.ZonesServer, "Start", "navmeshng_zones_rebuild", true)
 
 		-- the viewer's switch is read with GetConVar: a cheat convar, never archived
 		local show = GetConVar("navmeshng_navshow")

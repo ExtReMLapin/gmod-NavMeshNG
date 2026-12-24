@@ -29,6 +29,8 @@ end
 
 nav("navmeshng_navwave_now", "Play the shockwave", "Plays now the shockwave over the live navmesh: the whole mesh is sent to every admin (from the server console) or to you (the host of a listen server; an admin in the game only with navmeshng_navboot_server_only 0), and a ring spreads from your feet over the areas, then fades. Works with navmeshng_navwave at 0.",
 	"One line: how many players got it. On the screen: a ring over the areas for a few seconds, then nothing.", "État")
+nav("navmeshng_zones_rebuild", "Make the in/out map again", "Computes again which places of the level are indoors (from the areas of the navmesh), writes data/navmeshng_zones and sends it to the players.",
+	"A bar at the top of the screen for a moment; the drawing (navmeshng_zones_show 1) shows the new boxes.", "État")
 nav("navmeshng_nav_check_now", "Navmesh health check", "Checks the navigation mesh of the map now: areas inside a wall, links that cross a wall, dead ends...",
 	"One verdict line (how many faults of each kind).", "État")
 nav("navmeshng_navrepair_now", "Link the forgotten neighbour areas", "Links now the areas of the map's mesh that touch, with no wall, glass or locked door between them, and that nobody had linked (in memory only, once per mesh).",

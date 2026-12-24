@@ -545,7 +545,7 @@ NavMeshNG.MapReady.Add("NavMeshNG navboot", function() NB.Schedule() end)
 -- every console command of this addon's server files; a test reads the sources and fails when a file registers one that is not here
 NB.COMMANDS = {
 	"navmeshng_nav_prepare", "navmeshng_nav_save", "navmeshng_nav_backups", "navmeshng_nav_restore", "navmeshng_nav_cleanup", "navmeshng_nav_check_now", "navmeshng_navrepair_now", "navmeshng_navrepair_undo",
-	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now"
+	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now", "navmeshng_zones_rebuild"
 }
 
 -- who may run a command while the rule is on: the server console and rcon (no player), and the host of a listen server. A superadmin or an admin of the game is refused.
