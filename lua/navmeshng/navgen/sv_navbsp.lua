@@ -12,6 +12,7 @@
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
+--   NavMeshNG.NavBsp.ModelBrushes(read, {models}) / MapBrushes({models})                     the solid brushes of brush entities, as planes (sv_navwalkway.lua)
 --   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
 
 NavMeshNG = NavMeshNG or {}
@@ -306,7 +307,7 @@ function NB.FloorPoints(bsp, opt)
 	return pts, st
 end
 
--- the brushes of the brush entities (the models but the world, 0), as {brush index = true}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf), that name their LEAFBRUSHES
+-- the brushes of the brush entities (the models but the world, 0), as {brush index = its model}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf), that name their LEAFBRUSHES
 local function modelBrushes(read, header)
 	local models, nodes, leafs, list = lumpOf(read, header, NB.LUMP.MODELS), lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, 17)
 
@@ -326,7 +327,7 @@ local function modelBrushes(read, header)
 			else
 				local o = (-1 - n) * size + 25
 
-				for k = u16(leafs, o), u16(leafs, o) + u16(leafs, o + 2) - 1 do set[u16(list, k * 2 + 1)] = true end
+				for k = u16(leafs, o), u16(leafs, o) + u16(leafs, o + 2) - 1 do set[u16(list, k * 2 + 1)] = m end
 			end
 		end
 	end
@@ -378,6 +379,42 @@ function NB.LadderBoxes(read, opt)
 	return boxes
 end
 
+-- The solid brushes (what stops an NPC) of the models opt.models = {[n] = true} (the entity whose model is "*n"), around the origin of the model: {[n] = {{{nx, ny, nz, d}, ...}, ...}}, or nil and why
+function NB.ModelBrushes(read, opt)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local brushes, sides, planes = lumpOf(read, header, 18), lumpOf(read, header, 19), lumpOf(read, header, NB.LUMP.PLANES)
+
+	if not (brushes and sides and planes) then return nil, "a brush lump could not be read (or decompressed)" end
+
+	local owned, whyNot = modelBrushes(read, header)
+
+	if not owned then return nil, whyNot end
+
+	local out = {}
+
+	for k, m in SortedPairs(owned) do
+		local o = k * 12 + 1
+
+		if opt.models[m] and band(i32(brushes, o + 8), MASK_NPCSOLID) ~= 0 then
+			local first, count = i32(brushes, o), i32(brushes, o + 4)
+			local brush = {}
+
+			for s = first, first + count - 1 do
+				local p = u16(sides, s * 8 + 1) * 20 + 1
+				brush[#brush + 1] = {f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12)}
+			end
+
+			out[m] = out[m] or {}
+			table.insert(out[m], brush)
+		end
+	end
+
+	return out
+end
+
 -- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)
 local function withMap(fn, opt)
 	local f = file.Open("maps/" .. game.GetMap() .. ".bsp", "rb", "GAME")
@@ -397,6 +434,10 @@ end
 
 function NB.MapLadders(opt)
 	return withMap(NB.LadderBoxes, opt)
+end
+
+function NB.MapBrushes(opt)
+	return withMap(NB.ModelBrushes, opt)
 end
 
 -- The loaded map's floor points. opt as FloorPoints, plus opt.yield.

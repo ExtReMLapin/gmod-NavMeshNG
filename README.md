@@ -33,6 +33,8 @@ It also makes the nav ladders (`CNavLadder`), from the `func_useableladder` enti
 
 It treats as walls the entities a body cannot cross: locked `func_door` / `func_door_rotating`, `func_brush`, `func_wall`, breakables, panes of glass, and the solid props the map itself fixed in place (`prop_dynamic`, a `prop_physics` the mapper froze). On `rp_downtown_v4c_v2`, 108 of 7 258 links crossed one of them before this rule and none does now; on `gm_lakeview`, 463 of 48 904, and 23 are left. A door that opens is not a wall, and a `prop_door_rotating` counts as one that opens even when it is locked. Props that players or scripts spawned, or that can move, are ignored, so they never end up in a saved mesh. A fixed prop is a wall but not a floor: a walkway made of a `prop_dynamic` gets no area. As with the ladders, a mesh this addon saved before this rule is kept until you generate it again.
 
+A moving piece one can walk on (folding stairs, a drawbridge, a hatch: a `func_door_rotating`, or a `func_door` / `func_movelinear` that slides level, with the brushes it carries) always has its floor in the mesh, in the position where it leads from one floor to another, wherever it is during the generation. On `gm_lakeview`, the folding stairs of the basement make a path of 325 u where it was 5 020 u. **The mesh does not say whether the piece is in place now**: when it is folded away, a path still goes over the void. The addon that sends somebody there has to look, or mark the area with `CNavArea:MarkAsBlocked()` (the engine's paths then go round) and take the mark off with `MarkAsUnblocked()`. Lifts and trains get nothing, and a locked door stays a wall. `navmeshng_navgen_walkways 0` turns it off.
+
 The areas and links that no body can use (slivers, ledges as narrow as a railing, steep links into the scenery) are removed during the generation, so the saved `.nav` holds the result. On a mesh that is not ours, the same pass runs in memory after each load.
 
 Players see one progress bar at the top of the screen while it builds, and one chat line at the end. The only menu is a panel for super admins: Q menu, Utilities, NavMeshNG, "Navmesh and zones".
@@ -98,10 +100,11 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `navmeshng_zones` | 1 | make the in/out map |
 | `navmeshng_rooms` | 1 | find the rooms, the openings and the buildings |
 | `navmeshng_navgen_ladders` | 1 | the nav ladders of the map; 0 = this addon makes none |
+| `navmeshng_navgen_walkways` | 1 | the floor of the moving pieces one can walk on (see above); 0 = they have no area |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map (see above); 1 = a pane a shot breaks is not one |
 | `navmeshng_navprep_keep_awake` | 1 | a dedicated server with no player sleeps and runs no Lua: while the addon builds, `sv_hibernate_think` is 1, then 0 again; 0 = never touch it |
 
-61 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
+62 convars in all (`navmeshng_navgen_*` for the generator, `navmeshng_navprep_*` for the preparation); each one has its help text in the game.
 
 ## Seeing the navmesh
 
@@ -141,7 +144,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 946 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 956 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License
