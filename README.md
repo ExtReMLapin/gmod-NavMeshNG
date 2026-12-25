@@ -71,14 +71,14 @@ Subscribe on the [Steam Workshop](https://steamcommunity.com/sharedfiles/filedet
 
 ## What happens at map start
 
-One question, asked in the first frame of the map: **is `garrysmod/maps/<map>.nav` one of our meshes, made on this version of the map?**
+One question, asked in the first frame of the map: **is `garrysmod/maps/<map>.nav` one of our meshes, made on this version of the map, by a version of the generator that is still good?**
 
 - **Yes**: nothing to do.
-- **No**: a mesh is generated and saved there. "No" covers a map with no navmesh, a navmesh that is not ours (a file, a folder in `addons/`, a Workshop `.gma`), and a map that was updated since we saved its mesh. The file or the addon's navmesh it replaces is copied to `data/navmeshng_navbackup/` first.
+- **No**: a mesh is generated and saved there. "No" covers a map with no navmesh, a navmesh that is not ours (a file, a folder in `addons/`, a Workshop `.gma`), a map that was updated since we saved its mesh, and a mesh of ours that is too old (see below). The file or the addon's navmesh it replaces is copied to `data/navmeshng_navbackup/` first.
 
 How it knows: each save records the SHA-256 of the `.nav` and a hash of the map's geometry in `data/navmeshng_navbackup/`. A mesh saved by a version of this addon that did not record the map is kept.
 
-An update of the addon does not rebuild a mesh it already saved. When the mesh was made by an older version of the generator, the console says so at map start; to rebuild it, run `navmeshng_nav_prepare generate replace`, then, once it has ended, `navmeshng_nav_save confirm`.
+Each save also records the version of the generator. When an update of the addon fixes the meshes themselves, it raises the oldest version it accepts (`NP.GEN_OLDEST`): a mesh of ours made before that, or by a release that recorded no version, is generated again once, at the next start of its map. A smaller update keeps the mesh and says so in the console; to rebuild it anyway, run `navmeshng_nav_prepare generate replace`, then, once it has ended, `navmeshng_nav_save confirm`.
 
 Why it holds: the engine reads `garrysmod/maps` before the addons and the `.gma` files (measured on a dedicated server and in the game), so our file is the one loaded next time.
 
@@ -144,7 +144,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 956 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 961 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

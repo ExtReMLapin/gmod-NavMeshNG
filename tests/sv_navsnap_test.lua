@@ -408,6 +408,53 @@ return ({
 			end
 		},
 		{
+			name = "boot check, ours_old: our mesh, shipped or saved, of a generator older than `oldest` or with no version noted is made again; the newest record of the same bytes counts; a mesh that is not our generator's has no version to check",
+			func = function()
+				local inp = shippedInput() -- generator version 12
+				inp.oldest = 12
+				expect(NS.Judge(inp).verdict).to.equal("ours_shipped")
+				inp.oldest = 13
+				local r = NS.Judge(inp)
+				expect(r.verdict .. " " .. r.action).to.equal("ours_old regenerate")
+				expect(r.reason).to.contain("older version")
+				expect(r.reason).to.contain("12")
+				inp.savedMade = {[inp.entry.sha256] = {gen = 13}} -- built again here, the same bytes as the shipped file
+				expect(NS.Judge(inp).action).to.equal("keep")
+
+				local nav = navFile(4)
+				local sha = util.SHA256(nav)
+
+				local function judge(made, hash)
+					return NS.Judge({map = "m", nav = nav, saved = {sha}, savedMaps = {[sha] = {HASH_A}}, savedMade = {[sha] = made}, mapHash = hash or HASH_A, oldest = 13})
+				end
+
+				expect(judge({gen = 13}).verdict).to.equal("ours_saved")
+				expect(judge({gen = 12}).verdict .. " " .. judge({gen = 12}).action).to.equal("ours_old regenerate")
+				expect(judge({}).verdict).to.equal("ours_old")
+				expect(judge({}).reason).to.contain("no version")
+				expect(judge(nil).verdict).to.equal("ours_saved")
+				expect(judge({gen = 12}, HASH_B).verdict).to.equal("stale_map") -- another map is said first
+			end
+		},
+		{
+			name = "SavedHashes: the same bytes saved by two versions of the generator are of the newest one, whatever the order of the records",
+			func = function()
+				local sha = string.rep("c", 64)
+
+				for _, gens in ipairs({{16, 17}, {17, 16}, {false, 17}, {17, false}}) do
+					local list = {}
+					for i, gen in ipairs(gens) do list[i] = {name = "r" .. i, manifest = {map = "m", saved = {sha256 = sha}, source = "generator", gen = gen or nil}} end
+
+					local real = NavMeshNG.NavSave.List
+					NavMeshNG.NavSave.List = function() return list end
+					local ok, _, _, made = pcall(NS.SavedHashes, "m", {})
+					NavMeshNG.NavSave.List = real
+					expect(ok).to.beTrue()
+					expect(made[sha].gen).to.equal(17)
+				end
+			end
+		},
+		{
 			name = "boot check, no file in garrysmod/maps but a mesh in memory: the reason says that it comes from an addon",
 			func = function()
 				local r = NS.Judge({map = "m", nav = nil, liveAreas = 2174})
@@ -476,9 +523,11 @@ return ({
 			name = "Verify on the real server: the inputs can be replaced one by one; the convar is read; on the loaded map the answer is a known verdict with a reason and no Lua error",
 			func = function()
 				local nav = navFile(3)
-				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = 12}})
+				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_VERSION}})
 				local r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3})
 				expect(r.verdict).to.equal("ours_shipped")
+				local before = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_OLDEST - 1}})
+				expect(NS.Verify({nav = nav, manifestText = before, saved = {}, mapHash = HASH_A, liveAreas = 3}).verdict).to.equal("ours_old")
 				expect(r.action).to.equal("keep")
 
 				GetConVar("navmeshng_navgen_shipped"):SetString("0")
@@ -492,7 +541,7 @@ return ({
 
 				-- the real file the engine loaded for this map and the real manifest (the addon ships none yet or an empty one): a verdict, never an error
 				local real = NS.Verify()
-				local known = {ours_shipped = true, ours_saved = true, foreign = true, none = true, stale_map = true}
+				local known = {ours_shipped = true, ours_saved = true, foreign = true, none = true, stale_map = true, ours_old = true}
 				expect(known[real.verdict]).to.beTrue()
 				expect(isstring(real.reason) and #real.reason > 10).to.beTrue()
 				print("[navsnap] Verify(" .. game.GetMap() .. ") = " .. real.verdict .. ": " .. real.reason)
@@ -502,7 +551,7 @@ return ({
 			name = "NAVGMA1, Verify gets a field `gma`: the judge of the GMA scan over the live facts (area count, the file read through the MOD path, the meshes this addon saved); the reason line names it; none_shipped adds nothing to the reason",
 			func = function()
 				local nav, other = navFile(3), navFile(5)
-				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = 12}})
+				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_VERSION}})
 				local map = game.GetMap()
 
 				-- the map's own addon ships a mesh of 5 areas, the folders hold nothing, the live mesh has 5 areas: the engine read it inside the addon

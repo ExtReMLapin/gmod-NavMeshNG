@@ -127,7 +127,7 @@ local function start(S, stopAt)
 
 	function W.verify()
 		local saved, savedMaps, savedMade = NS.SavedHashes(MAP, S.disk)
-		local v = NS.Judge({map = MAP, nav = S.mod[PATH], gameNav = S.mod[PATH] or S.addon[PATH], saved = saved, savedMaps = savedMaps, savedMade = savedMade, mapHash = S.hash, liveAreas = S.disk.areaCount()})
+		local v = NS.Judge({map = MAP, nav = S.mod[PATH], gameNav = S.mod[PATH] or S.addon[PATH], saved = saved, savedMaps = savedMaps, savedMade = savedMade, mapHash = S.hash, liveAreas = S.disk.areaCount(), oldest = NP.GEN_OLDEST})
 		S.verdict = v.verdict
 
 		return v
@@ -221,6 +221,7 @@ return ({
 	groupName = "NavBoot over several starts of one server (T03, server, made-up disk)",
 	beforeAll = function()
 		NB, NP, NS, NSV, NR, NM = NavMeshNG.NavBoot, NavMeshNG.NavPrep, NavMeshNG.NavSnap, NavMeshNG.NavSave, NavMeshNG.NavRead, NavMeshNG.NavMem
+		real.oldest = NP.GEN_OLDEST
 		real.ranFor, real.kept, real.last, real.saveLast = NB.ranFor, NB.kept, NB.last, NSV.last
 		real.replaced = NP.Replaced()
 		real.builtFor, real.lastBuild = NavMeshNG.Bridge.Fallback().builtFor, NavMeshNG.Bridge.Fallback().lastBuild
@@ -228,6 +229,7 @@ return ({
 	end,
 	afterEach = function()
 		game.GetMap, navmesh.GetNavAreaCount = real.GetMap, real.GetNavAreaCount
+		NP.GEN_OLDEST = real.oldest
 		NP.ClearReplaced()
 		NB.ranFor, NB.kept, NB.last, NSV.last = real.ranFor, real.kept, real.last, real.saveLast
 		NavMeshNG.Bridge.Fallback().builtFor, NavMeshNG.Bridge.Fallback().lastBuild = real.builtFor, real.lastBuild
@@ -462,6 +464,8 @@ return ({
 		{
 			name = "a record of the published version has no source: ours when the boot flow wrote it (by navboot) and it restored nothing",
 			func = function()
+				NP.GEN_OLDEST = 0 -- who made it, not which version (the case of the versions is below)
+
 				for _, case in ipairs({{"navboot", nil, "generator"}, {"console", nil, "engine"}, {"Boss", "x_20260101-000000", "engine"}, {"navboot", "x_20260101-000000", "engine"}}) do
 					local S = newServer()
 					start(S)
@@ -471,16 +475,62 @@ return ({
 			end
 		},
 		{
-			name = "a kept mesh of ours made by an older generator, or by one that noted no version: ONE line at each start with the two commands, nothing is built; none for a mesh of this version or one that is not ours",
+			name = "a mesh of ours made by a generator older than NP.GEN_OLDEST, or by one that noted no version (owner, 2026-12-25): built again ONCE, the old file is copied first; the next starts keep the new one, also when it is byte for byte the old one",
 			func = function()
+				expect(NP.GEN_OLDEST).to.beA("number")
+				expect(NP.GEN_OLDEST <= NP.GEN_VERSION).to.beTrue()
+
+				for _, gen in ipairs({NP.GEN_OLDEST - 1, false, "published"}) do -- "published": the records of the first release, neither a source nor a version
+					for _, floor in ipairs({10, 12}) do -- 10: the new generator makes the very same bytes, 12: another mesh
+						local S = newServer()
+						start(S)
+						local old = S.mod[PATH]
+
+						rewrite(S, function(m)
+							m.gen = tonumber(gen)
+
+							if gen == "published" then m.source = nil end
+						end)
+
+						S.floor = floor
+
+						expect(start(S).act).to.equal("generate")
+						expect(S.verdict).to.equal("ours_old")
+						expect(S.said[1]).to.contain("older version")
+						expect(S.info.ok).to.beTrue()
+						expect(S.built).to.equal(2)
+						expect(S.mod[PATH] == old).to.equal(floor == 10)
+						expect(table.HasValue(backups(S), old)).to.beTrue()
+
+						for _ = 1, 3 do expect(kept(S)).to.equal("generator") end
+
+						expect(S.built).to.equal(2)
+					end
+				end
+			end
+		},
+		{
+			name = "the version decides for our meshes only: one of the map's author that an admin saved by hand has none and is kept",
+			func = function()
+				local S = newServer()
+				start(S)
+				rewrite(S, function(m) m.source, m.gen = "engine", nil end)
+				expect(kept(S)).to.equal("engine")
+				expect(S.built).to.equal(1)
+			end
+		},
+		{
+			name = "a kept mesh of ours made by an older generator that is still accepted (NP.GEN_OLDEST): ONE line at each start with the two commands, nothing is built; none for a mesh of this version or one that is not ours",
+			func = function()
+				NP.GEN_OLDEST = NP.GEN_VERSION - 2
 				local S = newServer()
 				start(S)
 				expect(#rebuildLines(S)).to.equal(0)
 				kept(S)
 				expect(#rebuildLines(S)).to.equal(0)
 
-				for _, gen in ipairs({NP.GEN_VERSION - 1, false}) do
-					rewrite(S, function(m) m.gen = gen or nil end)
+				for _, gen in ipairs({NP.GEN_VERSION - 1, NP.GEN_VERSION - 2}) do
+					rewrite(S, function(m) m.gen = gen end)
 					kept(S)
 					local lines = rebuildLines(S)
 					expect(#lines).to.equal(1)

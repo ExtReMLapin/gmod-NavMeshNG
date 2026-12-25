@@ -271,6 +271,18 @@ return ({
 			end
 		},
 		{
+			name = "Run: a shipped mesh of a generator older than NP.GEN_OLDEST is not installed, the mesh is generated; one of this version is installed",
+			func = function()
+				local NP = NavMeshNG.NavPrep
+
+				for gen, act in pairs({[NP.GEN_OLDEST - 1] = "generate", [NP.GEN_VERSION] = "install"}) do
+					local W = fakeWorld({generateNow = true, generateResult = {areas = 5, seconds = 1}, shipped = {vouched = true, sha = "ab", areas = 5, entry = {areas = 5, gen = gen}}, verdict = {verdict = "ours_old", action = "regenerate", reason = "r"}})
+					NB.ranFor = nil
+					expect(NB.Run(W).act).to.equal(act)
+				end
+			end
+		},
+		{
 			name = "Run: a mesh that an addon provides is replaced: one line, one generation, the save, the end message, in this order",
 			func = function()
 				NB.ranFor = nil

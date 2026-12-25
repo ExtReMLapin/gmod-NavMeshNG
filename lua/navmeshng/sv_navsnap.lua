@@ -20,6 +20,7 @@
 --   ours_shipped  the file the engine loaded is the .nav the addon ships for this map, and the map's hash is the one stored: keep it
 --   ours_saved    not shipped, but its SHA-256 is that of a mesh this addon saved itself on this server (data/navmeshng_navbackup/*.json, `saved`), on this version of the map (`mapHash`): keep it
 --   stale_map     the file is the shipped one, or one we saved, but the map's hash is NOT the stored one (the author updated the map): the mesh is not trusted: regenerate
+--   ours_old      our mesh, shipped or saved, but made by a version of the generator older than the oldest one kept (NavPrep.GEN_OLDEST), or with no version noted (the first releases): regenerate
 --   foreign       a mesh that is not ours (the map's own, another addon's, a hand edit): regenerate (the release may keep it by its own setting)
 --   none          garrysmod/maps holds no .nav for the map (the engine has no mesh, or an addon's): generate
 -- result.ours: our generator made it (shipped, or saved here; a restored mesh or one of the map's author saved by hand is kept but is not ours), result.gen: with which version (nil: not noted)
@@ -258,7 +259,7 @@ end
 -- The boot check
 
 -- input: {map, nav = the bytes of the file the engine loads (nil: none), entry = the manifest's entry of the map (nil: none), saved = list of SHA-256 of meshes this addon saved for the map,
--- savedMaps, savedMade = the other answers of NS.SavedHashes, mapHash = the map's hash (nil: could not be computed), enabled = navmeshng_navgen_shipped (default true), liveAreas, gameNav = what a GAME-path read gives (the mounted addon's file), sha = function}
+-- savedMaps, savedMade = the other answers of NS.SavedHashes, oldest = the oldest version of the generator whose meshes are kept (nil: all), mapHash = the map's hash (nil: could not be computed), enabled = navmeshng_navgen_shipped (default true), liveAreas, gameNav = what a GAME-path read gives (the mounted addon's file), sha = function}
 function NS.Judge(inp)
 	local sha = inp.sha or util.SHA256
 	local map = tostring(inp.map)
@@ -277,6 +278,15 @@ function NS.Judge(inp)
 		return r
 	end
 
+	-- made by a version of our generator that is not kept any more
+	local function old()
+		return inp.oldest ~= nil and (r.gen or 0) < inp.oldest
+	end
+
+	local function doneOld()
+		return done("ours_old", "regenerate", "the loaded mesh for " .. map .. " is ours but was made by an older version of the generator (" .. (r.gen and "version " .. r.gen or "no version noted") .. ", the oldest one kept is " .. inp.oldest .. ")")
+	end
+
 	local nav = inp.nav
 
 	if not isstring(nav) or #nav == 0 then
@@ -291,7 +301,9 @@ function NS.Judge(inp)
 	local e = inp.entry
 
 	if e and e.sha256 == r.sha256 then
-		r.ours, r.gen = true, e.gen
+		-- the shipped mesh built again on this server can be byte for byte the shipped one
+		local made = inp.savedMade and inp.savedMade[r.sha256]
+		r.ours, r.gen = true, math.max(e.gen, made and made.gen or 0)
 
 		if not inp.mapHash then
 			return done("stale_map", "regenerate", "the mesh is the one shipped for " .. map .. " but the map's hash could not be computed: it is not trusted")
@@ -300,6 +312,8 @@ function NS.Judge(inp)
 		if e.hash ~= inp.mapHash then
 			return done("stale_map", "regenerate", "the mesh is the one shipped for " .. map .. " but the map is not the one it was made on (hash " .. string.sub(inp.mapHash, 1, 8) .. ", shipped " .. string.sub(e.hash, 1, 8) .. "): the map was updated, the shipped mesh is not trusted")
 		end
+
+		if old() then return doneOld() end
 
 		if inp.liveAreas and inp.liveAreas ~= e.areas then
 			r.warn = "the mesh in memory has " .. inp.liveAreas .. " areas, the shipped one " .. e.areas .. ": something changed it after the load"
@@ -318,6 +332,8 @@ function NS.Judge(inp)
 			if maps and #maps > 0 and inp.mapHash and not table.HasValue(maps, inp.mapHash) then
 				return done("stale_map", "regenerate", "the loaded mesh is one that this addon saved itself for " .. map .. " but the map was updated since (hash " .. string.sub(inp.mapHash, 1, 8) .. ", saved on " .. string.sub(maps[1], 1, 8) .. ")")
 			end
+
+			if r.ours and old() then return doneOld() end
 
 			return done("ours_saved", "keep", "the loaded mesh is one that this addon saved itself for " .. map)
 		end
@@ -362,7 +378,10 @@ function NS.SavedHashes(map, W)
 
 			if m.source == "generator" or m.source == nil and m.by == "navboot" and not m.restoredFrom then
 				made[s] = made[s] or {}
-				made[s].gen = made[s].gen or tonumber(m.gen)
+				-- the same bytes can be saved by two versions: the newest counts, else they would be built again at each start
+				local gen = tonumber(m.gen)
+
+				if gen then made[s].gen = math.max(made[s].gen or gen, gen) end
 			end
 		end
 	end
@@ -390,6 +409,7 @@ function NS.Verify(opt)
 
 	if not inp.saved then inp.saved, inp.savedMaps, inp.savedMade = NS.SavedHashes(map) end
 
+	inp.oldest = NavMeshNG.NavPrep and NavMeshNG.NavPrep.GEN_OLDEST
 	inp.liveAreas = opt.liveAreas or navmesh.GetNavAreaCount()
 
 	if opt.mapHash ~= nil then

@@ -14,8 +14,8 @@
 --   NB.Announce(code) -> text                 the end message: on the console, a net message with the code to every player (navmeshng_navboot_progress)
 --   NB.Allowed(ply, serverOnly) / NB.Wrap(name) / NB.WrapAll() / NB.COMMANDS     the server-only rule for the console commands
 --
--- THE ONE RULE (owner, 2026-12-22; it replaces the rule of 2026-12-13 that kept the mesh of an addon, and the force mode): is the file garrysmod/maps/<map>.nav one of OUR meshes, made on THIS version of the map?
--- Yes (ours_saved, ours_shipped): nothing to do. No (none, foreign, stale_map): the mesh is built and saved there, wherever the present one comes from (a file, a folder addon, a Workshop .gma).
+-- THE ONE RULE (owner, 2026-12-22; it replaces the rule of 2026-12-13 that kept the mesh of an addon, and the force mode): is the file garrysmod/maps/<map>.nav one of OUR meshes, made on THIS version of the map, by a version of the generator that is still kept (NP.GEN_OLDEST)?
+-- Yes (ours_saved, ours_shipped): nothing to do. No (none, foreign, stale_map, ours_old): the mesh is built and saved there, wherever the present one comes from (a file, a folder addon, a Workshop .gma).
 -- It stays ours at the next load: the engine reads garrysmod/maps BEFORE the addons and the .gma files (measured 2026-12-22, dedicated server and game: docs/RELEASE_MVP.md, "Who wins").
 --
 -- THE ORDER OF EVENTS: the map starts -> the first tick (the mesh of the engine is complete there, whatever its source and size: measured up to 114 923 areas; at InitPostEntity it has 0 areas) -> NB.Run: one console line with the verdict -> keep, or: (a) the addon ships a maps/<map>.nav for this map that the manifest vouches for (the file's SHA-256 and
@@ -289,6 +289,10 @@ function NB.Gather(W)
 
 	if v.action == "regenerate" then
 		inp.shipped = W.shipped()
+		local entry = inp.shipped and inp.shipped.entry
+
+		if entry and entry.gen and entry.gen < NavMeshNG.NavPrep.GEN_OLDEST then inp.shipped = nil end
+
 		local st = W.readState()
 		local mine = st and st[map]
 		inp.installedBefore = inp.shipped ~= nil and mine ~= nil and mine.installed == inp.shipped.sha
