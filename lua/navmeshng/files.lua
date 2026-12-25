@@ -69,6 +69,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_roomscan.lua", -- the rooms, 1: floors, ceilings and walls read with rays
 		"navmeshng/sv_roomfind.lua", -- the rooms, 2: rooms, openings and buildings found in the scan (pure)
 		"navmeshng/sv_rooms.lua", -- the rooms, 3: when they are made, their file, the hooks and the super admins who draw them, navmeshng_rooms
+		"navmeshng/sv_roomplaces.lua", -- the rooms and the mesh: where to stand at an opening, the areas of a room
 		"navmeshng/sv_navdetour.lua", -- navmesh.BeginGeneration, IsGenerating, Load... lead to this addon, navmeshng_detour
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},

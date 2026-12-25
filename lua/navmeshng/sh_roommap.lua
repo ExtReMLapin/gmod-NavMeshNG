@@ -7,7 +7,9 @@
 --   NavMeshNG.Rooms.At(pos) -> room   .Room(id)   .Opening(id)   .Building(id)
 --   NavMeshNG.Rooms.Where(pos) -> {indoor, room, building, level}: the records of the place, nil when there is none
 --   NavMeshNG.Rooms.Buildings()   .RoomsOf(building)   .OpeningsOf(building or room, kind, ...) -> lists of records
+--   NavMeshNG.Rooms.Views(room) -> {{room =, opening =}, ...}: what the room sees through the openings the feet do not take, one entry per opening
 --   NavMeshNG.Rooms.Entity(opening) -> its door or its pane in the level now, or nil
+--   and on the server only: .Stand(opening)   .OfArea(area)   .AreasOf(room) (sv_roomplaces.lua)   .Rebuild(done)   .Progress() (sv_rooms.lua)
 --
 -- room      id, building (0 for a link), level (0 = the lowest of its building), link, mins, maxs, center (the middle of a real cell of its floor), area, length, width,
 --           floor and ceiling (median floor height, median free height), rects = {{x1 =, y1 =, x2 =, y2 =, zmin =, zmax =}, ...}, openings = {id, ...}, sees = {room, ...}: the rooms on the
@@ -60,13 +62,43 @@ local function widen(box, mins, maxs)
 	end
 end
 
+-- Views(map, room) -> the rooms on the other side of its openings the eyes take and the feet do not, one entry per opening. The open air is no room
+function RM.Views(map, room)
+	local out = {}
+
+	for _, id in ipairs(room.openings) do
+		local o = map.openings[id]
+		local other = o.rooms[1] == room.id and o.rooms[2] or o.rooms[1]
+
+		if o.see and not o.walk and other > 0 and other ~= room.id then out[#out + 1] = {room = map.rooms[other], opening = o} end
+	end
+
+	return out
+end
+
+-- Sees(map, room) -> the numbers of these rooms, each once
+function RM.Sees(map, room)
+	local out, seen = {}, {}
+
+	for _, v in ipairs(RM.Views(map, room)) do
+		if not seen[v.room.id] then
+			seen[v.room.id] = true
+			out[#out + 1] = v.room.id
+		end
+	end
+
+	sort(out)
+
+	return out
+end
+
 local function complete(map, yield)
 	local rooms, openings, buildings = map.rooms, map.openings, map.buildings
 	local walls = {} -- links: the rooms on the other side of their openings
 
 	for id, r in ipairs(rooms) do
 		yield()
-		r.id, r.openings, r.sees = id, {}, {}
+		r.id, r.openings = id, {}
 		local x1, y1, z1, x2, y2, z2 = math.huge, math.huge, math.huge, -math.huge, -math.huge, -math.huge
 
 		for _, t in ipairs(r.rects) do
@@ -98,8 +130,6 @@ local function complete(map, yield)
 		end
 	end
 
-	local seen = {}
-
 	for id, o in ipairs(openings) do
 		yield()
 		o.id = id
@@ -121,17 +151,6 @@ local function complete(map, yield)
 		end
 
 		if one > 0 and two > 0 and one ~= two then
-			if o.see and not o.walk then
-				for side = 1, 2 do
-					local r, other = o.rooms[side], o.rooms[3 - side]
-
-					if not seen[r * 65536 + other] then
-						seen[r * 65536 + other] = true
-						rooms[r].sees[#rooms[r].sees + 1] = other
-					end
-				end
-			end
-
 			for side = 1, 2 do
 				local r = o.rooms[side]
 
@@ -143,7 +162,10 @@ local function complete(map, yield)
 		end
 	end
 
-	for _, r in ipairs(rooms) do sort(r.sees) end
+	for _, r in ipairs(rooms) do
+		yield()
+		r.sees = RM.Sees(map, r)
+	end
 
 	-- the buildings on each side of a link, through the next link when two follow each other
 	for id, r in ipairs(rooms) do
@@ -1058,6 +1080,10 @@ function Rooms.OpeningsOf(of, ...)
 	return out
 end
 
+function Rooms.Views(room)
+	return room and Rooms.map and RM.Views(Rooms.map, room) or {}
+end
+
 -- a room counts as indoors whole, the part under a hole of its roof too; elsewhere the in/out map answers
 function Rooms.Where(pos)
 	local room = Rooms.Room(Rooms.At(pos)) or nil
@@ -1069,5 +1095,5 @@ end
 function Rooms.Entity(opening)
 	local e = opening and opening.entity and ents.GetMapCreatedEntity(opening.entity)
 
-	if e and e ~= NULL then return e end
+	return e and e ~= NULL and e or nil
 end

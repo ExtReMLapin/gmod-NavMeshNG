@@ -952,6 +952,46 @@ return ({
 			end
 		},
 		{
+			name = "NavMeshNG.Rooms.Views: the rooms seen through the openings the feet do not take, one entry per opening, from both sides; not the door, not the window on the open air; the same rule as sees",
+			func = function()
+				local R = NavMeshNG.Rooms
+				local was = {R.map, R.index, R.info}
+
+				local function text(room)
+					local t = {}
+
+					for i, v in ipairs(R.Views(room)) do t[i] = v.room.id .. " by " .. v.opening.kind end
+
+					table.sort(t)
+
+					return table.concat(t, ", ")
+				end
+
+				local ok, err = pcall(function()
+					R.Set(nil)
+					expect(#R.Views(nil)).to.equal(0)
+					local w, found = house()
+					opening(found, 1, 2, 64, 0, 64, 10, {kind = "window", walk = false, bottom = 40, top = 90, sill1 = 40, sill2 = 40})
+					opening(found, 2, 1, 64, 50, 64, 60, {kind = "ledge", walk = false})
+					local map = RM.Build(w, found, yes)
+					R.Set(map, "computed", "some_map")
+					expect(text(map.rooms[1])).to.equal("2 by ledge, 2 by window")
+					expect(text(map.rooms[2])).to.equal("1 by ledge, 1 by window")
+					expect(table.concat(map.rooms[1].sees, " ")).to.equal("2")
+					local v = R.Views(map.rooms[1])[1]
+					expect(v.room).to.equal(map.rooms[2])
+					expect(v.opening).to.equal(map.openings[v.opening.id])
+					v.opening.walk = true
+					expect(#R.Views(map.rooms[1])).to.equal(1)
+					expect(#R.Views(nil)).to.equal(0)
+				end)
+
+				R.map, R.index, R.info = unpack(was, 1, 3)
+
+				if not ok then error(err, 0) end
+			end
+		},
+		{
 			name = "NavMeshNG.Rooms.Entity: the door of an opening as it is now in the level; nil for a hole and for a door that is gone",
 			func = function()
 				local R = NavMeshNG.Rooms
@@ -969,6 +1009,7 @@ return ({
 					expect(asked).to.equal(1234)
 					door = NULL
 					expect(R.Entity({kind = "door", entity = 1234})).to.beNil()
+					expect(select("#", R.Entity({kind = "door", entity = 1234}))).to.equal(1) -- tostring(R.Entity(o)) does not raise
 					asked = nil
 					expect(R.Entity({kind = "passage"})).to.beNil()
 					expect(R.Entity(nil)).to.beNil()
