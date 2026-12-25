@@ -89,6 +89,7 @@ function S.Points(areas, yield)
 	-- first the points at the centre of a cell (of a small area: its own centre)
 	for _, area in ipairs(areas) do
 		if yield then yield() end
+		if not IsValid(area) then continue end -- removed between two frames (repair, slivers)
 
 		local nw, se, mid = area:GetCorner(0), area:GetCorner(2), area:GetCenter()
 		local x1, x2 = math.ceil((math.min(nw.x, se.x) - CELL / 2) / CELL), math.floor((math.max(nw.x, se.x) - CELL / 2) / CELL)
@@ -109,6 +110,7 @@ function S.Points(areas, yield)
 	-- then every cell an area only reaches into and that has no point yet: without one it takes the value of a neighbour, maybe on the other side of a wall
 	for _, area in ipairs(areas) do
 		if yield then yield() end
+		if not IsValid(area) then continue end -- removed between two frames (repair, slivers)
 
 		local nw, se = area:GetCorner(0), area:GetCorner(2)
 		local minX, maxX, minY, maxY = math.min(nw.x, se.x), math.max(nw.x, se.x), math.min(nw.y, se.y), math.max(nw.y, se.y)
@@ -171,6 +173,7 @@ function S.Fingerprint(areas, yield)
 
 	for _, area in ipairs(areas) do
 		if yield then yield() end
+		if not IsValid(area) then continue end -- removed between two frames (repair, slivers)
 
 		local nw, se = area:GetCorner(0), area:GetCorner(2)
 		local h = math.floor(nw.x) * 73856093 + math.floor(nw.y) * 19349663 + math.floor(nw.z) * 83492791 + math.floor(se.x) * 15485863 + math.floor(se.y) * 32452843 + math.floor(se.z) * 49979687

@@ -15,6 +15,7 @@ local function area(x, y, s, z)
 		GetCorner = function(_, i) return i == 0 and Vector(x, y, z) or Vector(x + s, y + s, z) end,
 		GetCenter = function() return Vector(x + s / 2, y + s / 2, z) end,
 		GetZ = function() return z end,
+		IsValid = function(a) return not a.gone end,
 	}
 end
 
@@ -99,6 +100,28 @@ return ({
 				expect(#p).to.equal(1)
 				expect(p[1].x).to.equal(20)
 				expect(#S.Points({area(0, 0, 256), area(0, 0, 256)})).to.equal(4)
+			end
+		},
+		{
+			name = "an area removed while the points or the number of the mesh are worked out is left out, with no error",
+			func = function()
+				for _, work in ipairs({S.Points, S.Fingerprint}) do
+					for at = 1, work == S.Points and 4 or 2 do
+						local a, b, step = area(0, 0, 256), area(1024, 0, 256), 0
+						b.GetCorner = function(self, i)
+							if self.gone then error("Tried to use a NULL CNavArea!") end
+
+							return i == 0 and Vector(1024, 0, 0) or Vector(1280, 256, 0)
+						end
+
+						local out = work({a, b}, function()
+							step = step + 1
+							if step == at then b.gone = true end
+						end)
+
+						if at <= 2 then expect(work == S.Points and #out or out).to.equal(work == S.Points and 4 or S.Fingerprint({a})) end
+					end
+				end
 			end
 		},
 		{

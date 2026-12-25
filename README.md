@@ -141,7 +141,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 917 pass and 43 are skipped because they need another addon or a map of their own (four cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 946 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

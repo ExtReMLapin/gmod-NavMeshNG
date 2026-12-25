@@ -152,7 +152,7 @@ end)
 | `id` | its number, from 1 |
 | `mins`, `maxs` | its box |
 | `rooms`, `openings` | lists of numbers |
-| `exits` | numbers of the openings that lead out of it, windows included |
+| `exits` | numbers of the openings that lead out of it, windows included. A sealed cellar has none, a floor without stairs only windows or ledges: when no exit has `walk`, nobody goes in or out on foot |
 | `levels` | `{{z, rooms}, ...}`; `levels[1]` is level 0, the lowest (a cellar when there is one) |
 | `links` | `{{room, building}, ...}`: the tunnel and the building it leads to |
 
