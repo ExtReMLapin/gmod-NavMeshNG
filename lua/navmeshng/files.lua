@@ -20,6 +20,7 @@ NavMeshNG.FILES = {
 	EngineSeeds = "sv_engineseeds.lua",
 	NavCarry = "sv_navcarry.lua",
 	NavLadder = "sv_navladder.lua",
+	NavWalkway = "sv_navwalkway.lua",
 	NavObstacle = "sv_navobstacle.lua", -- what is a wall besides the map: asked through the bridge
 	NavLint = "sv_navlint.lua",
 	NavStairs = "sv_navstairs.lua", -- includes sv_navlint.lua itself
@@ -53,6 +54,7 @@ NavMeshNG.LISTS = {
 		"NavHiding", -- FNAVHIDE: the engine's hiding-spot rule for OUR meshes, navmeshng_navgen_hiding_spots (loaded before sv_navprep, which runs it after a generation)
 		"navmeshng/sv_navprep.lua", -- the generator's driver: navmeshng_nav_prepare
 		"NavLadder", -- the ladders of the map (func_useableladder, ladder brushes) as nav ladders, navmeshng_navgen_ladders
+		"NavWalkway", -- the floor of the moving pieces one walks on (folding stairs, a drawbridge, a hatch), navmeshng_navgen_walkways
 		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",
