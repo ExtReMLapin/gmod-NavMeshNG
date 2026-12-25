@@ -2,6 +2,7 @@
 --   NavMeshNG.RoomsServer (S): .Start({force, sync}) / .Drop() / .Busy()   .RULE   seams .Scan .Find .Shoot .MapSize .Read .Write .Forget .Send .Progress
 --   hooks NavMeshNG_RoomsStarted({map}), RoomsFinished(ok, why), RoomsReady({map, key, rooms, openings, buildings, source}), RoomsDropped(), OpeningChanged(opening)
 --   NavMeshNG.Rooms.Rebuild(done) -> bool   .Progress() -> 0..1 | nil   seams of the changed openings: S.Later, S.Panes, ents.GetMapCreatedEntity
+--   S.Damaged() -> bool   S.missing, S.quiet (the clock is CurTime), S.SETTLE
 
 if not NavMeshNG.RoomMap then NavMeshNG.Include("navmeshng/sh_roommap.lua") end
 if not NavMeshNG.RoomsServer then NavMeshNG.Include("navmeshng/sv_rooms.lua") end
@@ -9,7 +10,8 @@ if not NavMeshNG.RoomsServer then NavMeshNG.Include("navmeshng/sv_rooms.lua") en
 local S, R = NavMeshNG.RoomsServer, NavMeshNG.Rooms
 local ID = "navmeshng_test_rooms"
 local HOOKS = {"RoomsStarted", "RoomsFinished", "RoomsReady", "RoomsDropped", "OpeningChanged"}
-local undo, seen, files, sent, bars, scans, ticks, zones, errors, world, found, later, alive, panes, shots, clear
+local realPanes = S.Panes
+local undo, seen, files, sent, bars, scans, ticks, zones, errors, world, found, later, alive, panes, low, shots, clear, now, surfaces
 
 local function stub(tbl, key, value)
 	local was = tbl[key]
@@ -56,7 +58,12 @@ local function entity(id, class)
 
 	function e:MapCreationID() return id end
 	function e:GetClass() return class or "func_breakable" end
-	function e:GetInternalVariable(name) return name == "m_bIsBroken" and e.broken or nil end
+	function e:GetInternalVariable(name)
+		if name == "m_bIsBroken" then return e.broken end
+		if name == "m_Material" and class ~= "func_door" then return e.material or 0 end
+	end
+	function e:IsSolid() return not e.broken end
+	function e:Health() return 1 end
 	function e:SetKeyValue(k, v) e.keys[#e.keys + 1] = k .. " " .. v end
 
 	return e
@@ -137,14 +144,18 @@ return ({
 			return world
 		end)
 		stub(S, "Find", function() return found end)
-		later, alive, panes, shots, clear = {}, {[77] = entity(77)}, {}, {}, true
+		later, alive, panes, low, shots, clear, now, surfaces = {}, {[77] = entity(77)}, {}, {}, {}, true, 100, {}
 		stub(S, "Shoot", function(o)
 			shots[#shots + 1] = o
 
 			return clear
 		end)
 		stub(S, "Later", function(fn) later[#later + 1] = fn end)
-		stub(S, "Panes", function() return panes end)
+		stub(S, "Panes", function(_, body) return body and low or panes end)
+		stub(S, "missing", {})
+		stub(S, "quiet", 0)
+		stub(_G, "CurTime", function() return now end)
+		stub(ents, "FindByClass", function(class) return class == "func_breakable_surf" and surfaces or {} end)
 		stub(S, "closing", nil)
 		stub(ents, "GetMapCreatedEntity", function(id) return alive[id] end)
 		stub(S, "MapSize", function() return 1000 end)
@@ -388,11 +399,12 @@ return ({
 			end
 		},
 		{
-			name = "the mesh is replaced, or the map cleaned up, in the middle of the computation: it starts again, and a forced one stays forced",
+			name = "the mesh is replaced, or the map cleaned up, in the middle of the computation: it starts again, 3 s later after a cleanup, and a forced one stays forced",
 			func = function()
 				local clean = hook.GetTable().PostCleanupMap.navmeshng_rooms
 				clean()
 				expect(S.Busy()).to.beFalse() -- nothing to start again
+				now = now + 4
 				S.Start({sync = true})
 				local path, old = next(files)
 
@@ -408,6 +420,15 @@ return ({
 					expect(names()).to.equal("RoomsFinished")
 					expect(seen[1].a).to.beFalse()
 					expect(S.Busy()).to.beTrue()
+
+					if event == clean then
+						now = now + 2.9
+						tick(5)
+						expect(scans).to.equal(before) -- some entities of the map are not in place yet
+						expect(S.Busy()).to.beTrue()
+						now = now + 0.2
+					end
+
 					tick(200)
 					expect(names()).to.equal("RoomsFinished RoomsStarted RoomsFinished RoomsReady")
 					expect(scans).to.equal(before + 1)
@@ -720,6 +741,163 @@ return ({
 			end
 		},
 		{
+			name = "a pane that the middle misses still stands where a body would go: no way through, the opening is held by that pane, and opens when it breaks too",
+			func = function()
+				window()
+				S.Start({sync = true})
+				local o = R.Opening(1)
+				alive[78] = entity(78)
+				low = {{id = 78, kind = "breakable"}}
+				seen = {}
+				remove(77)
+				nextTick()
+				expect(names()).to.equal("OpeningChanged")
+				expect(state(o)).to.equal("breakable shoot 78")
+				expect(#R.Room(1).sees).to.equal(1)
+				low = {}
+				remove(78)
+				nextTick()
+				expect(#seen).to.equal(2)
+				expect(state(o)).to.equal("nil shoot walk 78")
+				alive[77], alive[78] = entity(77), entity(78)
+				event("PostCleanupMap")
+				expect(state(o)).to.equal("breakable shoot 77")
+				-- a hole no body goes through anyway: the bullet and the eyes go through, the pane below does not count
+				window({sill2 = 40})
+				S.Start({sync = true, force = true})
+				o = R.Opening(1)
+				low = {{id = 78, kind = "breakable"}}
+				remove(77)
+				nextTick()
+				expect(state(o)).to.equal("nil shoot 77")
+			end
+		},
+		{
+			name = "the panes that stand: those by the middle of the opening, or those where a body would go, from the bottom of the opening to 72 u over it",
+			func = function()
+				local boxes = {}
+				local mine, wood, gone, surf = entity(5), entity(6), entity(7), entity(8, "func_breakable_surf")
+				wood.material, gone.broken = 1, true
+				stub(ents, "FindInBox", function(lo, hi)
+					boxes[#boxes + 1] = {lo, hi}
+
+					return {mine, wood, gone, surf, entity(-1), entity(9, "func_door")}
+				end)
+				local o = {center = Vector(100, 200, 90), bottom = 10, top = 170}
+				local list = realPanes(o)
+				expect(#list).to.equal(2)
+				expect(list[1].id .. " " .. list[2].id).to.equal("5 8")
+				expect(#realPanes(o, true)).to.equal(2)
+				local lo, hi = boxes[1][1], boxes[1][2]
+				expect(lo.z == 90 and hi.z == 90 and lo.x == 84 and hi.y == 216).to.beTrue()
+				lo, hi = boxes[2][1], boxes[2][2]
+				expect(lo.x == 84 and lo.y == 184 and hi.x == 116 and hi.y == 216).to.beTrue()
+				-- not the sheet that only touches the bottom from below, nor the one that starts over his head
+				expect(lo.z > 10 and lo.z < 14 and hi.z > 78 and hi.z < 82).to.beTrue()
+			end
+		},
+		{
+			name = "rooms computed while a pane or a door of the map is gone are used but not written; the cleanup that gives it back computes them again, 3 s later",
+			func = function()
+				window()
+				local clean = hook.GetTable().PostCleanupMap.navmeshng_rooms
+				local all = world.panes
+
+				for _, what in ipairs({"pane", "door", "surface"}) do
+					files, seen, later = {}, {}, {}
+					S.Drop()
+
+					if what == "surface" then
+						surfaces = {entity(77, "func_breakable_surf")}
+						surfaces[1].broken = true
+					else
+						alive[77] = entity(77, what == "door" and "func_door" or nil)
+						remove(77)
+					end
+
+					expect(S.Damaged()).to.beTrue()
+					world.panes = {} -- the scan does not see it
+					S.Start({sync = true})
+					expect(state(R.Opening(1))).to.equal("nil shoot nil")
+					expect(table.Count(files)).to.equal(0)
+					-- a cleanup that leaves it out changes nothing
+					clean()
+					now = now + 4
+					tick(5)
+					expect(S.Busy()).to.beFalse()
+					surfaces, alive[77], world.panes = {}, entity(77), all
+					seen = {}
+					local before = scans
+					clean()
+					expect(S.Damaged()).to.beFalse()
+					expect(S.Busy()).to.beTrue()
+					tick(5)
+					expect(scans).to.equal(before)
+					now = now + 4
+					tick(5)
+					expect(scans).to.equal(before + 1)
+					expect(names()).to.equal("RoomsStarted RoomsFinished RoomsReady")
+					expect(table.Count(files)).to.equal(1)
+					expect(state(R.Opening(1))).to.equal("breakable shoot 77")
+					clean() -- a clean result: no more computation
+					expect(S.Busy()).to.beFalse()
+					now = now + 4
+				end
+			end
+		},
+		{
+			name = "what the map removes itself as it starts or right after a cleanup, a crate, a pane a player built: the rooms are written as usual; a pane that breaks after the scan has read it too",
+			func = function()
+				window()
+
+				local function written(change)
+					S.Drop()
+					files, S.missing = {}, {}
+					change()
+					S.Start({sync = true})
+
+					return table.Count(files) == 1
+				end
+
+				expect(written(function()
+					now = 1
+					remove(77)
+				end)).to.beTrue()
+				alive[77] = entity(77)
+				expect(written(function()
+					now = 200
+					event("PostCleanupMap")
+					now = 201
+					remove(77)
+				end)).to.beTrue()
+				now = 300
+				expect(written(function()
+					local crate = entity(80)
+					crate.material = 1
+					event("EntityRemoved", crate)
+					event("EntityRemoved", entity(-1))
+					event("EntityRemoved", entity(81, "prop_physics"))
+				end)).to.beTrue()
+				alive[77] = entity(77)
+				stub(S, "Find", function()
+					remove(77)
+
+					return found
+				end)
+				expect(written(function() end)).to.beTrue()
+				-- the scan has its first word when it has read the entities: what went until then is missed
+				alive[77] = entity(77)
+				stub(S, "Find", function() return found end)
+				stub(S, "Scan", function(_, progress)
+					remove(77)
+					progress(1, 2)
+
+					return world
+				end)
+				expect(written(function() end)).to.beFalse()
+			end
+		},
+		{
 			name = "a func_breakable_surf stays as an entity once broken: its OnBreak output tells, asked for once, and again on the new one after a cleanup",
 			func = function()
 				window()
@@ -802,6 +980,7 @@ return ({
 				expect(calls[2]).to.equal("b false cancelled")
 				tick()
 				hook.GetTable().PostCleanupMap.navmeshng_rooms()
+				now = now + 4
 				tick()
 				NavMeshNG.EmitReady("generated", true, 2)
 				expect(#calls).to.equal(2)

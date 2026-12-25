@@ -107,7 +107,7 @@ end
 
 Before the rooms are ready, the lists are empty, `At` answers 0 and `Where` only knows `indoor`. The records are to read, never to change. The numbers hold while the map and the result are the same (same `key`).
 
-`done(ok, why)` is called once, at the end, and only when `Rebuild` has started: `true`, or `false` with the error or `"cancelled"` (a generation, another `Rebuild`). A map cleanup or a new mesh in the middle starts the computation again and `done` waits for the new end. The old rooms answer until then.
+`done(ok, why)` is called once, at the end, and only when `Rebuild` has started: `true`, or `false` with the error or `"cancelled"` (a generation, another `Rebuild`). A map cleanup or a new mesh in the middle starts the computation again and `done` waits for the new end. After a cleanup every computation waits 3 s: some entities are not in place before. The old rooms answer until then.
 
 The computation is spread over the frames: `navmeshng_navprep_ms_per_frame` (8) is its time per frame in ms, `navmeshng_navprep_idle_ms_per_frame` (30) the one while no human is on the server (0 = the first one always). The generation of the mesh uses the same two.
 
@@ -131,7 +131,7 @@ For a ladder, `Stand` answers near the foot, then near the head. The two sides o
 
 ### What changes during the game
 
-When the pane or the door of an opening is gone, its record changes one tick later and `NavMeshNG_OpeningChanged` runs: `glass` is gone, `shoot` is asked again, `walk` becomes true when a player fits (a bullet goes through, bottom at most 18 u over the floor of both sides, 72 u high, 32 u wide), and `sees` and `Views` follow. When a second pane stands behind the first one, `glass` and `entity` become the ones of that pane. `kind` and the numbers never change. A map cleanup puts the records back, with the hook for each of them.
+When the pane or the door of an opening is gone, its record changes one tick later and `NavMeshNG_OpeningChanged` runs: `glass` is gone, `shoot` is asked again, `walk` becomes true when a player fits (a bullet goes through, bottom at most 18 u over the floor of both sides, 72 u high, 32 u wide), and `sees` and `Views` follow. When a second pane stands behind the first one, or above or below it where the player would pass, `glass` and `entity` become the ones of that pane and `walk` waits for it to break. `kind` and the numbers never change. A map cleanup puts the records back, with the hook for each of them.
 
 ```lua
 hook.Add("NavMeshNG_OpeningChanged", "my_addon", function(opening)
@@ -140,9 +140,10 @@ end)
 ```
 
 - A `func_breakable_surf` stays in the level once broken: it counts as gone from its first broken piece, although `Entity` still gives it.
-- Only the pane in the middle of an opening counts. Panes beside it are not followed.
+- Only the middle of an opening counts: the panes beside it are not followed, and in a hole no player fits through, the panes above and below neither.
 - What somebody builds or puts in an opening is not seen. The drawing of the super admins keeps the state of the computation.
-- A computation takes the level as it is: a pane that is broken at that moment is not in its result, nor in the file. Run `Rebuild` on a clean map, a few seconds after the cleanup: in the same tick some of its entities are not in place yet.
+- A computation takes the level as it is: a pane or a door that is gone at that moment is not in its result. That result is used but not written to the file, and the map cleanup that brings them back starts a new computation by itself: wait for `NavMeshNG_RoomsReady`.
+- A pane or a door that goes in the first 3 s of the map or after a cleanup is taken for the map's own doing: it does not count as gone for the line above.
 
 ### Building
 
