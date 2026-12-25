@@ -1,6 +1,6 @@
 # NavMeshNG: API for other addons
 
-Everything is in the global table `NavMeshNG`. All the calls below read tables that are already in memory: no trace, no file, cheap enough for a `Think` hook.
+Everything is in the global table `NavMeshNG`. The calls below read tables that are already in memory: no trace, no file, cheap enough for a `Think` hook, but for the few in [Rooms and the navmesh](#rooms-and-the-navmesh) and `Rebuild`.
 
 | Module | What it does | Where |
 |---|---|---|
@@ -25,6 +25,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_RoomsFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_RoomsReady` | `{map, key, rooms, openings, buildings, source}` | the rooms can be asked; the same result has the same `key` |
 | `NavMeshNG_RoomsDropped` | | the rooms are no longer valid: a new mesh is being made |
+| `NavMeshNG_OpeningChanged` | `opening` | its pane broke or its door was removed, or a map cleanup gave it back; see [What changes during the game](#what-changes-during-the-game) |
 
 All of them run on the server; `NavMeshNG_ZonesReady` also runs on the client.
 
@@ -99,9 +100,49 @@ end
 | `RoomsOf(building)` | the list of its rooms |
 | `OpeningsOf(building or room, kind, ...)` | the list of its openings, all or only the kinds named: `OpeningsOf(room, "window", "door")` |
 | `Room(id)`, `Opening(id)`, `Building(id)` | one record from its number, or nil |
+| `Views(room)` | what the room sees through the openings one cannot walk through: `{{room, opening}, ...}`, one entry per opening. Same rule as `room.sees`: another room, never the open air |
 | `Entity(opening)` | the door or the pane of an opening as it is now in the level, or nil |
+| `Rebuild(done)` | computes the rooms again, as `navmeshng_rooms_rebuild` does: true when it has started; false and the reason without a finished mesh or with `navmeshng_rooms 0` |
+| `Progress()` | 0 to 1 while the rooms are computed, nil otherwise |
 
 Before the rooms are ready, the lists are empty, `At` answers 0 and `Where` only knows `indoor`. The records are to read, never to change. The numbers hold while the map and the result are the same (same `key`).
+
+`done(ok, why)` is called once, at the end, and only when `Rebuild` has started: `true`, or `false` with the error or `"cancelled"` (a generation, another `Rebuild`). A map cleanup or a new mesh in the middle starts the computation again and `done` waits for the new end. The old rooms answer until then.
+
+The computation is spread over the frames: `navmeshng_navprep_ms_per_frame` (8) is its time per frame in ms, `navmeshng_navprep_idle_ms_per_frame` (30) the one while no human is on the server (0 = the first one always). The generation of the mesh uses the same two.
+
+### Rooms and the navmesh
+
+Worked out from the areas at each call, nothing is kept: no trace, but not for every frame.
+
+| Call | Answer |
+|---|---|
+| `Stand(opening)` | `{side1, side2}`, in the order of `opening.rooms`: a `Vector` on the mesh where a player can stand, 32 to 96 u from the line of the opening and near its middle, in the room of that side (in no room for 0); `false` when that side has none |
+| `OfArea(area)` | the number of the room most of a `CNavArea` is in, 0 = none |
+| `AreasOf(room)` | the list of the `CNavArea` whose `OfArea` is this room |
+
+```lua
+local spot = NavMeshNG.Rooms.Stand(window)
+
+if spot[1] then npc:SetLastPosition(spot[1]) end -- the side of window.rooms[1]
+```
+
+For a ladder, `Stand` answers near the foot, then near the head. The two sides of a window or a ledge can be on different floors (see `sills`). A side with no mesh on that floor within reach has no place, and a loose prop on the place is not seen. Some rooms (a cave, a roof space) have no mesh at all: `AreasOf` is empty.
+
+### What changes during the game
+
+When the pane or the door of an opening is gone, its record changes one tick later and `NavMeshNG_OpeningChanged` runs: `glass` is gone, `shoot` is asked again, `walk` becomes true when a player fits (a bullet goes through, bottom at most 18 u over the floor of both sides, 72 u high, 32 u wide), and `sees` and `Views` follow. When a second pane stands behind the first one, `glass` and `entity` become the ones of that pane. `kind` and the numbers never change. A map cleanup puts the records back, with the hook for each of them.
+
+```lua
+hook.Add("NavMeshNG_OpeningChanged", "my_addon", function(opening)
+	print(opening.kind .. " " .. opening.id, opening.glass and "closed again" or "open", opening.walk and "a way through" or "")
+end)
+```
+
+- A `func_breakable_surf` stays in the level once broken: it counts as gone from its first broken piece, although `Entity` still gives it.
+- Only the pane in the middle of an opening counts. Panes beside it are not followed.
+- What somebody builds or puts in an opening is not seen. The drawing of the super admins keeps the state of the computation.
+- A computation takes the level as it is: a pane that is broken at that moment is not in its result, nor in the file. Run `Rebuild` on a clean map, a few seconds after the cleanup: in the same tick some of its entities are not in place yet.
 
 ### Building
 
@@ -133,7 +174,7 @@ Before the rooms are ready, the lists are empty, `At` answers 0 and `Where` only
 |---|---|
 | `id`, `kind` | `door`, `passage` (no door), `window`, `ledge` (a drop, a gallery), `stairs`, `ladder` |
 | `rooms` | the rooms of its two sides, 0 = outdoors |
-| `a`, `b`, `center`, `width` | its two ends on the floor, its middle half way up, its width |
+| `a`, `b`, `center`, `width` | its two ends on the floor, its middle half way up, its width. For a ladder `a` is the foot and `b` the head, `rooms` in the same order |
 | `bottom`, `top`, `sills` | its height in the level, and the height of the bottom above the floor of each side |
 | `walk`, `see`, `shoot` | what goes through it |
 | `glass` | nil, `breakable` or `solid` |
