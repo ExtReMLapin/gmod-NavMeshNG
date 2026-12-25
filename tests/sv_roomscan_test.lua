@@ -5,7 +5,7 @@ local S
 local saved, level
 
 local G = 16
-local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "shotBlocks"}
+local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "Under", "shotBlocks"}
 
 -- ------------------------------------------------------------------------------------------------------------------------------------
 -- The made-up level: level.boxes[i] = {x0, y0, z0, x1, y1, z1, sky, ent, crust}; crust = only the top face is there, for a line that comes from above (terrain)
@@ -67,7 +67,7 @@ local function sweep(q, mins, maxs)
 	tr.Fraction = solid and 0 or best
 	tr.HitSky = not solid and hit ~= nil and hit.sky == true
 	tr.HitNormal = Vector(0, 0, not solid and hit and axis == 3 and (b[3] < a[3] and 1 or -1) or 0)
-	tr.HitTexture = hit and hit.crust and "**displacement**" or "TEST"
+	tr.HitTexture = hit and hit.crust and "**displacement**" or hit and hit.paint and "BRICK/BRICKWALL048A" or "TOOLS/TOOLSNODRAW" -- what no player was meant to see
 	tr.Contents = CONTENTS_SOLID
 	tr.Entity = hit and hit.ent
 	level.lines = level.lines + 1
@@ -223,6 +223,18 @@ return ({
 				local lo, hi = a:GetCorner(0), a:GetCorner(2)
 				if p.x >= lo.x and p.x <= hi.x and p.y >= lo.y and p.y <= hi.y and math.abs(p.z - lo.z) <= 100 then return a end
 			end
+		end
+		S.Under = function(p, depth)
+			local best
+
+			for _, a in ipairs(level.areas) do
+				if a.gone then continue end
+
+				local lo, hi, z = a:GetCorner(0), a:GetCorner(2), a:GetZ(p)
+				if p.x >= lo.x and p.x <= hi.x and p.y >= lo.y and p.y <= hi.y and z <= p.z and z >= p.z - depth and (not best or z > best:GetZ(p)) then best = a end
+			end
+
+			return best
 		end
 	end,
 	afterEach = function()
@@ -477,6 +489,70 @@ return ({
 				expect((run()).n).to.equal(2 * 225)
 				b.steps, c.steps = {{GetID = function() return 7 end}}, {{GetID = function() return 7 end}}
 				expect((run()).n).to.equal(3 * 225)
+			end
+		},
+		{
+			name = "a closed place that the map painted, floor and ceiling, is a place though nothing leads to it; one with a bare ceiling, a bare floor or terrain for a floor is a hollow",
+			func = function()
+				-- floor and roof: true = painted
+				local function closed(x, floor, roof, more, wide)
+					house(x, 256, x + 256, 512, 128, true)
+					box(x, 256, 0, x + 256, 512, 4, more or {paint = floor})
+					box(x, 256, 128, x + 256, 512, 136, {paint = roof})
+
+					return area(x + 14, 270, x + 14 + (wide or 230), 500, 4)
+				end
+
+				ground(3584, 1024, 512)
+				house(256, 256, 512, 512, 128)
+				area(270, 270, 330, 330, 0)
+				entity("info_player_start", {pos = Vector(300, 300, 8)})
+				local bunker = closed(768, true, true)
+				closed(1280, true, false)
+				closed(1792, false, true)
+				closed(2304, nil, true, {crust = true})
+				closed(2816, true, true, nil, 60) -- a painted niche, smaller than 128 x 128
+				local W, info = run()
+				expect(W.n).to.equal(2 * 225)
+				expect(cell(W, 900, 300, 4) ~= nil).to.beTrue()
+				expect(info.empty).to.equal(4)
+				-- one bare corner does not hide it, a bare half does
+				bunker.next = {area(960, 270, 964, 274, 4)}
+				box(956, 266, 4, 968, 278, 5)
+				expect((run()).n).to.equal(2 * 225)
+				bunker.next = {area(790, 270, 1000, 500, 5)}
+				box(880, 350, 4, 910, 420, 5)
+				expect((run()).n).to.equal(225)
+			end
+		},
+		{
+			name = "a flight of open steps: the columns between two steps have a floor, a hole a body falls through has none",
+			func = function()
+				ground(1280, 1024, 800)
+				house(256, 256, 900, 512, 500)
+				-- steps 10 deep, 8 apart, each 8 higher
+				for k = 0, 24 do box(320 + 18 * k, 300, 8 * k + 6, 330 + 18 * k, 440, 8 * k + 8) end
+				area(270, 270, 310, 330, 0)
+				local ramp = area(320, 300, 762, 440, 0)
+				local function height(x) return 4 + 8 * (x - 320) / 18 end
+				ramp.GetZ = function(_, p) return height(p.x) end
+				ramp.GetCorner = function(_, i) return i == 0 and Vector(320, 300, height(320)) or i == 2 and Vector(762, 440, height(762)) or Vector(i == 1 and 762 or 320, i == 1 and 300 or 440, height(i == 1 and 762 or 320)) end
+				-- a gallery with a hole of 48 u under its area
+				box(780, 300, 296, 800, 440, 300)
+				box(848, 300, 296, 880, 440, 300)
+				area(780, 300, 880, 440, 300)
+				local W = run()
+				local before
+
+				for x = 424.31, 744, 16 do
+					local i = cell(W, x, 370, height(x))
+					expect(i ~= nil).to.beTrue()
+					if before then expect(bit.band(W.walk[linkOf(W, before, i)], 3)).to.equal(3) end
+					before = i
+				end
+
+				expect(cell(W, 792, 370, 300) ~= nil).to.beTrue()
+				expect(cell(W, 824, 370, 300)).to.beNil()
 			end
 		},
 		{

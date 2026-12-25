@@ -137,6 +137,23 @@ local function case(name, func) cases[#cases + 1] = {name = name, func = func} e
 
 local ROOM = "#" .. string.rep("r", 14) .. "#"
 
+case("a strip where no player fits is no room: it goes with the room beside it, or with none; one 32 wide is a room", function()
+	local hall, strip = wall(26) .. rep("#" .. string.rep("h", 24) .. "#", 10), string.rep("#\n", 11)
+	local function level(lines) return {{hall .. string.rep(" \n", lines) .. wall(26), z = 0}, {strip .. rep(" " .. string.rep("r", 24), lines) .. "#", z = 128}} end
+
+	local found, at = drawn(level(1), {joins = true})
+	expect(found.count).to.equal(1)
+	expect(at(5, 11, 2)).to.equal(1)
+	expect(#found.openings).to.equal(0)
+
+	found, at = drawn(level(2), {joins = true})
+	expect(found.count).to.equal(2)
+	expect(at(5, 11, 2) ~= at(5, 5, 1)).to.beTrue()
+
+	expect((drawn(boxed(wall(26) .. rep("#" .. string.rep("r", 24) .. "#") .. wall(26)))).count).to.equal(0)
+	expect((drawn(boxed(wall(26) .. rep("#" .. string.rep("r", 24) .. "#", 2) .. wall(26)))).count).to.equal(1)
+end)
+
 case("two rooms joined by a doorway under a lintel are two rooms, one passage 48 wide between them", function()
 	local found, at = drawn(boxed(wall(16) .. rep(ROOM, 10) .. rep("######lll#######") .. rep(ROOM, 10) .. wall(16)))
 	expect(found.count).to.equal(2)

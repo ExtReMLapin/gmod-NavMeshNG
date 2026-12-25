@@ -15,8 +15,9 @@
 -- a solid tells where it ends for a brush (FractionLeftSolid) and not for a prop or terrain; the outside of the map is hit like a floor (util.IsInWorld).
 -- No entity is changed. The lines meet the world, its static props and the entities of a WHITELIST: what the map made and nobody moves (NavMeshNG.NavObstacle, the rule of the generator). Doors, what they carry, breakables,
 -- players, NPCs, weapons, items, ragdolls, movers and loose props are not in it, whenever they spawn. The engine reads the list again at each line (56 entities: 10 us a line, 2: 3 us), hence one short list per block of the map.
--- The mesh also goes where nobody does: the hollows between the walls and under the terrain. What no spawn, door or object leads to is not scanned (S.Lived).
--- Test seams: S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds, S.Nearest.
+-- The mesh also goes where nobody does: the hollows between the walls and under the terrain. What no spawn, door or object leads to is scanned only when the map painted its floor and its ceiling (S.Lived).
+-- A line falls between two steps of an open flight: where the mesh has a floor that the line missed, the floor is asked on both sides of the gap (GAP).
+-- Test seams: S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds, S.Nearest, S.Under.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -32,6 +33,8 @@ local SAME = 56 -- two floors closer than this are the same place for the finder
 local ISLAND = 100 -- cells: a larger raised place is a floor, not furniture
 local HOLE = 0.2 -- the rule of the finder: a piece of sky is a hole in a roof when this share of its outline is roof and it is no larger than that roof
 local ROUNDS = 24
+local GAP = 9 -- half of the widest gap between two steps or two boards that is still a floor
+local PAINTED, CLOSED_MIN = 0.9, 128 * 128 -- a closed place is a place when this share of what it has under a roof, and this much, is painted, floor and ceiling
 S.MAX_CELLS = 1000000 -- 20 bits in a packed link
 
 local SKY, DISP, KEPT, DONE, NEAR_DISP, CLOSED, SEED = 1, 2, 4, 8, 16, 32, 64 -- flags of a cell; bits 128 and 256: its distance under the sky (columns)
@@ -46,6 +49,8 @@ S.InWorld = S.InWorld or util.IsInWorld
 S.Areas = S.Areas or function() return navmesh.GetAllNavAreas() end
 S.Entities = S.Entities or function() return ents.GetAll() end
 S.Nearest = S.Nearest or function(p) return navmesh.GetNearestNavArea(p, false, 100, false, false) end
+
+S.Under = S.Under or function(p, depth) return navmesh.GetNavArea(p, depth) end
 
 S.Bounds = S.Bounds or function()
 	local lo, hi = game.GetWorld():GetModelBounds()
@@ -890,7 +895,67 @@ local function buried(area, top)
 	return false
 end
 
--- Lived(areas, entities, rest) -> the areas that can be walked to, not through the hollow under the terrain, from a place where the map put something, how many were left out. All of them when nothing marks any place
+-- a face that players were meant to see: not nodraw, skip, clip...; terrain and models prove nothing, the hollows have them too
+local function painted(tr)
+	local t = string.lower(tr.HitTexture or "")
+
+	return tr.Hit and not tr.StartSolid and not tr.HitSky and t ~= "" and t ~= "**displacement**" and t ~= "**studio**" and t ~= "**empty**" and string.sub(t, 1, 6) ~= "tools/"
+end
+
+-- Among the areas that nothing leads to (lived[area] = false): the closed places that the map painted, a sealed cellar, a floor without stairs. The hollows of a map have a bare floor or a bare ceiling
+local function addPainted(areas, lived, top, rest)
+	local number, group, left = {}, {}, {}
+
+	for _, area in ipairs(areas) do
+		if lived[area] == false and IsValid(area) then
+			left[#left + 1] = area
+			number[area], group[#left] = #left, #left
+		end
+	end
+
+	local roofed, good = {}, {}
+	local q = {mask = MASK_PLAYERSOLID, filter = {}, whitelist = true, output = {}}
+
+	for i, area in ipairs(left) do
+		if IsValid(area) then
+			for _, other in ipairs(area:GetAdjacentAreas()) do
+				if number[other] then join(group, i, number[other]) end
+			end
+		end
+
+		if i % 256 == 0 then rest() end
+	end
+
+	for i, area in ipairs(left) do
+		if IsValid(area) then
+			local a, b = area:GetCorner(0), area:GetCorner(2)
+			local p = Vector((a.x + b.x) / 2, (a.y + b.y) / 2, 0)
+			p.z = area:GetZ(p) + 36
+			q.start, q.endpos = p, Vector(p.x, p.y, top)
+			S.Trace(q)
+
+			if q.output.Hit and not q.output.HitSky and not q.output.StartSolid then
+				local g, size = find(group, i), abs((b.x - a.x) * (b.y - a.y))
+				local ceiling = painted(q.output)
+				roofed[g] = (roofed[g] or 0) + size
+				q.endpos = Vector(p.x, p.y, p.z - 72)
+				if ceiling then S.Trace(q) end
+				if ceiling and painted(q.output) then good[g] = (good[g] or 0) + size end
+			end
+		end
+
+		if i % 16 == 0 then rest() end
+	end
+
+	for i, area in ipairs(left) do
+		local g = find(group, i)
+
+		if (good[g] or 0) >= CLOSED_MIN and good[g] >= PAINTED * roofed[g] then lived[area] = true end
+	end
+end
+
+-- Lived(areas, entities, rest) -> the areas that can be walked to, not through the hollow under the terrain, from a place where the map put something, and the closed places that it painted; how many were left out.
+-- All of them when nothing marks any place
 function S.Lived(areas, entities, rest)
 	local rungs, lived, todo = {}, {}, {}
 
@@ -950,6 +1015,8 @@ function S.Lived(areas, entities, rest)
 		if steps % 16 == 0 then rest() end
 	end
 
+	if not all then addPainted(areas, lived, top, rest) end
+
 	local out = {}
 
 	for _, area in ipairs(areas) do
@@ -1001,6 +1068,52 @@ function S.Run(yield, progress)
 		return tr
 	end
 
+	-- half units, as the dumps of the prototype
+	local function add(ix, iy, low, high, bits)
+		local i = raw.n + 1
+		raw.n = i
+		f[i], c[i], pos[i], flag[i] = floor(low * 2 + 0.5) / 2, floor(high * 2 + 0.5) / 2, ix * 65536 + iy, bits
+	end
+
+	-- the height of the floor at z on both sides of (x, y), nil when one side has none
+	local function bridge(x, y, z)
+		for d = 1, 3, 2 do
+			local sum = 0
+
+			for k = d, d + 1 do
+				local ex, ey = x + DX[k] * GAP, y + DY[k] * GAP
+				line(ex, ey, z + STEP, ex, ey, z - STEP, MASK_PLAYERSOLID)
+				sum = tr.Hit and not tr.StartSolid and tr.HitNormal.z > 0 and sum and sum + z + STEP - 2 * STEP * tr.Fraction
+			end
+
+			if sum then return sum / 2 end
+		end
+	end
+
+	-- the floors of the mesh in the air between low and high that the line missed -> the ceiling of what is left under them
+	local function gaps(ix, iy, x, y, low, high, bits)
+		local from = high - MIN_AIR
+
+		while from - low > STEP do
+			p:SetUnpacked(x, y, from)
+			local area = S.Under(p, from - low - STEP)
+			local z = area and area:GetZ(p)
+
+			if not z or z <= low + STEP or z > from + STEP or raw.n >= S.MAX_CELLS then break end
+
+			local floorZ = bridge(x, y, z)
+
+			if floorZ and high - floorZ >= MIN_AIR then
+				add(ix, iy, floorZ, high, bits)
+				high, bits = floorZ - 2, 0
+			end
+
+			from = min(z, high) - MIN_AIR
+		end
+
+		return high, bits
+	end
+
 	-- the cells of a column, from the top; as the prototype's dump read them (roomsdump_job.lua)
 	local function read(ix, iy)
 		local x, y = x0 + ix * G, y0 + iy * G
@@ -1044,11 +1157,9 @@ function S.Run(yield, progress)
 							end
 
 							if cz - fz >= MIN_AIR then
-								local i = raw.n + 1
-								raw.n = i
-								-- half units, as the dumps of the prototype
-								f[i], c[i], pos[i] = floor(fz * 2 + 0.5) / 2, floor(cz * 2 + 0.5) / 2, ix * 65536 + iy
-								flag[i] = (sky and SKY or 0) + (ground and DISP or 0)
+								local bits
+								cz, bits = gaps(ix, iy, x, y, fz, cz, sky and SKY or 0)
+								if cz - fz >= MIN_AIR then add(ix, iy, fz, cz, bits + (ground and DISP or 0)) end
 							end
 						end
 					end

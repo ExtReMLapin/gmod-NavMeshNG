@@ -32,6 +32,7 @@ RF.P = {
 	DEPTH = 64, -- how far behind an opening its space is measured
 	SHORT = 1.5, -- a piece between two openings is the opening itself when its length is under SHORT x its width (or 96 u)
 	CRUMB = 64 * 64, -- smaller pieces join a neighbour
+	BODY = 0.4, -- a piece where a player 32 wide fits on less than this share of the cells is no room
 	FURN = 110, -- furniture up to this height is filled
 	RISE = 96, -- a flight of stairs of this height separates two levels
 	LINK = 3, -- a room between two buildings is a link when it is this many times longer than wide
@@ -1236,6 +1237,56 @@ local function fillHoles(W, lab)
 	end
 end
 
+-- Pieces where no player fits (the edge of a roof space, the top of a wall): host[piece] = the piece with the longest common side, over a ledge too, 0 = none. nil for the others
+local function strips(W, lab, count, size, no)
+	local nb, body = W.nb, filled(count, 0)
+	local wide = {}
+
+	for i = 1, W.n do
+		if i % BATCH == 0 then yield() end
+
+		local right, up = nb[0][i], nb[2][i]
+		local corner = right > 0 and up > 0 and nb[2][right] or 0
+
+		if corner > 0 and nb[0][up] == corner and lab[i] == lab[right] and lab[i] == lab[up] and lab[i] == lab[corner] then
+			wide[i], wide[right], wide[up], wide[corner] = true, true, true, true
+		end
+	end
+
+	for i = 1, W.n do
+		if wide[i] then body[lab[i]] = body[lab[i]] + 1 end
+	end
+
+	local slim, beside, host, any = {}, {}, {}, false
+
+	for r = 1, count do
+		if size[r] > 0 and not no[r] and body[r] < P.BODY * size[r] then slim[r], beside[r], host[r], any = true, {}, 0, true end
+	end
+
+	if not any then return host end
+
+	for e = 1, W.m do
+		if e % BATCH == 0 then yield() end
+
+		local i, j = lab[W.a[e]], lab[W.b[e]]
+
+		if i ~= j and (slim[i] or slim[j]) and W.see[e] > 0 and W.inside[W.a[e]] and W.inside[W.b[e]] then
+			if slim[i] and not slim[j] and not no[j] then beside[i][j] = (beside[i][j] or 0) + 1 end
+			if slim[j] and not slim[i] and not no[i] then beside[j][i] = (beside[j][i] or 0) + 1 end
+		end
+	end
+
+	for r, list in pairs(beside) do
+		local most = 0
+
+		for other, n in pairs(list) do
+			if n > most or n == most and other < host[r] then most, host[r] = n, other end
+		end
+	end
+
+	return host
+end
+
 -- the room of every cell (0 = none, numbered from 1 by place), count
 local function rooms(W)
 	prepare(W)
@@ -1252,16 +1303,22 @@ local function rooms(W)
 
 	W.shelter = {}
 
-	for r = 1, count do
-		local small = size[r] * W.g * W.g < P.CRUMB
+	local no = {}
 
+	for r = 1, count do no[r] = size[r] * W.g * W.g < P.CRUMB and not closet[r] or airy[r] end
+
+	local host = strips(W, lab, count, size, no)
+
+	for r = 1, count do
 		new[r] = 0
 
-		if (not small or closet[r]) and not airy[r] then
+		if not no[r] and not host[r] then
 			n = n + 1
 			new[r] = n
 		end
 	end
+
+	for r, other in pairs(host) do new[r] = new[other] or 0 end
 
 	for i = 1, W.n do
 		if i % BATCH == 0 then yield() end
