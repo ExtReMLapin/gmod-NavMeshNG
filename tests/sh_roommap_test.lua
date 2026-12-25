@@ -870,5 +870,115 @@ return ({
 				if not ok then error(err, 0) end
 			end
 		},
+		{
+			name = "NavMeshNG.Rooms, the lists: the buildings, the rooms of one, the openings of a building or a room, all or of some kinds; empty lists with no map",
+			func = function()
+				local R = NavMeshNG.Rooms
+				local was = {R.map, R.index, R.info}
+
+				local function ids(list)
+					local t = {}
+
+					for i, r in ipairs(list) do t[i] = r.id end
+
+					return table.concat(t, " ")
+				end
+
+				local ok, err = pcall(function()
+					R.Set(nil)
+					expect(#R.Buildings()).to.equal(0)
+					expect(#R.RoomsOf(nil)).to.equal(0)
+					expect(#R.OpeningsOf(nil, "door")).to.equal(0)
+					local map = RM.Build(select(1, house()), select(2, house()), yes)
+					R.Set(map, "computed", "some_map")
+					expect(#R.Buildings()).to.equal(1)
+					local b = R.Buildings()[1]
+					expect(b).to.equal(map.buildings[1])
+					expect(ids(R.RoomsOf(b))).to.equal("1 2")
+					expect(R.RoomsOf(b)[2]).to.equal(map.rooms[2])
+					expect(ids(R.OpeningsOf(b))).to.equal(table.concat(b.openings, " "))
+					expect(#R.OpeningsOf(b)).to.equal(3)
+					expect(#R.OpeningsOf(b, "window")).to.equal(1)
+					expect(R.OpeningsOf(b, "window")[1].kind).to.equal("window")
+					expect(#R.OpeningsOf(b, "window", "door")).to.equal(2)
+					expect(#R.OpeningsOf(b, "ladder")).to.equal(0)
+					expect(#R.OpeningsOf(map.rooms[2], "door")).to.equal(1)
+					expect(#R.OpeningsOf(map.rooms[2], "window")).to.equal(0)
+				end)
+
+				R.map, R.index, R.info = unpack(was, 1, 3)
+
+				if not ok then error(err, 0) end
+			end
+		},
+		{
+			name = "NavMeshNG.Rooms.Where: the building, the room and the level of a place, indoors or not; a link has no building; outside a room the in/out map answers",
+			func = function()
+				local R, Z = NavMeshNG.Rooms, NavMeshNG.Zones
+				local was, isIndoor = {R.map, R.index, R.info}, Z.IsIndoor
+				local roof = false
+
+				local ok, err = pcall(function()
+					Z.IsIndoor = function() return roof end
+					R.Set(nil)
+					local p = R.Where(Vector(10, 10, 0))
+					expect(p.indoor).to.beFalse()
+					expect(p.room == nil and p.building == nil and p.level == nil).to.beTrue()
+					roof = true
+					expect(R.Where(Vector(10, 10, 0)).indoor).to.beTrue()
+					roof = false
+					local w, found = house()
+					local map = RM.Build(w, found, yes)
+					R.Set(map, "computed", "some_map")
+					p = R.Where(Vector(100, 10, 0))
+					expect(p.indoor).to.beTrue()
+					expect(p.room).to.equal(map.rooms[2])
+					expect(p.building).to.equal(map.buildings[1])
+					expect(p.level).to.equal(0)
+					p = R.Where(Vector(1000, 10, 0))
+					expect(p.indoor).to.beFalse()
+					expect(p.room == nil and p.building == nil and p.level == nil).to.beTrue()
+					expect(R.Where(nil).indoor).to.beFalse()
+					map.rooms[2].link, map.rooms[2].building = true, 0
+					p = R.Where(Vector(100, 10, 0))
+					expect(p.room).to.equal(map.rooms[2])
+					expect(p.building == nil and p.level == nil).to.beTrue()
+				end)
+
+				R.map, R.index, R.info = unpack(was, 1, 3)
+				Z.IsIndoor = isIndoor
+
+				if not ok then error(err, 0) end
+			end
+		},
+		{
+			name = "NavMeshNG.Rooms.Entity: the door of an opening as it is now in the level; nil for a hole and for a door that is gone",
+			func = function()
+				local R = NavMeshNG.Rooms
+				local get = ents.GetMapCreatedEntity
+				local asked, door = nil, game.GetWorld()
+
+				local ok, err = pcall(function()
+					ents.GetMapCreatedEntity = function(id)
+						asked = id
+
+						return door
+					end
+
+					expect(R.Entity({kind = "door", entity = 1234})).to.equal(door)
+					expect(asked).to.equal(1234)
+					door = NULL
+					expect(R.Entity({kind = "door", entity = 1234})).to.beNil()
+					asked = nil
+					expect(R.Entity({kind = "passage"})).to.beNil()
+					expect(R.Entity(nil)).to.beNil()
+					expect(asked).to.beNil()
+				end)
+
+				ents.GetMapCreatedEntity = get
+
+				if not ok then error(err, 0) end
+			end
+		},
 	}
 })

@@ -5,6 +5,9 @@
 -- For other addons (server side; tables to read, never to change; a number goes from 1, 0 = no room there, or not known):
 --   NavMeshNG.Rooms.Ready()   .Info() -> {map, key, rooms, openings, buildings, source} | nil   .Count() -> rooms, openings, buildings
 --   NavMeshNG.Rooms.At(pos) -> room   .Room(id)   .Opening(id)   .Building(id)
+--   NavMeshNG.Rooms.Where(pos) -> {indoor, room, building, level}: the records of the place, nil when there is none
+--   NavMeshNG.Rooms.Buildings()   .RoomsOf(building)   .OpeningsOf(building or room, kind, ...) -> lists of records
+--   NavMeshNG.Rooms.Entity(opening) -> its door or its pane in the level now, or nil
 --
 -- room      id, building (0 for a link), level (0 = the lowest of its building), link, mins, maxs, center (the middle of a real cell of its floor), area, length, width,
 --           floor and ceiling (median floor height, median free height), rects = {{x1 =, y1 =, x2 =, y2 =, zmin =, zmax =}, ...}, openings = {id, ...}, sees = {room, ...}: the rooms on the
@@ -1025,4 +1028,46 @@ end
 
 function Rooms.Building(id)
 	return Rooms.map and Rooms.map.buildings[id]
+end
+
+-- the list the map holds, to read only
+function Rooms.Buildings()
+	return Rooms.map and Rooms.map.buildings or {}
+end
+
+function Rooms.RoomsOf(building)
+	local out = {}
+
+	for i, id in ipairs(building and Rooms.map and building.rooms or {}) do out[i] = Rooms.map.rooms[id] end
+
+	return out
+end
+
+-- the openings of a building or of a room: all of them, or those of the kinds that are named
+function Rooms.OpeningsOf(of, ...)
+	local out, kinds = {}, select("#", ...) > 0 and {} or nil
+
+	for _, kind in ipairs({...}) do kinds[kind] = true end
+
+	for _, id in ipairs(of and Rooms.map and of.openings or {}) do
+		local o = Rooms.map.openings[id]
+
+		if not kinds or kinds[o.kind] then out[#out + 1] = o end
+	end
+
+	return out
+end
+
+-- a room counts as indoors whole, the part under a hole of its roof too; elsewhere the in/out map answers
+function Rooms.Where(pos)
+	local room = Rooms.Room(Rooms.At(pos)) or nil
+	local building = room and Rooms.Building(room.building) or nil
+
+	return {indoor = room ~= nil or NavMeshNG.Zones.IsIndoor(pos), room = room, building = building, level = building and room.level}
+end
+
+function Rooms.Entity(opening)
+	local e = opening and opening.entity and ents.GetMapCreatedEntity(opening.entity)
+
+	if e and e ~= NULL then return e end
 end
