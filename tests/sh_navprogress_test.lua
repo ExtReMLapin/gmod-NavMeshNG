@@ -123,6 +123,16 @@ return ({
 			end
 		},
 		{
+			name = "the hint under the bar: where the automatic generation is turned off, with the player's own key; no key: the menu by its name; no spawn menu in this gamemode: the command",
+			func = function()
+				expect(NPG.Hint("q", true)).to.equal("Automatic generation can be turned off: Q > Utilities > NavMeshNG")
+				expect(NPG.Hint("mouse4", true)).to.equal("Automatic generation can be turned off: MOUSE4 > Utilities > NavMeshNG")
+				expect(NPG.Hint(nil, true)).to.equal("Automatic generation can be turned off: spawn menu > Utilities > NavMeshNG")
+				expect(NPG.Hint("", true)).to.equal(NPG.Hint(nil, true))
+				expect(NPG.Hint("q", false)).to.equal("Automatic generation can be turned off: navmeshng_set auto 0 in the console")
+			end
+		},
+		{
 			name = "the end line, every case, exact: saved, not saved (save off), not saved (the write failed), failed, cancelled; one short line each",
 			func = function()
 				expect(NPG.EndText({ok = true, areas = 39561, saved = "saved", map = "gm_construct"})).to.equal("The navmesh is ready (39561 areas) and applied now. It was saved to maps/gm_construct.nav.")

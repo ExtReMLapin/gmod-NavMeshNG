@@ -35,6 +35,7 @@ NavMeshNG.LISTS = {
 	},
 	shared = {
 		"navmeshng/sh_navprogress.lua", -- O3: the progress model of the generator's bar
+		"navmeshng/sh_navpanel.lua", -- the settings and the status of the Q menu panel: the rows and the words
 		"navmeshng/sh_navshowsel.lua", -- the navmesh viewer: what to draw around the player (pure)
 		"navmeshng/sh_navwave.lua", -- the shockwave over a fresh mesh: the distance index, the band and the colour (pure)
 		"navmeshng/sh_zonemap.lua", -- the in/out map: the pure model and NavMeshNG.Zones.IsIndoor / Lookup
@@ -46,7 +47,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/cl_navwave.lua", -- the shockwave over a fresh mesh, client half: a ring over the areas the server sent, then nothing stays
 		"navmeshng/cl_zones.lua", -- the in/out map, client half: the answers and the debug drawing
 		"navmeshng/cl_rooms.lua", -- the rooms, client half: the three drawings of a super admin
-		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the switches and sliders of the two drawings
+		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the status, the settings, generate now, then the drawings
 	},
 	server = {
 		"navmeshng/sh_commands.lua", -- the commands of the nav addon, listed with what they do (a registry for the docs and the tests; no window reads it on this branch)
@@ -73,6 +74,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_rooms.lua", -- the rooms, 3: when they are made, their file, the hooks and the super admins who draw them, navmeshng_rooms
 		"navmeshng/sv_roomplaces.lua", -- the rooms and the mesh: where to stand at an opening, the areas of a room
 		"navmeshng/sv_navdetour.lua", -- navmesh.BeginGeneration, IsGenerating, Load... lead to this addon, navmeshng_detour
+		"navmeshng/sv_navpanel.lua", -- the settings, the status and the generate button of the Q menu panel: navmeshng_set, navmeshng_generate_now
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},
 }

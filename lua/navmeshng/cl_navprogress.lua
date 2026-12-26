@@ -1,6 +1,6 @@
 -- The progress bar, one of the two client files (the other is the navmesh viewer, cl_navshow.lua, off by default). Zero menu, not even in the Q menu (owner, 2026-12-13); the menu, the window and the before/after comparison are on the branch navmeshng-ui
 -- The progress bar of a generation (O3): a small box at the TOP CENTRE of the screen with the title, the phase and the percent ("Navmesh: Sampling...  12 %") and a bar; green full for 3 s
--- at the end (red when it failed). No other text on the screen: the result is ONE chat line written by the server (sv_navprep.lua NP.ChatSend, sh_navprogress.lua NPG.EndText).
+-- at the end (red when it failed). Under the bar, for a super admin, where the automatic generation is turned off (V.Hint; owner, 2026-12-26). No other text on the screen: the result is ONE chat line written by the server (sv_navprep.lua NP.ChatSend, sh_navprogress.lua NPG.EndText).
 -- Fed by the server's net message navmeshng_navprep_progress (a phase, a percent, a state; 4 a second at most, only when one of them changed), to every player of a boot generation and to a player who joins
 -- during the run. The HUDPaint hook exists only while a bar is to be shown (no permanent hook). navmeshng_navprep_progress 0 hides it. The model is sh_navprogress.lua.
 
@@ -18,6 +18,16 @@ local hooked = false
 V.state = nil -- the last message (NPG.Decode) and when it came: {phase, pct, state, at}
 
 local GREEN, RED, BAR = Color(90, 200, 110), Color(230, 70, 60), Color(80, 160, 230)
+local HINT = Color(200, 200, 200)
+
+local NOT_A_MESH = {zones = true, rooms = true, dump = true} -- the bars of the passes that are not the generation
+
+-- the line under the bar, nil: none. Only for who can change the setting, while it is on
+function V.Hint(s, ply)
+	if s.state ~= 0 or NOT_A_MESH[s.phase] or not (IsValid(ply) and ply:IsSuperAdmin()) or not NavMeshNG.NavPanel.Get("auto") then return nil end
+
+	return NavMeshNG.NavProgress.Hint(input.LookupBinding("+menu"), GAMEMODE and GAMEMODE.IsSandboxDerived)
+end
 
 local function paint()
 	local s = V.state
@@ -34,7 +44,14 @@ local function paint()
 	end
 
 	local NPG = NavMeshNG.NavProgress
+	local hint = V.Hint(s, LocalPlayer())
 	local w, h = 360, 46
+
+	if hint then
+		surface.SetFont("DermaDefault")
+		w, h = math.max(w, surface.GetTextSize(hint) + 20), 64
+	end
+
 	local x, y = math.floor((ScrW() - w) / 2), 12
 	draw.RoundedBox(4, x, y, w, h, Color(0, 0, 0, 200))
 
@@ -47,6 +64,8 @@ local function paint()
 	surface.DrawRect(bx, by, bw, bh)
 	surface.SetDrawColor(s.state == 1 and GREEN or s.state == 2 and RED or BAR)
 	surface.DrawRect(bx, by, math.floor(bw * s.pct / 100), bh)
+
+	if hint then draw.SimpleText(hint, "DermaDefault", x + 10, y + 42, HINT) end
 end
 
 -- a message: {phase, pct, state} (decoded); the hook comes with the first one, goes 3 s after the end

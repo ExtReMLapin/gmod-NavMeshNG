@@ -40,6 +40,15 @@ function NPG.Title(s)
 	return (s.phase == "dump" and DUMP_TITLE or TITLE) .. ": " .. (NPG.LABELS[s.phase] or "...") .. "  " .. s.pct .. " %"
 end
 
+-- the line under the bar, for who may change it (owner, 2026-12-26). key: what the player bound to the spawn menu ("q", nil: nothing); menu: this gamemode has a spawn menu
+function NPG.Hint(key, menu)
+	local head = "Automatic generation can be turned off: "
+
+	if not menu then return head .. "navmeshng_set auto 0 in the console" end
+
+	return head .. (key and key ~= "" and string.upper(key) or "spawn menu") .. " > Utilities > NavMeshNG"
+end
+
 -- THE END LINE (owner, 2026-12-13: no chat at the start nor during a run, exactly ONE line to the players at the end, in plain English, short). Pure.
 --   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav)
 --          {ok = false, why = "..."}                                                          it could not be built

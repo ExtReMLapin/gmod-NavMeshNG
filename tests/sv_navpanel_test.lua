@@ -1,0 +1,176 @@
+-- THE TOP OF THE Q MENU PANEL, SERVER (sv_navpanel.lua, sh_navpanel.lua): the settings, the state of the mesh, generate now. GLuaTest format, server realm. Nothing is generated and the live mesh is only counted:
+-- the starts of a generation and its cancel are replaced, the convars are put back.
+
+local PN, NB, NP
+local undo = {}
+
+local function stub(tbl, key, fn)
+	local was = tbl[key]
+	undo[#undo + 1] = function() tbl[key] = was end
+	tbl[key] = fn
+end
+
+local function cmd(line)
+	local args = string.Explode(" ", line)
+	local name = table.remove(args, 1)
+	concommand.Run(NULL, name, args, table.concat(args, " "))
+end
+
+-- a generation of the map's start (or, with byHand, of the button) that does not end by itself. Returns the function that ends it.
+local function running(byHand, areas)
+	local finish
+	local W = {map = function() return "fake_navpanel" end, cvar = function() return 1 end, busy = function() return false end, say = function() end, liveAreas = function() return areas or 0 end,
+		verify = function() return {verdict = "none", action = "regenerate", reason = "test"} end, shipped = function() end, readState = function() return {} end, announce = function() end,
+		generate = function(done) finish = done end}
+	NB.ranFor = nil
+
+	if byHand then NB.Rebuild(W) else NB.Run(W) end
+
+	return function() finish(nil, "cancelled") end
+end
+
+return {
+	groupName = "NavMeshNG panel: settings, status, generate now (server)",
+	beforeEach = function()
+		PN, NB, NP = NavMeshNG.NavPanel, NavMeshNG.NavBoot, NavMeshNG.NavPrep
+		local ranFor, last, values = NB.ranFor, NB.last, {}
+
+		for _, s in ipairs(PN.SETTINGS) do values[s.convar] = GetConVar(s.convar):GetString() end
+
+		undo = {function()
+			NB.ranFor, NB.last = ranFor, last
+
+			for name, v in pairs(values) do GetConVar(name):SetString(v) end
+		end}
+	end,
+	afterEach = function()
+		for i = #undo, 1, -1 do undo[i]() end
+
+		PN.Publish()
+	end,
+	cases = {
+		{
+			name = "each setting is a convar of the addon, 1 by default, with a label; navmeshng_set changes it and the clients are told, also when the convar is changed directly",
+			func = function()
+				expect(PN.SETTINGS[1].key).to.equal("auto") -- the first of the panel (owner)
+
+				for _, s in ipairs(PN.SETTINGS) do
+					local cv = GetConVar(s.convar)
+					expect(cv:GetDefault()).to.equal("1")
+					expect(#s.label > 10).to.beTrue()
+
+					for _, v in ipairs({0, 1, 0}) do
+						cmd("navmeshng_set " .. s.key .. " " .. v)
+						expect(cv:GetInt()).to.equal(v)
+						expect(PN.Get(s.key)).to.equal(v == 1)
+					end
+				end
+			end
+		},
+		{
+			name = "navmeshng_set with anything else changes nothing",
+			func = function()
+				cmd("navmeshng_set auto 1")
+				local set = 0
+				stub(PN, "Set", function() set = set + 1 end)
+
+				for _, line in ipairs({"navmeshng_set", "navmeshng_set auto", "navmeshng_set auto 2", "navmeshng_set auto off", "navmeshng_set sv_cheats 1", "navmeshng_set navmeshng_navboot 0"}) do cmd(line) end
+
+				expect(set).to.equal(0)
+				expect(PN.Get("auto")).to.beTrue()
+			end
+		},
+		{
+			name = "auto 0 stops the generation of the map's start; not one that a super admin asked for, and another setting stops nothing",
+			func = function()
+				local cancelled = 0
+				stub(NP, "Cancel", function() cancelled = cancelled + 1 return true end)
+
+				local finish = running(false)
+				expect(NB.Working()).to.beTrue()
+				cmd("navmeshng_set rooms 0")
+				expect(cancelled).to.equal(0)
+				cmd("navmeshng_set auto 0")
+				expect(cancelled).to.equal(1)
+				finish()
+				expect(NB.Working()).to.beFalse()
+
+				finish = running(true)
+				cmd("navmeshng_set auto 0")
+				expect(cancelled).to.equal(1)
+				finish()
+				cmd("navmeshng_set auto 0")
+				expect(cancelled).to.equal(1)
+			end
+		},
+		{
+			name = "generate now starts the generation of NB.Rebuild, stop gives it up; a refusal says why",
+			func = function()
+				local calls = {}
+				stub(NB, "Rebuild", function() calls[#calls + 1] = "rebuild" return true end)
+				stub(NP, "Cancel", function() calls[#calls + 1] = "cancel" return false, "too late" end)
+				cmd("navmeshng_generate_now")
+				cmd("navmeshng_generate_now stop")
+				expect(table.concat(calls, " ")).to.equal("rebuild cancel")
+				local ok, why = PN.Generate(true)
+				expect(ok).to.beFalse()
+				expect(why).to.equal("too late")
+			end
+		},
+		{
+			name = "the state of the mesh: none, busy, ours, old, other; the clients are told at the end of a generation, also of one that failed on a map with no mesh",
+			func = function()
+				local count, ready, source, gen = 0, nil, "generator", NP.GEN_VERSION
+				stub(navmesh, "GetNavAreaCount", function() return count end)
+				stub(NavMeshNG, "ReadyInfo", function() return ready end)
+				stub(NP, "MeshOrigin", function() return source, gen end)
+				local function state() return table.concat({PN.State()}, " ") end
+
+				expect(state()).to.equal("none 0")
+				count = 7
+				ready = {ours = false}
+				expect(state()).to.equal("other 7")
+				ready = {ours = true}
+				expect(state()).to.equal("ours 7")
+				gen = NP.GEN_OLDEST - 1
+				expect(state()).to.equal("old 7")
+				gen = nil
+				expect(state()).to.equal("old 7")
+
+				count = 0
+				local finish = running(false)
+				PN.Publish()
+				expect((PN.Status())).to.equal("busy")
+				finish()
+				expect((PN.Status())).to.equal("none")
+			end
+		},
+		{
+			name = "a generation that is given up: the mesh that is still there is announced as what it is, ours or not",
+			func = function()
+				local origin, told = "generator", {}
+				stub(NP, "MeshOrigin", function() return origin, NP.GEN_VERSION end)
+				stub(NavMeshNG, "EmitReady", function(source, ours) told[#told + 1] = source .. " " .. tostring(ours) end)
+				stub(navmesh, "GetNavAreaCount", function() return 5 end)
+				local finish = running(true, 5)
+				finish()
+				origin = "engine"
+				finish = running(true, 5)
+				finish()
+				expect(table.concat(told, ", ")).to.equal("loaded true, loaded false")
+			end
+		},
+		{
+			name = "the words of the status line",
+			func = function()
+				expect(PN.StatusText("none", 0)).to.equal("No navmesh on this map.")
+				expect(PN.StatusText("ours", 1390)).to.equal("Made by NavMeshNG (1390 areas).")
+				expect(PN.StatusText("ours", 1)).to.contain("(1 area)")
+				expect(PN.StatusText("old", 3)).to.contain("older NavMeshNG")
+				expect(PN.StatusText("other", 3)).to.contain("Not made by")
+				expect(PN.StatusText("busy", 0)).to.contain("in progress")
+				expect(PN.StatusText("", 0)).to.contain("not received")
+			end
+		},
+	}
+}

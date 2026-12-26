@@ -187,15 +187,17 @@ local function liveAreas(W)
 	return W.liveAreas and W.liveAreas() or 0
 end
 
--- the one announce of a run; then the mesh that is in memory, when there is one, is ready (after a failure: the one that was there, not ours)
+-- the one announce of a run; then the mesh that is in memory, when there is one, is ready (after a failure: the one that was there, ours when it was made again)
 local function announce(W, info, source)
-	working = false
+	working, NB.byHand = false, nil
 	NavMeshNG.Awake.Release("navmeshng_navboot")
 	W.announce(info)
 
 	local areas = liveAreas(W)
 
-	if areas > 0 then NavMeshNG.EmitReady(info.ok and (source or "generated") or "loaded", info.ok, areas) end
+	if areas > 0 then NavMeshNG.EmitReady(info.ok and (source or "generated") or "loaded", info.ok or NavMeshNG.NavPrep.MeshOrigin() == "generator", areas) end
+
+	NavMeshNG.NavPanel.Publish() -- also when no mesh came out of it
 end
 
 -- the end of a run that built or installed a mesh: `done` = {areas, seconds}; the mesh is written first when the plan says so. ONE announce, whatever happens.
@@ -264,7 +266,7 @@ function NB.Rebuild(W)
 
 	if working or W.busy() then return false, "a generation is already running" end
 
-	working = true
+	working, NB.byHand = true, true
 	NB.kept = nil
 	NavMeshNG.Awake.Hold("navmeshng_navboot")
 	generate(W, {save = W.cvar("navmeshng_navboot_save") ~= 0}, true)
@@ -549,7 +551,8 @@ NavMeshNG.MapReady.Add("NavMeshNG navboot", function() NB.Schedule() end)
 -- every console command of this addon's server files; a test reads the sources and fails when a file registers one that is not here
 NB.COMMANDS = {
 	"navmeshng_nav_prepare", "navmeshng_nav_save", "navmeshng_nav_backups", "navmeshng_nav_restore", "navmeshng_nav_cleanup", "navmeshng_nav_check_now", "navmeshng_navrepair_now", "navmeshng_navrepair_undo",
-	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now", "navmeshng_zones_rebuild", "navmeshng_rooms_rebuild"
+	"navmeshng_navsliver_now", "navmeshng_navsliver_undo", "navmeshng_navshow_refresh", "navmeshng_navwave_now", "navmeshng_zones_rebuild", "navmeshng_rooms_rebuild",
+	"navmeshng_set", "navmeshng_generate_now"
 }
 
 -- who may run a command while the rule is on: the server console and rcon (no player), and the host of a listen server. A superadmin or an admin of the game is refused.
@@ -567,8 +570,8 @@ function NB.Allowed(ply, serverOnly, panel)
 	return false, "this command is for the server console (or rcon) only"
 end
 
--- the buttons of the Q menu panel (cl_navmenu.lua): a superadmin may run them even while the rule is on. Harmless ones only.
-NB.PANEL = {navmeshng_zones_rebuild = true, navmeshng_rooms_rebuild = true}
+-- the commands of the Q menu panel (cl_navmenu.lua): a superadmin may run them even while the rule is on (owner, 2026-12-24; the settings and the generation: 2026-12-26)
+NB.PANEL = {navmeshng_zones_rebuild = true, navmeshng_rooms_rebuild = true, navmeshng_set = true, navmeshng_generate_now = true}
 
 NB.wrapped = NB.wrapped or setmetatable({}, {__mode = "k"})
 

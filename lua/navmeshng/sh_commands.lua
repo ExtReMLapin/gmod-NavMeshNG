@@ -31,6 +31,10 @@ nav("navmeshng_navwave_now", "Play the shockwave", "Plays now the shockwave over
 	"One line: how many players got it. On the screen: a ring over the areas for a few seconds, then nothing.", "État")
 nav("navmeshng_zones_rebuild", "Make the in/out map again", "Computes again which places of the level are indoors (from the areas of the navmesh), writes data/navmeshng_zones and sends it to the players.",
 	"A bar at the top of the screen for a moment; the drawing (navmeshng_zones_show 1) shows the new boxes.", "État")
+nav("navmeshng_set", "Change a setting", "Turns a setting of the panel on or off: auto (the generation at the start of a map), save, progress, zones, rooms, wave. It counts from the next map on.",
+	"One line in the console. The boxes of the panel follow.", "État")
+nav("navmeshng_generate_now", "Generate the navmesh now", "Generates a fresh navmesh for this map and saves it (the file it replaces is copied first). With stop: gives up the generation that runs.",
+	"The progress bar at the top of the screen, then one line in the chat.", "État")
 nav("navmeshng_nav_check_now", "Navmesh health check", "Checks the navigation mesh of the map now: areas inside a wall, links that cross a wall, dead ends...",
 	"One verdict line (how many faults of each kind).", "État")
 nav("navmeshng_navrepair_now", "Link the forgotten neighbour areas", "Links now the areas of the map's mesh that touch, with no wall, glass or locked door between them, and that nobody had linked (in memory only, once per mesh).",

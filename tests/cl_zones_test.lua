@@ -17,7 +17,7 @@ return ({
 		if SERVER then return end
 
 		V, Z = NavMeshNG.ZonesView, NavMeshNG.Zones
-		saved = {index = Z.index, map = V.map, show = GetConVar("navmeshng_zones_show"):GetString(), inside = GetConVar("navmeshng_zones_show_in"):GetString()}
+		saved = {index = Z.index, map = V.map, show = GetConVar("navmeshng_zones_show"):GetString(), inside = GetConVar("navmeshng_zones_show_in"):GetString(), outside = GetConVar("navmeshng_zones_show_out"):GetString()}
 	end,
 	afterAll = function()
 		if SERVER then return end
@@ -25,6 +25,7 @@ return ({
 		Z.index, V.map = saved.index, saved.map
 		RunConsoleCommand("navmeshng_zones_show", saved.show)
 		GetConVar("navmeshng_zones_show_in"):SetString(saved.inside)
+		GetConVar("navmeshng_zones_show_out"):SetString(saved.outside)
 	end,
 	cases = CLIENT and {
 		{
@@ -55,6 +56,7 @@ return ({
 			func = function()
 				V.OnData(0, 1, file(BOXES))
 				GetConVar("navmeshng_zones_show_in"):SetString("1")
+				GetConVar("navmeshng_zones_show_out"):SetString("1")
 				expect(#V.Select(Vector(0, 0, 0))).to.equal(1) -- the far one is out of range
 				expect(#V.Select(Vector(200 * 128, 0, 0))).to.equal(1)
 				GetConVar("navmeshng_zones_show_in"):SetString("0")

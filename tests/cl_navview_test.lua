@@ -13,12 +13,36 @@ local function load()
 end
 
 local function fakePanel()
-	local p = {checks = {}, sliders = {}, buttons = {}}
-	function p:Help() return {} end
+	local p = {checks = {}, sliders = {}, buttons = {}, boxes = {}, order = {}, byLabel = {}}
+
+	local function thing(label)
+		local t = {SetChecked = function(b, on) b.checked = on end, SetText = function(b, text) b.text = text end, SetEnabled = function(b, on) b.enabled = on end}
+		p.byLabel[label] = t
+
+		return t
+	end
+
+	function p:Help() return thing("") end
 	function p:ControlHelp() return {} end
-	function p:CheckBox(_, convar) self.checks[#self.checks + 1] = convar return {} end
+
+	function p:CheckBox(label, convar)
+		self.checks[#self.checks + 1] = convar
+		self.order[#self.order + 1] = label
+		local box = thing(label)
+
+		if not convar then self.boxes[#self.boxes + 1] = box end
+
+		return box
+	end
+
 	function p:NumSlider(_, convar) self.sliders[#self.sliders + 1] = convar return {} end
-	function p:Button(_, command) self.buttons[#self.buttons + 1] = command return {} end
+
+	function p:Button(label, command)
+		self.buttons[#self.buttons + 1] = command
+		self.order[#self.order + 1] = label
+
+		return thing(label)
+	end
 
 	return p
 end
@@ -102,6 +126,74 @@ return ({
 				expect(got).to.exist()
 				expect(got.boxes).to.equal(2)
 				expect(got.map).to.equal(game.GetMap())
+			end
+		},
+		{
+			name = "the top of the panel, first: the status, generate now, the settings with the automatic generation first; they follow the server, a click asks it, drawing them asks nothing",
+			func = function()
+				local realGet, realRun, realStatus = GetGlobalBool, RunConsoleCommand, NavMeshNG.NavPanel.Status
+				local on, code, asked = false, "none", {}
+				GetGlobalBool = function(name, default) if name == "navmeshng_set_auto" then return on end return realGet(name, default) end
+				RunConsoleCommand = function(...) asked[#asked + 1] = string.Trim(table.concat({...}, " ")) end
+				NavMeshNG.NavPanel.Status = function() return code, 12 end
+
+				local ok, err = pcall(function()
+					local p = fakePanel()
+					NavMeshNG.Menu.Build(p)
+					local box = p.boxes[1]
+					expect(#p.boxes).to.equal(#NavMeshNG.NavPanel.SETTINGS)
+					expect(p.order[1]).to.equal("Generate now")
+					expect(p.order[2]).to.equal(NavMeshNG.NavPanel.BY_KEY.auto.label)
+					expect(box.checked).to.beFalse()
+					on = true
+					box:Think()
+					expect(box.checked).to.beTrue()
+					expect(#asked).to.equal(0)
+
+					box:OnChange(false)
+					box.checked = false
+					box:Think() -- the server has not answered yet: the click stays
+					expect(box.checked).to.beFalse()
+
+					local go = p.byLabel["Generate now"]
+					go:Think()
+					expect(go.text).to.equal("Generate now")
+					go:DoClick()
+					code = "busy"
+					go:Think()
+					expect(go.text).to.equal("Stop the generation")
+					go:DoClick()
+					expect(table.concat(asked, ", ")).to.equal("navmeshng_set auto 0, navmeshng_generate_now, navmeshng_generate_now stop")
+					expect(box.enabled).to.equal(LocalPlayer():IsSuperAdmin())
+				end)
+
+				GetGlobalBool, RunConsoleCommand, NavMeshNG.NavPanel.Status = realGet, realRun, realStatus
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "the hint under the bar: only while a mesh is generated, for a super admin, while the automatic generation is on",
+			func = function()
+				local P = NavMeshNG.NavProgressView
+				local realGet = GetGlobalBool
+				local on = true
+				GetGlobalBool = function(name, default) if name == "navmeshng_set_auto" then return on end return realGet(name, default) end
+				local function yes() return true end
+				local super, guest = {IsValid = yes, IsSuperAdmin = yes}, {IsValid = yes, IsSuperAdmin = function() return false end}
+
+				local ok, err = pcall(function()
+					expect(P.Hint({phase = "sampling", state = 0}, super)).to.contain("can be turned off")
+					expect(P.Hint({phase = "sampling", state = 0}, guest)).to.beNil()
+					expect(P.Hint({phase = "sampling", state = 1}, super)).to.beNil()
+
+					for _, phase in ipairs({"zones", "rooms", "dump"}) do expect(P.Hint({phase = phase, state = 0}, super)).to.beNil() end
+
+					on = false
+					expect(P.Hint({phase = "sampling", state = 0}, super)).to.beNil()
+				end)
+
+				GetGlobalBool = realGet
+				expect(ok and "" or tostring(err)).to.equal("")
 			end
 		},
 		{

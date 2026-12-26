@@ -1,5 +1,6 @@
--- THE PANEL OF THE Q MENU (Utilities, NavMeshNG): the drawings of this addon for a super admin, the live navmesh (cl_navshow.lua), the in/out map (cl_zones.lua)
--- and the rooms (cl_rooms.lua). Every box and slider is bound to a convar of this client. The server decides who gets the mesh; the drawings check the rank again.
+-- THE PANEL OF THE Q MENU (Utilities, NavMeshNG), for super admins. First the server: what navmesh the map has, generate now, the settings (sh_navpanel.lua, sv_navpanel.lua: each click is a
+-- command, the server checks the rank). Then the drawings, on this screen only: the live navmesh (cl_navshow.lua), the in/out map (cl_zones.lua)
+-- and the rooms (cl_rooms.lua). Their boxes and sliders are bound to convars of this client. The server decides who gets the mesh; the drawings check the rank again.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -8,10 +9,60 @@ NavMeshNG.Menu = M
 
 local HOOK = "navmeshng_menu"
 
+local function maySet()
+	local ply = LocalPlayer()
+
+	return IsValid(ply) and ply:IsSuperAdmin()
+end
+
+-- what the server says now, and follows it: the panel is built once, long before the end of a generation
+local function follow(thing, read, show)
+	local last
+
+	function thing:Think()
+		local now = read()
+
+		if now ~= last then
+			last = now
+			show(self, now)
+		end
+
+		if self.SetEnabled then self:SetEnabled(maySet()) end
+	end
+end
+
+local function settingBox(panel, s)
+	local box = panel:CheckBox(s.label)
+	box:SetChecked(NavMeshNG.NavPanel.Get(s.key))
+	follow(box, function() return NavMeshNG.NavPanel.Get(s.key) end, function(self, on) self:SetChecked(on) end)
+	function box:OnChange(on) RunConsoleCommand("navmeshng_set", s.key, on and "1" or "0") end
+end
+
+function M.BuildServer(panel)
+	local PN = NavMeshNG.NavPanel
+	local function text() return PN.StatusText(PN.Status()) end
+	local function busy() return (PN.Status()) == "busy" end
+
+	panel:Help("NAVMESH OF THIS MAP")
+	follow(panel:Help(text()), text, function(self, now) self:SetText(now) end)
+
+	local go = panel:Button("Generate now")
+	follow(go, busy, function(self, now) self:SetText(now and "Stop the generation" or "Generate now") end)
+	function go:DoClick() RunConsoleCommand("navmeshng_generate_now", busy() and "stop" or "") end
+
+	panel:Help("SERVER SETTINGS")
+
+	for _, s in ipairs(PN.SETTINGS) do settingBox(panel, s) end
+end
+
 function M.Build(panel)
 	panel:Help("For super admins only.")
 
-	panel:Help("NAVMESH")
+	M.BuildServer(panel)
+
+	panel:Help("DRAWINGS (on your screen only)")
+
+	panel:Help("LIVE NAVMESH")
 	panel:CheckBox("Draw the navmesh", "navmeshng_view_mesh")
 	panel:NumSlider("Distance (units)", "navmeshng_view_radius", 500, 20000, 0)
 	panel:NumSlider("Areas drawn at most", "navmeshng_view_max_draw", 50, 20000, 0)
@@ -36,6 +87,7 @@ function M.Build(panel)
 	panel:CheckBox("Openings (a frame, coloured by kind)", "navmeshng_rooms_show_openings")
 	panel:CheckBox("Buildings (a box each)", "navmeshng_rooms_show_buildings")
 	panel:Button("Make the rooms again", "navmeshng_rooms_rebuild")
+	panel:Help("One by one: the tool \"Buildings and rooms\" of the tool gun.")
 end
 
 hook.Add("AddToolMenuCategories", HOOK, function()
@@ -43,5 +95,5 @@ hook.Add("AddToolMenuCategories", HOOK, function()
 end)
 
 hook.Add("PopulateToolMenu", HOOK, function()
-	spawnmenu.AddToolMenuOption("Utilities", "NavMeshNG", HOOK, "Navmesh and zones", "", "", function(panel) M.Build(panel) end)
+	spawnmenu.AddToolMenuOption("Utilities", "NavMeshNG", HOOK, "Settings and drawings", "", "", function(panel) M.Build(panel) end)
 end)

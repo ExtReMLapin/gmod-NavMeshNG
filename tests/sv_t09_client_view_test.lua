@@ -130,7 +130,11 @@ local function newClient(opts)
 	env.ScrH = function() return 720 end
 	env.EyePos = function() return C.eye or Vector(-500, 50, 64) end
 	env.EyeAngles = function() return C.angles or Angle(0, 0, 0) end
-	env.LocalPlayer = function() return {IsValid = function() return true end, GetFOV = function() return 90 end, GetPos = function() return C.eye or Vector(-500, 50, 0) end} end
+	env.LocalPlayer = function() return {IsValid = function() return true end, GetFOV = function() return 90 end, GetPos = function() return C.eye or Vector(-500, 50, 0) end,
+		IsSuperAdmin = function() return opts.super == true end} end
+	env.input = {LookupBinding = function() return "f1" end}
+	env.GAMEMODE = {IsSandboxDerived = true}
+	env.GetGlobalBool = function(_, default) return default end -- nothing received from the server yet
 	env.CreateMaterial = function() return {} end
 
 	-- the reader of the wire
@@ -174,6 +178,8 @@ local function newClient(opts)
 	local color
 
 	env.surface = {
+		SetFont = function() end,
+		GetTextSize = function(text) return #text * 6, 13 end,
 		SetDrawColor = function(r, g, b) if istable(r) then color = {r = r.r, g = r.g, b = r.b} else color = {r = r, g = g, b = b} end end,
 		DrawRect = function(x, y, w, h) C.rects[#C.rects + 1] = {x = x, y = y, w = w, h = h, r = color.r, g = color.g, b = color.b} end
 	}
@@ -350,6 +356,27 @@ return ({
 				expect(C.texts[1]).to.equal("Navmesh: Creating the areas...  80 %")
 				expect(C.rects[2].w / C.rects[1].w).to.beBetween(0.79, 0.81)
 				noErrors(C)
+			end
+		},
+		{
+			name = "b2. under the bar, a super admin reads where to turn the automatic generation off, inside the box, with their own key; another player does not, and it goes with the end of the run",
+			func = function()
+				local C = newClient({super = true})
+				C.deliver(bar("sampling", 37, 0))
+				C.frame("HUDPaint")
+				expect(#C.texts).to.equal(2)
+				expect(C.texts[2]).to.equal("Automatic generation can be turned off: F1 > Utilities > NavMeshNG")
+				expect(C.boxes[1].w >= #C.texts[2] * 6 + 20).to.beTrue()
+				expect(C.boxes[1].h > 46).to.beTrue()
+				C.deliver(bar("hiding", 100, 1))
+				C.frame("HUDPaint")
+				expect(#C.texts).to.equal(1)
+				noErrors(C)
+
+				C = newClient()
+				C.deliver(bar("sampling", 37, 0))
+				C.frame("HUDPaint")
+				expect(#C.texts).to.equal(1)
 			end
 		},
 		{
