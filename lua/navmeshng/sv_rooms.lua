@@ -21,7 +21,7 @@ local S = NavMeshNG.RoomsServer or {}
 NavMeshNG.RoomsServer = S
 
 S.DIR = "navmeshng_rooms"
-S.RULE = 2
+S.RULE = 3
 S.CHUNK = 30000 -- bytes of a data message: a net message stays under 64 KB
 S.SETTLE = 3 -- seconds after a map cleanup before the level is read: until then some of its entities are not in place
 S.watchers = S.watchers or {} -- [player] = true while he draws the rooms

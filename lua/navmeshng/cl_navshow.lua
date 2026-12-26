@@ -342,7 +342,10 @@ net.Receive("navmeshng_navshow", function()
 	local kind = net.ReadUInt(3)
 
 	if kind == K_CLEAR then
+		-- another mesh is ready
 		resetData()
+
+		if mine:GetBool() then V.AskMine() elseif V.On() then ask() end
 	elseif kind == K_BEGIN then
 		resetData()
 		V.info = {areas = net.ReadUInt(32), links = net.ReadUInt(32), cut = net.ReadBool()}

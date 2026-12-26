@@ -50,6 +50,13 @@ end
 
 V.Free = free
 
+-- the colours of the drawing, for the list of the tool
+local colorOf
+
+function V.RoomColor(id) return colorOf("rooms", id) end
+
+function V.BuildingColor(id) return colorOf("buildings", id) end
+
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- What the server sends
 
@@ -223,7 +230,17 @@ local function frameParts(out, list)
 	end
 end
 
-local function hsv(h)
+local hsv
+
+function colorOf(kind, id)
+	local map = NavMeshNG.Rooms.map
+	buildingHues, roomHues = buildingHues or V.Hues(map.buildings), roomHues or V.Hues(map.rooms)
+	local hue = (kind == "rooms" and roomHues or buildingHues)[id]
+
+	return hue and hsv(hue) or color_white
+end
+
+function hsv(h)
 	return HSVToColor(h, 0.8, 1)
 end
 

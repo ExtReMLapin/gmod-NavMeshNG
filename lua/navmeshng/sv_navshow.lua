@@ -4,6 +4,7 @@
 --     it into batches (Plan) and sends one batch every 0.1 s to that player (paced: a big mesh never floods the reliable channel).
 --   * Who may ask: sv_cheats on, an admin, or a single-player game (Allowed). The switch is a CHEAT convar, replicated: on a dedicated server it is set from the server console.
 --   * The drawing settings are replicated convars the client reads as it draws: navmeshng_navshow_radius (ONE distance for the three axes: a cube then a sphere), _max_draw, _lift, _fast.
+--   * When another mesh is ready (NavMeshNG_MeshReady), those who were sent the old one are told (K_CLEAR) and their client asks again.
 --   * navmeshng_navshow_refresh (server console or an admin) sends the live mesh again to everyone who has the switch on: after a generation, a repair or a navmesh.Reset.
 -- Ported from the 3D view of the old comparison window (one mesh now: no before / after, no delta, no legend, no menu).
 
@@ -108,6 +109,7 @@ local function switchOn()
 end
 
 local sending = {} -- [timer name] = true while a send runs
+NS.holders = setmetatable({}, {__mode = "k"}) -- the players who were sent the mesh that is in memory
 
 local function timerName(ply)
 	return "navmeshng_navshow_send_" .. ply:UserID()
@@ -147,6 +149,7 @@ function NS.Send(ply)
 	end
 
 	sending[name] = true
+	NS.holders[ply] = true
 
 	NavMeshNG.SafeTimer(name, NS.INTERVAL, steps, function()
 		if not IsValid(ply) then
@@ -196,6 +199,28 @@ function NS.Send(ply)
 
 	return true
 end
+
+-- Another mesh is in memory (a generation, a restore): who was sent the old one is told, once; its client asks again when it still draws. Returns how many were told.
+function NS.MeshChanged()
+	local n = 0
+
+	for ply in pairs(NS.holders) do
+		if IsValid(ply) then
+			timer.Remove(timerName(ply))
+			sending[timerName(ply)] = nil
+			net.Start("navmeshng_navshow")
+			net.WriteUInt(NS.K_CLEAR, 3)
+			net.Send(ply)
+			n = n + 1
+		end
+	end
+
+	NS.holders = setmetatable({}, {__mode = "k"})
+
+	return n
+end
+
+hook.Add("NavMeshNG_MeshReady", "navmeshng_navshow", function() NS.MeshChanged() end)
 
 function NS.Sending(ply)
 	return sending[timerName(ply)] == true

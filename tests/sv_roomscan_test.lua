@@ -5,7 +5,7 @@ local S
 local saved, level
 
 local G = 16
-local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "Under", "shotBlocks"}
+local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "Under", "Ways", "shotBlocks"}
 
 -- ------------------------------------------------------------------------------------------------------------------------------------
 -- The made-up level: level.boxes[i] = {x0, y0, z0, x1, y1, z1, sky, ent, crust}; crust = only the top face is there, for a line that comes from above (terrain)
@@ -224,6 +224,7 @@ return ({
 				if p.x >= lo.x and p.x <= hi.x and p.y >= lo.y and p.y <= hi.y and math.abs(p.z - lo.z) <= 100 then return a end
 			end
 		end
+		S.Ways = function() return {} end
 		S.Under = function(p, depth)
 			local best
 
@@ -553,6 +554,37 @@ return ({
 
 				expect(cell(W, 792, 370, 300) ~= nil).to.beTrue()
 				expect(cell(W, 824, 370, 300)).to.beNil()
+			end
+		},
+		{
+			name = "a moving piece one walks on (folding stairs): where the mesh goes over the void on it there is a floor, joined at both ends; not where the mesh does not go",
+			func = function()
+				ground(1280, 1024, 800)
+				house(256, 256, 900, 512, 500)
+				box(264, 300, 192, 400, 440, 200)
+				box(560, 300, 192, 700, 440, 200)
+				area(270, 300, 400, 440, 200)
+				area(560, 300, 700, 440, 200)
+				local deck = {-1, 0, 0, -402}
+				-- 402..546 x 300..440, its top at 200: 14 u short of the second floor
+				local solid = {deck, {1, 0, 0, 546}, {0, -1, 0, -300}, {0, 1, 0, 440}, {0, 0, 1, 200}, {0, 0, -1, -196}, x0 = 402, y0 = 300, z0 = 196, x1 = 546, y1 = 440, z1 = 200}
+				S.Ways = function() return {{solids = {solid}}} end
+				local W = run()
+				expect(cell(W, 472, 370, 200)).to.beNil() -- the mesh was made without it
+
+				area(400, 300, 560, 440, 200)
+				W = run()
+				local before
+
+				for x = 376.31, 600, 16 do
+					local i = cell(W, x, 370, 200)
+					expect(i ~= nil).to.beTrue()
+					if before then expect(bit.band(W.walk[linkOf(W, before, i)], 3)).to.equal(3) end
+					before = i
+				end
+
+				S.Ways = function() return {} end
+				expect(cell(run(), 472, 370, 200)).to.beNil()
 			end
 		},
 		{

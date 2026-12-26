@@ -93,6 +93,27 @@ return ({
 			end
 		},
 		{
+			name = "told that the mesh changed: the old one goes and the new one is asked for, only while the drawing is on",
+			func = function()
+				local start, send, read = net.Start, net.SendToServer, net.ReadUInt
+				local asked = {}
+				net.Start = function(name) asked[#asked + 1] = name end
+				net.SendToServer = function() end
+				net.ReadUInt = function() return 0 end
+				local ok, err = pcall(function()
+					GetConVar("navmeshng_view_mesh"):SetString("0")
+					net.Receivers["navmeshng_navshow"](3)
+					expect(#asked).to.equal(0)
+					GetConVar("navmeshng_view_mesh"):SetString("1")
+					table.Empty(asked) -- the switch asks too
+					net.Receivers["navmeshng_navshow"](3)
+				end)
+				net.Start, net.SendToServer, net.ReadUInt = start, send, read
+				expect(ok and "" or tostring(err)).to.equal("")
+				expect(table.concat(asked, " ")).to.equal("navmeshng_navshow_me")
+			end
+		},
+		{
 			name = "only a super admin sees the drawings",
 			func = function()
 				expect(W.MayDraw({IsSuperAdmin = function() return true end})).to.beTrue()

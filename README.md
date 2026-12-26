@@ -53,7 +53,13 @@ Below, it draws the live navmesh around you (distance, number of areas, height o
 
 ## The tool "Buildings and rooms"
 
-In the tool gun, category NavMeshNG, for super admins. It goes round what the addon found on the map: left click takes the building you aim at, then the room you aim at; right click goes to the next building, reload to the next room (with the run key: the previous one). The screen of the tool gun says which one it is, its openings say where they lead, and the selection can be seen through the walls.
+In the tool gun, category NavMeshNG, for super admins. The screen of the tool gun is a menu: the buttons, what each one does now, and the list you go round, with a thin bar that says where you are in it.
+
+- **Right click**: the next building, or the next room (with the run key: the previous one).
+- **Reload**: into the rooms of the building, and back to the buildings.
+- **Left click**: the building or the room you aim at.
+
+Only the selection is drawn, through the walls too. When it is out of view, an arrow at the edge of the screen says where it is and how far. The clicks never fire the tool gun.
 
 The buildings and the rooms are only a detection that other addons can use: **on its own it changes nothing in the game**. The tool is there to look at the result.
 
@@ -69,7 +75,7 @@ For another addon, on the server and on the client: `NavMeshNG.Zones.IsIndoor(po
 
 When a mesh is ready, the server works out the rooms of the level, in the background: 1 to 20 s of work on the seven maps tried on a dedicated server, more in a running game, where it takes a small part of each frame (70 s on `gm_everpine_mall`). It can use about 300 MB of Lua memory while it runs. The result is kept in `data/navmeshng_rooms/<map>.dat` and read back at the next map load. The mesh can be used meanwhile.
 
-It scans every roofed place the mesh covers, on a 16 u grid, with traces. Doors count as closed, whatever they are doing. The places are then cut where they narrow: a door, a doorway, a lintel, the top of a flight of stairs. Rooms that a body can walk between, or drop between through a hole in the floor, are one building. What cannot be walked to from a spawn, a door, an object or a soundscape of the map is left out, and so is the hollow under the terrain. The exception is a closed place whose floor and ceiling are painted (a sealed cellar, a floor without stairs): players see those by noclip or by teleport, so they are rooms, often in a building without a walkable exit. A strip where a player 32 u wide does not fit belongs to the room beside it.
+It scans every roofed place the mesh covers, on a 16 u grid, with traces. Doors count as closed, whatever they are doing. The places are then cut where they narrow: a door, a doorway, a lintel, the top of a flight of stairs. Rooms that a body can walk between, or drop between through a hole in the floor, are one building. Folding stairs, a drawbridge or a hatch count as a way, wherever they are at that moment, when the mesh goes over them. What cannot be walked to from a spawn, a door, an object or a soundscape of the map is left out, and so is the hollow under the terrain. The exception is a closed place whose floor and ceiling are painted (a sealed cellar, a floor without stairs): players see those by noclip or by teleport, so they are rooms, often in a building without a walkable exit. A strip where a player 32 u wide does not fit belongs to the room beside it.
 
 On the server, `NavMeshNG.Rooms.Where(ply:GetPos())` gives the building, the level and the room of a player; other calls list the buildings, their rooms, doors and windows. They are all in [API.md](API.md).
 
@@ -158,7 +164,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 970 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 26 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua`, `tests/cl_rooms_test.lua` and `tests/cl_roomtool_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 972 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 31 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua`, `tests/cl_rooms_test.lua` and `tests/cl_roomtool_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

@@ -17,7 +17,9 @@
 -- players, NPCs, weapons, items, ragdolls, movers and loose props are not in it, whenever they spawn. The engine reads the list again at each line (56 entities: 10 us a line, 2: 3 us), hence one short list per block of the map.
 -- The mesh also goes where nobody does: the hollows between the walls and under the terrain. What no spawn, door or object leads to is scanned only when the map painted its floor and its ceiling (S.Lived).
 -- A line falls between two steps of an open flight: where the mesh has a floor that the line missed, the floor is asked on both sides of the gap (GAP).
--- Test seams: S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds, S.Nearest, S.Under.
+-- The moving pieces one walks on (folding stairs, a drawbridge) are not met by the lines either: where the mesh goes over the void on one of them (sv_navwalkway.lua), its floor is asked by calculation, wherever
+-- it is now (S.Ways). The rooms at both ends are then joined like by any stairs.
+-- Test seams: S.Ways, S.Trace, S.Hull, S.InWorld, S.Areas, S.Entities, S.Ladders, S.Bounds, S.Nearest, S.Under.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -51,6 +53,13 @@ S.Entities = S.Entities or function() return ents.GetAll() end
 S.Nearest = S.Nearest or function(p) return navmesh.GetNearestNavArea(p, false, 100, false, false) end
 
 S.Under = S.Under or function(p, depth) return navmesh.GetNavArea(p, depth) end
+
+-- the moving pieces one walks on, in both positions (folding stairs, a drawbridge): {{solids}}
+S.Ways = S.Ways or function(yield)
+	local NW = NavMeshNG.Require("NavWalkway")
+
+	return NW and NW.Shapes({yield = yield}) or {}
+end
 
 S.Bounds = S.Bounds or function()
 	local lo, hi = game.GetWorld():GetModelBounds()
@@ -1049,6 +1058,8 @@ function S.Run(yield, progress)
 	local blocks = readEntities(raw)
 	raw.ladders = S.Ladders(S.Entities(), areas)
 	hang(raw)
+	local ways = S.Ways(rest)
+	info.ways = #ways
 
 	-- one Vector per role and one answer: a line makes no garbage
 	local from, to, mins, maxs, p = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
@@ -1090,6 +1101,20 @@ function S.Run(yield, progress)
 		end
 	end
 
+	-- the floor of a moving piece near the height z of the mesh; beside its end, where the mesh goes on over a gap too narrow to fall in, the one of the end
+	local function deck(x, y, z)
+		local NW = #ways > 0 and NavMeshNG.Require("NavWalkway")
+
+		for k = 0, NW and 4 or -1 do
+			local ex, ey = x + (DX[k] or 0) * NW.LIP, y + (DY[k] or 0) * NW.LIP
+
+			for _, way in ipairs(ways) do
+				local floorZ = NW.Floor(way.solids, ex, ey, z + STEP, z - STEP)
+				if floorZ then return floorZ end
+			end
+		end
+	end
+
 	-- the floors of the mesh in the air between low and high that the line missed -> the ceiling of what is left under them
 	local function gaps(ix, iy, x, y, low, high, bits)
 		local from = high - MIN_AIR
@@ -1101,7 +1126,7 @@ function S.Run(yield, progress)
 
 			if not z or z <= low + STEP or z > from + STEP or raw.n >= S.MAX_CELLS then break end
 
-			local floorZ = bridge(x, y, z)
+			local floorZ = bridge(x, y, z) or deck(x, y, z)
 
 			if floorZ and high - floorZ >= MIN_AIR then
 				add(ix, iy, floorZ, high, bits)

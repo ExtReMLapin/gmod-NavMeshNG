@@ -6,6 +6,7 @@
 -- A gap narrower than a body between the piece and the floor (14 u at the foot of those stairs) stops nobody: the floor goes on over it (NW.LIP on each side).
 -- Not here: lifts and trains (the way is not there, it carries you), a locked door (it stays the wall it is).
 --   NW.Find(W, opt) -> list, stats     the pieces that are a way: {name, class, solids}; stats = {pieces (that move and are large enough), ways, why (the map file could not be read)}; opt.yield
+--   NW.Shapes(opt) -> list, stats      every moving piece in both positions, a way or not: for who has the mesh to tell them apart (sv_roomscan.lua)
 --   NW.World(W, list) -> W             the same world with the floor of these pieces
 --   NW.Poses(ent) -> {{pos, ang}, {pos, ang}}, or {}          the two positions of a door that opens
 --   NW.Place(brushes, pos, ang) -> solids                     brushes = {{{nx, ny, nz, d}...}...} (NavBsp.ModelBrushes) set down in the world
@@ -346,7 +347,8 @@ local function large(piece, pose)
 	return x1 - x0 >= NW.WIDE and y1 - y0 >= NW.WIDE
 end
 
-function NW.Find(W, opt)
+-- every piece in every position that can hold a body, a way or not
+function NW.Shapes(opt)
 	local stats, todo, models = {pieces = 0, ways = 0}, {}, {}
 
 	for _, piece in ipairs(NW.State.Pieces()) do
@@ -385,9 +387,21 @@ function NW.Find(W, opt)
 				table.Add(solids, NW.Place(brushes[part.model] or {}, pos, ang))
 			end
 
-			if #solids > 0 and NW.Crosses(solids, W) then list[#list + 1] = {name = t.piece.name, class = t.piece.class, solids = solids} end
+			if #solids > 0 then list[#list + 1] = {name = t.piece.name, class = t.piece.class, solids = solids} end
 			if opt and opt.yield then opt.yield() end
 		end
+	end
+
+	return list, stats
+end
+
+function NW.Find(W, opt)
+	local shapes, stats = NW.Shapes(opt)
+	local list = {}
+
+	for _, way in ipairs(shapes) do
+		if NW.Crosses(way.solids, W) then list[#list + 1] = way end
+		if opt and opt.yield then opt.yield() end
 	end
 
 	stats.ways = #list

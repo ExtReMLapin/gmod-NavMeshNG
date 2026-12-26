@@ -47,7 +47,7 @@ return ({
 		V.Waiting = function() return false end
 		V.MayDraw = function() return true end
 		V.Focus = function(f) saved.asked = f end
-		R.map, T.sel = map(), {building = 0, room = 0}
+		R.map, T.sel = map(), {building = 0, room = 0, list = "buildings"}
 	end,
 	afterEach = function()
 		if SERVER then return end
@@ -61,7 +61,7 @@ return ({
 				local tool = weapons.GetStored("gmod_tool").Tool.navmeshng_roomview
 				expect(tool).to.exist()
 				expect(tool.Category).to.equal("NavMeshNG")
-				expect(#tool.Information).to.equal(3)
+				expect(#tool.Information).to.equal(3) -- replaced at each frame by the buttons of the moment
 
 				for _, k in ipairs({"name", "desc", "left", "right", "reload"}) do
 					local key = "tool.navmeshng_roomview." .. k
@@ -73,7 +73,7 @@ return ({
 			end
 		},
 		{
-			name = "right click goes round the buildings and none, both ways; reload goes round the rooms of the building and all of them",
+			name = "right click is the next line of the list, reload goes into the rooms of the building and back, both the same way in the two lists",
 			func = function()
 				local seen = {}
 
@@ -81,21 +81,100 @@ return ({
 
 				expect(table.concat(seen, " ")).to.equal("1 2 0 1")
 				T.Act(T.RELOAD, false)
-				T.Act(T.RELOAD, false)
-				expect(T.sel.room).to.equal(2)
-				expect(saved.asked.room).to.equal(2)
-				T.Act(T.RELOAD, true)
-				T.Act(T.RELOAD, true)
-				expect(T.sel.room).to.equal(0)
-				T.Act(T.RELOAD, true)
-				expect(T.sel.room).to.equal(3)
-				T.Act(T.RIGHT, false)
-				expect(T.sel.building .. " " .. T.sel.room).to.equal("2 0") -- the room of the other building is let go
+				expect(T.sel.list .. " " .. T.sel.building .. " " .. T.sel.room).to.equal("rooms 1 0")
+				seen = {}
+
+				for i = 1, 4 do T.Act(T.RIGHT, false) seen[i] = T.sel.room end
+
+				expect(table.concat(seen, " ")).to.equal("1 2 3 0")
 				T.Act(T.RIGHT, true)
+				expect(T.sel.room).to.equal(3)
+				expect(saved.asked.room).to.equal(3)
+				T.Act(T.RELOAD, false)
+				expect(T.sel.list .. " " .. T.sel.building .. " " .. T.sel.room).to.equal("buildings 1 0")
 				T.Act(T.RIGHT, true)
 				expect(T.sel.building).to.equal(0)
 				T.Act(T.RELOAD, false)
-				expect(T.sel.room).to.equal(0) -- no building, no rooms to go round
+				expect(T.sel.list).to.equal("buildings") -- no building, no rooms to go into
+			end
+		},
+		{
+			name = "left click takes what is aimed at: a building in the list of the buildings, a room in the list of the rooms; nothing there: the selection stays",
+			func = function()
+				local aim = T.Aim
+				local building, room = 1, 2
+				T.Aim = function() return building, room end
+				local ok, err = pcall(function()
+					local function click() T.Act(T.LEFT, false) return T.sel.list .. " " .. T.sel.building .. " " .. T.sel.room end
+
+					expect(click()).to.equal("buildings 1 0")
+					T.Act(T.RELOAD, false)
+					expect(click()).to.equal("rooms 1 2")
+					building, room = 2, 4
+					expect(click()).to.equal("rooms 2 4")
+					building, room = 0, 0
+					expect(click()).to.equal("rooms 2 4")
+					building, room = 0, 5
+					expect(click()).to.equal("buildings 0 5") -- a tunnel is a room of no building
+				end)
+				T.Aim = aim
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "the clicks do not fire the tool gun, and its texts say what each button does now",
+			func = function()
+				local tool = weapons.GetStored("gmod_tool").Tool.navmeshng_roomview
+
+				for _, k in ipairs({"LeftClick", "RightClick", "Reload"}) do expect(tool[k](tool, {})).to.beFalse() end
+
+				local function buttons(sel)
+					local out = {}
+
+					for _, h in ipairs(T.Buttons(sel)) do out[#out + 1] = h.key .. ": " .. h.text end
+
+					return table.concat(out, ", ")
+				end
+
+				expect(buttons({building = 0, room = 0, list = "buildings"})).to.equal("left: Pick by aiming, right: Next building")
+				expect(buttons({building = 1, room = 0, list = "buildings"})).to.equal("left: Pick by aiming, right: Next building, reload: See its rooms")
+				expect(buttons({building = 1, room = 2, list = "rooms"})).to.equal("left: Pick by aiming, right: Next room, reload: Back to buildings")
+
+				for _, i in ipairs(T.Information({building = 1, room = 2, list = "rooms"})) do
+					local key = "tool.navmeshng_roomview." .. i.name
+					expect(language.GetPhrase(key)).toNot.equal(key)
+				end
+			end
+		},
+		{
+			name = "the list on the screen: the lines around the selected one, the selected one marked",
+			func = function()
+				local function lines(sel)
+					local rows, title = T.Rows(R.map, sel)
+					local out = {title}
+
+					for _, r in ipairs(rows) do out[#out + 1] = (r.on and "> " or "") .. r.text end
+
+					return table.concat(out, " | ")
+				end
+
+				expect(lines({building = 0, room = 0, list = "buildings"})).to.equal("2 buildings | > All | Building 1, 3 rooms | Building 2, 1 room")
+				expect(lines({building = 2, room = 0, list = "buildings"})).to.equal("Building 2 / 2 | All | Building 1, 3 rooms | > Building 2, 1 room")
+				expect(lines({building = 1, room = 0, list = "rooms"})).to.equal("Building 1: 3 rooms | > All | Room 1, 2 x 1 m | Room 2, 2 x 1 m | Room 3, 2 x 1 m")
+				expect(lines({building = 1, room = 3, list = "rooms"})).to.equal("Building 1: 3 / 3 | All | Room 1, 2 x 1 m | Room 2, 2 x 1 m | > Room 3, 2 x 1 m")
+				expect(lines({building = 0, room = 5, list = "buildings"})).to.equal("Tunnel, room 5 | All | Building 1, 3 rooms | Building 2, 1 room")
+
+				for i = 3, 20 do R.map.buildings[i] = R.map.buildings[2] end
+
+				local rows, _, first, total = T.Rows(R.map, {building = 12, room = 0, list = "buildings"})
+				expect(#rows).to.equal(T.LINES)
+				expect(total).to.equal(21)
+				expect(rows[1].text).to.equal("Building " .. (first - 1) .. ", 1 room")
+				local on = 0
+
+				for _, r in ipairs(rows) do if r.on then on = on + 1 end end
+
+				expect(on).to.equal(1)
 			end
 		},
 		{
@@ -117,35 +196,50 @@ return ({
 			func = function()
 				local m, eye = R.map, Vector(150, 50, 50)
 				expect(words(T.Labels(m, {building = 0, room = 0}, eye))).to.equal("Building 1 (3 rooms, 0 m) | Building 2 (1 room, 17 m)")
-				expect(words(T.Labels(m, {building = 1, room = 0}, eye))).to.equal("Room 2 | Room 1 | Room 3")
-				expect(words(T.Labels(m, {building = 1, room = 1}, eye))).to.equal("Room 1 | door to room 2 | window to the outside")
+				expect(words(T.Labels(m, {building = 1, room = 0}, eye))).to.equal("Building 1, 0 m | Room 2 | Room 1 | Room 3")
+				expect(words(T.Labels(m, {building = 1, room = 1}, eye))).to.equal("Room 1, 2 m | door to room 2 | window to the outside")
 
 				for _ = 1, 30 do table.insert(m.rooms[1].openings, 2) end
 
 				expect(#T.Labels(m, {building = 1, room = 1}, eye)).to.equal(13) -- a hall with many windows: the nearest ones
-				expect(words(T.Labels(m, {building = 0, room = 5}, eye))).to.equal("Room 5")
+				expect(words(T.Labels(m, {building = 0, room = 5}, eye))).to.equal("Room 5, 10 m")
+				expect(T.Labels(m, {building = 1, room = 0}, eye)[1].pin).to.beTrue()
 			end
 		},
 		{
-			name = "the screen of the tool gun says where one is in the list, and why there is nothing",
+			name = "the selection out of view: its name goes to the edge of the screen, on its side",
 			func = function()
-				local m = R.map
-				expect(words(T.ScreenLines(m, {building = 0, room = 0}))).to.contain("2 buildings | 5 rooms")
-				expect(words(T.ScreenLines(m, {building = 1, room = 0}))).to.contain("Building 1 / 2 | 3 rooms, 1 level")
-				expect(words(T.ScreenLines(m, {building = 1, room = 2}))).to.contain("Building 1 / 2 | Room 2 | 2 of 3, level 0 | 2 m x 1 m, 1 opening")
-				expect(words(T.ScreenLines(m, {building = 0, room = 5}))).to.contain("Tunnel | Room 5")
-				expect(words(T.ScreenLines(nil, T.sel))).to.contain("No rooms yet")
+				local function side(x, y, z)
+					local sx, sy = T.Edge(Vector(x, y, z), 1000, 600)
+					expect(sx >= 0 and sx <= 1000 and sy >= 0 and sy <= 600).to.beTrue()
+
+					return (sx < 300 and "left" or sx > 700 and "right" or "middle") .. " " .. (sy < 200 and "top" or sy > 400 and "bottom" or "middle")
+				end
+
+				-- forward, left, up
+				expect(side(-10, 100, 0)).to.equal("left middle")
+				expect(side(10, -100, 0)).to.equal("right middle")
+				expect(side(0, 0, 100)).to.equal("middle top")
+				expect(side(-100, 0, -1)).to.equal("middle bottom")
+				expect(side(-100, 0, 0)).to.equal("middle bottom") -- just behind: turn round
+			end
+		},
+		{
+			name = "why there is nothing to show",
+			func = function()
+				expect(T.Trouble(R.map)).to.beNil()
+				expect(T.Trouble(nil)).to.contain("No rooms yet")
 				V.Waiting = function() return true end
-				expect(words(T.ScreenLines(nil, T.sel))).to.contain("Waiting")
+				expect(T.Trouble(nil)).to.contain("Waiting")
 				V.MayDraw = function() return false end
-				expect(words(T.ScreenLines(m, T.sel))).to.contain("Super admins")
+				expect(T.Trouble(R.map)).to.contain("Super admins")
 			end
 		},
 		{
 			name = "the same rooms sent again keep the selection, other rooms let it go; before the rooms are there a click does nothing",
 			func = function()
 				T.OnMap({key = "a"})
-				T.sel = {building = 1, room = 2}
+				T.sel = {building = 1, room = 2, list = "rooms"}
 				T.OnMap(nil)
 				T.OnMap({key = "a"})
 				expect(T.sel.room).to.equal(2)

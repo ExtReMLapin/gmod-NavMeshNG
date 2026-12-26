@@ -54,5 +54,30 @@ return {
 				expect(table.concat(sent, " ")).to.equal("super host")
 			end
 		},
+		{
+			name = "the mesh is another one (the end of a generation): who has the old one is told once, and the send that still runs stops",
+			func = function()
+				local NS = NavMeshNG.NavShow
+				local start, write, send = net.Start, net.WriteUInt, net.Send
+				local told = {}
+				local ply = {IsValid = function() return true end, UserID = function() return 9002 end, IsAdmin = function() return true end}
+				local ok, err = pcall(function()
+					expect(NS.Send(ply)).to.beTrue()
+					expect(NS.Sending(ply)).to.beTrue()
+					net.Start = function(name) told[#told + 1] = name end
+					net.WriteUInt = function(v) told[#told + 1] = v end
+					net.Send = function(to) told[#told + 1] = to == ply and "ply" or "?" end
+					expect(NS.MeshChanged()).to.equal(1)
+					expect(NS.MeshChanged()).to.equal(0) -- told once: the client asks again when it still wants it
+				end)
+				net.Start, net.WriteUInt, net.Send = start, write, send
+				local left = NS.Sending(ply)
+				timer.Remove("navmeshng_navshow_send_9002")
+				expect(ok and "" or tostring(err)).to.equal("")
+				expect(left).to.beFalse()
+				expect(table.concat(told, " ")).to.equal("navmeshng_navshow 0 ply")
+				expect(hook.GetTable().NavMeshNG_MeshReady.navmeshng_navshow).to.exist()
+			end
+		},
 	}
 }
