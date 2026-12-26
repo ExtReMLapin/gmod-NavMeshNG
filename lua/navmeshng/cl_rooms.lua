@@ -5,6 +5,7 @@
 -- The server sends the rooms only while one of them is on (sv_rooms.lua), so NavMeshNG.Rooms answers on this client only then.
 -- What does not move is written once in meshes (parts: a piece of a room, or some openings), made the first time they are near; a frame draws the near ones in front, V.MAX_QUADS quads at most.
 --   NavMeshNG.RoomsView: .OnData(index, count, data)   .Sync()   .Parts()   .Select(parts, eye)   .InFront(box, eye, forward)   .Hues(boxes)   .HudLine(pos)   .StatusText()   .MayDraw(ply)   .Drawing()
+--   .Focus({building, room} or nil)   the tool of the tool gun (cl_roomtool.lua): only this building or this room is drawn, whatever the switches; 0, 0 = the buildings around
 
 NavMeshNG = NavMeshNG or {}
 
@@ -18,14 +19,19 @@ local LIFT = 2 -- over the floor, or the two flicker
 local FROM_SCRATCH = 4 -- meshes made in one frame at most
 
 V.MAX_QUADS = 6000
+V.LINGER = 30 -- seconds
+
+local LINGER = "navmeshng_rooms_linger"
 
 local rooms = CreateClientConVar("navmeshng_rooms_show", "0", false, false, "Draw the rooms of the level around you: a floor colour for each (super admins)")
 local openings = CreateClientConVar("navmeshng_rooms_show_openings", "0", false, false, "Draw the openings between the rooms around you: a frame coloured by kind (super admins)")
 local buildings = CreateClientConVar("navmeshng_rooms_show_buildings", "0", false, false, "Draw the buildings around you: a box for each (super admins)")
 
+local xray = CreateClientConVar("navmeshng_roomview_xray", "1", true, false, "The tool \"Buildings and rooms\": see the selection through the walls")
+
 local parts -- the pieces of what is drawn, nil = to be cut again
 local near, nextSelect = nil, 0
-local buildingHues
+local buildingHues, roomHues
 
 function V.MayDraw(ply)
 	return ply ~= nil and ply:IsSuperAdmin() == true
@@ -42,6 +48,8 @@ local function free()
 	parts, near = nil, nil
 end
 
+V.Free = free
+
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- What the server sends
 
@@ -50,8 +58,10 @@ local drawing, answered = false, false
 
 local function keep(map)
 	free()
-	buildingHues = nil
+	buildingHues, roomHues = nil, nil
 	NavMeshNG.Rooms.Set(map, map and "received", game.GetMap())
+
+	if NavMeshNG.RoomTool then NavMeshNG.RoomTool.OnMap(map) end
 end
 
 function V.OnData(index, count, data)
@@ -148,7 +158,7 @@ local KIND = {
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The parts: {mins, maxs, quads = how many, make(quad)} ; make calls quad(p1, p2, p3, p4, colour, alpha) for each
 
-local function floorParts(out, r, color)
+local function floorParts(out, r, color, alpha)
 	for from = 1, #r.rects, PART do
 		local to = math.min(from + PART - 1, #r.rects)
 		local mins, maxs = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
@@ -163,7 +173,7 @@ local function floorParts(out, r, color)
 			for i = from, to do
 				local t = r.rects[i]
 				local z = t.zmin + LIFT
-				quad(Vector(t.x1, t.y1, z), Vector(t.x1, t.y2, z), Vector(t.x2, t.y2, z), Vector(t.x2, t.y1, z), color, 110)
+				quad(Vector(t.x1, t.y1, z), Vector(t.x1, t.y2, z), Vector(t.x2, t.y2, z), Vector(t.x2, t.y1, z), color, alpha or 110)
 			end
 		end}
 	end
@@ -217,6 +227,27 @@ local function hsv(h)
 	return HSVToColor(h, 0.8, 1)
 end
 
+-- what the tool shows: the building selected, or one room with the others of its building pale; nothing selected: every building in its colour
+local function focusParts(out, map, f)
+	if f.building == 0 and f.room == 0 then
+		for _, r in ipairs(map.rooms) do floorParts(out, r, buildingHues[r.building] and hsv(buildingHues[r.building]) or Color(200, 200, 200)) end
+
+		return
+	end
+
+	local b, one = map.buildings[f.building], map.rooms[f.room]
+
+	for _, id in ipairs(b and b.rooms or {f.room}) do
+		if map.rooms[id] then floorParts(out, map.rooms[id], hsv(roomHues[id]), one and id ~= f.room and 20 or 120) end
+	end
+
+	local list = {}
+
+	for _, id in ipairs((one or b or {openings = {}}).openings) do list[#list + 1] = map.openings[id] end
+
+	frameParts(out, list)
+end
+
 function V.Parts()
 	if parts then return parts end
 
@@ -225,10 +256,16 @@ function V.Parts()
 
 	if not map then return parts end
 
-	buildingHues = buildingHues or V.Hues(map.buildings)
+	buildingHues, roomHues = buildingHues or V.Hues(map.buildings), roomHues or V.Hues(map.rooms)
+
+	if V.focus then
+		focusParts(parts, map, V.focus)
+
+		return parts
+	end
 
 	if rooms:GetBool() or buildings:GetBool() then
-		local hues = rooms:GetBool() and V.Hues(map.rooms)
+		local hues = rooms:GetBool() and roomHues
 
 		for id, r in ipairs(map.rooms) do
 			floorParts(parts, r, hues and hsv(hues[id]) or buildingHues[r.building] and hsv(buildingHues[r.building]) or Color(200, 200, 200))
@@ -249,13 +286,14 @@ local function distance2(b, p)
 end
 
 -- Select(parts, eye) -> the parts within the range, the nearest first, as many as the cap allows, and their quads
-function V.Select(list, eye)
+function V.Select(list, eye, range)
 	local out, far = {}, {}
+	range = range or RANGE
 
 	for _, p in ipairs(list) do
 		local d = distance2(p, eye)
 
-		if d <= RANGE * RANGE then
+		if d <= range * range then
 			out[#out + 1] = p
 			far[p] = d
 		end
@@ -318,9 +356,13 @@ local function draw3d(_, skybox, skybox3d)
 	if skybox or skybox3d or not NavMeshNG.Rooms.map or not V.MayDraw(LocalPlayer()) then return end
 
 	local eye, forward = EyePos(), EyeAngles():Forward()
+	local f = V.focus
+	local chosen = f and (f.building > 0 or f.room > 0)
 
-	if not near or RealTime() >= nextSelect then near, nextSelect = V.Select(V.Parts(), eye), RealTime() + 0.25 end
+	if not near or RealTime() >= nextSelect then near, nextSelect = V.Select(V.Parts(), eye, chosen and math.huge or nil), RealTime() + 0.25 end
 
+	local through = chosen and xray:GetBool() or false
+	cam.IgnoreZ(through)
 	render.SetMaterial(PAINT)
 	local fresh = 0
 
@@ -335,11 +377,17 @@ local function draw3d(_, skybox, skybox3d)
 		end
 	end
 
-	if buildings:GetBool() then
+	local one = chosen and NavMeshNG.Rooms.map.buildings[f.building]
+
+	if one then
+		render.DrawWireframeBox(ORIGIN, NOANGLE, one.mins, one.maxs, hsv(buildingHues[f.building]), not through)
+	elseif f and not chosen or not f and buildings:GetBool() then
 		for id, b in ipairs(NavMeshNG.Rooms.map.buildings) do
 			if distance2(b, eye) <= RANGE * RANGE and V.InFront(b, eye, forward) then render.DrawWireframeBox(ORIGIN, NOANGLE, b.mins, b.maxs, hsv(buildingHues[id]), true) end
 		end
 	end
+
+	cam.IgnoreZ(false)
 end
 
 function V.HudLine(pos)
@@ -373,7 +421,7 @@ local hudAt, hudText = 0, ""
 local function hud()
 	local ply = LocalPlayer()
 
-	if not IsValid(ply) or not V.MayDraw(ply) then return end
+	if not IsValid(ply) or not V.MayDraw(ply) or V.focus or not V.Switched() then return end
 
 	-- the line is made a few times a second, not at each frame
 	if RealTime() >= hudAt then hudAt, hudText = RealTime() + 0.1, V.HudLine(ply:GetPos()) end
@@ -385,10 +433,19 @@ function V.Drawing()
 	return drawing
 end
 
+-- asked, and the server has not answered yet
+function V.Waiting()
+	return drawing and not answered
+end
+
+function V.Switched()
+	return V.focus ~= nil or rooms:GetBool() or openings:GetBool() or buildings:GetBool()
+end
+
 -- the switches as they are now: the hooks exist, and the server sends, only while one of them is on
 function V.Sync()
 	free()
-	local on = rooms:GetBool() or openings:GetBool() or buildings:GetBool()
+	local on = V.Switched() or timer.Exists(LINGER)
 
 	if on == drawing then return end
 
@@ -407,6 +464,21 @@ function V.Sync()
 	end
 
 	want(on)
+end
+
+-- the rooms are kept for a while after the tool is put away: another weapon for a moment does not ask the server again
+function V.Focus(f)
+	if f then
+		timer.Remove(LINGER)
+	elseif V.focus then
+		NavMeshNG.SafeTimer(LINGER, V.LINGER, 1, function()
+			timer.Remove(LINGER)
+			V.Sync()
+		end)
+	end
+
+	V.focus = f
+	V.Sync()
 end
 
 for _, name in ipairs({"navmeshng_rooms_show", "navmeshng_rooms_show_openings", "navmeshng_rooms_show_buildings"}) do cvars.AddChangeCallback(name, V.Sync, ID) end

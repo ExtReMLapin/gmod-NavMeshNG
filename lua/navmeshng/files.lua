@@ -47,6 +47,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/cl_navwave.lua", -- the shockwave over a fresh mesh, client half: a ring over the areas the server sent, then nothing stays
 		"navmeshng/cl_zones.lua", -- the in/out map, client half: the answers and the debug drawing
 		"navmeshng/cl_rooms.lua", -- the rooms, client half: the three drawings of a super admin
+		"navmeshng/cl_roomtool.lua", -- the tool "Buildings and rooms" of the tool gun: goes round the buildings and their rooms
 		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the status, the settings, generate now, then the drawings
 	},
 	server = {

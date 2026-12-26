@@ -37,11 +37,25 @@ A moving piece one can walk on (folding stairs, a drawbridge, a hatch: a `func_d
 
 The areas and links that no body can use (slivers, ledges as narrow as a railing, steep links into the scenery) are removed during the generation, so the saved `.nav` holds the result. On a mesh that is not ours, the same pass runs in memory after each load.
 
-Players see one progress bar at the top of the screen while it builds, and one chat line at the end. The only menu is a panel for super admins: Q menu, Utilities, NavMeshNG, "Navmesh and zones".
+Players see one progress bar at the top of the screen while it builds, and one chat line at the end. Under the bar, a super admin reads where to turn the automatic generation off. The only menu is [a panel for super admins](#the-panel).
 
 ## The panel
 
-It draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own view on, on their own screen: no `sv_cheats`, nothing changes for the others.
+Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. From the top:
+
+- **the navmesh of this map**: none, being generated, made by NavMeshNG, by an older version of it, or by something else;
+- **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone);
+- **the settings of the server**, kept from one start to the next: automatic generation, save, progress bar, in/out map, rooms, shockwave.
+
+To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console.
+
+Below, it draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own drawings on, on their own screen: no `sv_cheats`, nothing changes for the others.
+
+## The tool "Buildings and rooms"
+
+In the tool gun, category NavMeshNG, for super admins. It goes round what the addon found on the map: left click takes the building you aim at, then the room you aim at; right click goes to the next building, reload to the next room (with the run key: the previous one). The screen of the tool gun says which one it is, its openings say where they lead, and the selection can be seen through the walls.
+
+The buildings and the rooms are only a detection that other addons can use: **on its own it changes nothing in the game**. The tool is there to look at the result.
 
 ## Indoors and outdoors
 
@@ -86,7 +100,7 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 
 ## Commands (server console)
 
-`navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navrepair_undo`, `navmeshng_navsliver_now`, `navmeshng_navsliver_undo`, `navmeshng_navwave_now`, `navmeshng_zones_rebuild`, `navmeshng_rooms_rebuild`.
+`navmeshng_generate_now [stop]`, `navmeshng_set <auto|save|progress|zones|rooms|wave> <0|1>`, `navmeshng_nav_prepare` (status, or `generate [replace]`), `navmeshng_nav_save confirm`, `navmeshng_nav_backups`, `navmeshng_nav_restore`, `navmeshng_nav_cleanup`, `navmeshng_nav_check_now`, `navmeshng_navrepair_now`, `navmeshng_navrepair_undo`, `navmeshng_navsliver_now`, `navmeshng_navsliver_undo`, `navmeshng_navwave_now`, `navmeshng_zones_rebuild`, `navmeshng_rooms_rebuild`.
 
 ## Main switches
 
@@ -95,7 +109,7 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 | `navmeshng_navboot` | 1 | the map-start flow above; 0 = off |
 | `navmeshng_navboot_save` | 1 | write the generated mesh to `maps/` |
 | `navmeshng_navboot_progress` | 1 | the progress bar for every player |
-| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (except `navmeshng_zones_rebuild` and `navmeshng_rooms_rebuild`, the buttons of the panel: any super admin) |
+| `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (except the ones of the panel, for any super admin: `navmeshng_set`, `navmeshng_generate_now`, `navmeshng_zones_rebuild` and `navmeshng_rooms_rebuild`) |
 | `navmeshng_detour` | 1 | `navmesh.BeginGeneration` and the related functions lead to this addon |
 | `navmeshng_zones` | 1 | make the in/out map |
 | `navmeshng_rooms` | 1 | find the rooms, the openings and the buildings |
@@ -144,7 +158,7 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 961 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 17 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua` and `tests/cl_rooms_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 970 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 26 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua`, `tests/cl_rooms_test.lua` and `tests/cl_roomtool_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
 
 
 ## License

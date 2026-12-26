@@ -7,7 +7,7 @@ local SWITCHES = {"navmeshng_rooms_show", "navmeshng_rooms_show_openings", "navm
 
 -- nx x ny rooms of 8 x 8 cells in a square, each cut in many rects, a passage between two neighbours; storeys above one another
 local function level(nx, ny, link)
-	local w = {n = 0, g = 16, x0 = 8, y0 = 8, m = 0, doors = {}, ladders = {}, panes = {}, f = {}, c = {}, ix = {}, iy = {}, fill = {}}
+	local w = {n = 0, g = 16, x0 = 8, y0 = 8, m = 0, doors = {}, ladders = {}, panes = {}, f = {}, c = {}, ix = {}, iy = {}, fill = {}, sky = {}}
 	local found = {count = nx * ny, label = {}, openings = {}, buildings = {{}}, links = {}}
 
 	for i = 0, nx - 1 do
@@ -238,7 +238,7 @@ return ({
 				V.MayDraw = function() return false end
 				expect(wire(function() switch({true}) end)).to.equal("")
 				local commands = {}
-				local panel = {Help = function() return {} end, CheckBox = function() return {} end, NumSlider = function() return {} end}
+				local panel = {Help = function() return {} end, CheckBox = function() return {SetChecked = function() end} end, NumSlider = function() return {} end}
 				function panel:Button(_, command) commands[#commands + 1] = command return {} end
 				NavMeshNG.Menu.Build(panel)
 				expect(table.concat(commands, " ")).to.equal("navmeshng_zones_rebuild navmeshng_rooms_rebuild")
