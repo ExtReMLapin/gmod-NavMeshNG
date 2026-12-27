@@ -541,7 +541,7 @@ function NG.Sample(W, seeds, opt)
 	local tick = opt and opt.tick -- called every 128 cells and every 32 seeds: a lua_job passes `function() job:step() end` so the flood shares the frames
 	local cap = opt and opt.cellCap -- MEM-1: most cells the caller can hold (NM.CellCap of NavMem.CapMB); nil = no cap
 	local G = {cell = cell, layer = (opt and opt.layer) or D.layer, count = 0, ix = {}, iy = {}, zv = {}, dirs = {}, col = {}, nxt = {},
-		seedsUsed = 0, seedsCovered = 0, seedsRejected = 0, stepSweep = not (opt and opt.stepSweep == false), waterRefused = 0, seedsWater = 0, skyRefused = 0, seedsSky = 0}
+		seedsUsed = 0, seedsCovered = 0, seedsRejected = 0, stepSweep = not (opt and opt.stepSweep == false), waterRefused = 0, seedsWater = 0, skyRefused = 0, seedsSky = 0, seedsHidden = 0}
 	local deepAt = opt and opt.water and W.deep or nil -- NAVWATER1: nil = no water rule (off, or a world seam without W.deep)
 	local sky = opt and opt.exclude and #opt.exclude > 0 and opt.exclude or nil -- NAVSKY1: nil = no box
 
@@ -584,6 +584,10 @@ function NG.Sample(W, seeds, opt)
 				G.seedsSky = G.seedsSky + 1 -- NAVSKY1: a seed in the room of the 3D skybox starts no flood
 			elseif z ~= nil and deepAt and deepAt(x, y, z) then
 				G.seedsWater = G.seedsWater + 1 -- NAVWATER1: a seed on the lake bed starts no flood
+			elseif z ~= nil and not sd[4] and W.hidden and W.hidden(x, y, z) then
+				-- no flood starts on a floor that the map does not draw (owner, 2026-12-27): the lattice finds the one that closes the map under the terrain (gm_white_forest_valley: 60 % of the surface of the mesh).
+				-- A real floor of this material, hidden under a model, is still reached on foot, or from a spawn or a ground node (sd[4])
+				G.seedsHidden = G.seedsHidden + 1
 			elseif z ~= nil and W.fits(x, y, z) then
 				G.seedsUsed = G.seedsUsed + 1
 
@@ -3248,6 +3252,17 @@ function NG.TraceWorld(opt)
 		end
 
 		return out.HitPos.z, out.HitNormal.z >= slope and not out.HitSky
+	end
+
+	-- is the floor point (x, y, z) on a face the map does not draw (nodraw)
+	function W.hidden(x, y, z)
+		from:SetUnpacked(x, y, z + 2)
+		to:SetUnpacked(x, y, z - 4)
+		util.TraceLine(lineT)
+		W.traces = W.traces + 1
+		W.floorTraces = W.floorTraces + 1
+
+		return out.Hit and out.HitNoDraw == true
 	end
 
 	function W.fits(x, y, z)

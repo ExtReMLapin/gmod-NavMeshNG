@@ -17,7 +17,7 @@ A navmesh generator for Garry's Mod, 100 % Lua. A map with no navmesh gets one b
 | **Ladders** | found by itself, on the right side, joined at the foot and at the top |
 | **Stairs and moving walkways** | stairs are marked; folding stairs, drawbridges and hatches have their floor in the mesh |
 | **Real walls** | locked doors, glass, breakables and props fixed by the map block the way |
-| **No useless areas** | the 3D skybox and deep water are left out |
+| **No useless areas** | the 3D skybox, deep water and the invisible floors under the map are left out |
 | **Indoors or outdoors** | one fast call for other addons, on the server and on the client |
 | **Buildings and rooms** | rooms, floors, doors, windows and stairs of each building |
 | **Replaces the engine's generator** | `navmesh.BeginGeneration()` gives this mesh |
@@ -63,7 +63,7 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navgen_walkways` | 1 | folding stairs, drawbridges, hatches |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map; 1 = not the glass a shot breaks |
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
-| `navmeshng_navwave` | 1 | the shockwave admins see at the end of a generation |
+| `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
 
 62 in all; the others are fine tuning, with their help text in the game.
 
@@ -103,7 +103,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 002 pass, 43 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 005 pass, 43 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 
