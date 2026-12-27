@@ -82,7 +82,7 @@ What to expect: on six maps, 85 of 88 rooms marked by hand are found as marked. 
 
 Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. From the top:
 
-- **the navmesh of this map**: none, being generated, made by NavMeshNG, by an older version of it, or by something else;
+- **the navmesh of this map**, a card with a colour: red (none, or not made by NavMeshNG), orange (made by an older version: generate it again), green (up to date), blue (at work, with the progress);
 - **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone);
 - **the settings of the server**, kept from one start to the next: automatic generation, save, progress bar, in/out map, rooms, shockwave.
 

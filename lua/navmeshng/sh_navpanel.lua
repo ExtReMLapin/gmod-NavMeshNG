@@ -3,7 +3,7 @@
 --   PN.SETTINGS            the rows: key (navmeshng_set <key> 0|1), convar, label
 --   PN.Get(key) -> bool    the server's value, as this realm knows it
 --   PN.Status() -> code, areas     none | busy | ours | old (by a version of the generator before this one, kept or not) | other
---   PN.StatusText(code, areas) -> the line of the panel
+--   PN.Look(code, areas) -> {color, title, text}: the card of the panel. Red = nothing of ours, orange = out of date, green = good, blue = at work (owner, 2026-12-27)
 
 NavMeshNG = NavMeshNG or {}
 
@@ -34,16 +34,18 @@ function PN.Status()
 	return GetGlobalString(PN.STATE, ""), GetGlobalInt(PN.AREAS, 0)
 end
 
-function PN.StatusText(code, areas)
-	local n = areas .. (areas == 1 and " area" or " areas")
+local RED, ORANGE, GREEN, BLUE, GREY = Color(214, 64, 58), Color(236, 145, 32), Color(62, 168, 84), Color(58, 138, 220), Color(150, 150, 150)
 
-	if code == "none" then return "No navmesh on this map." end
-	if code == "busy" then return "Generation in progress..." end
-	if code == "ours" then return "Made by NavMeshNG (" .. n .. ")." end
-	if code == "old" then return "Not up to date: made by an older NavMeshNG (" .. n .. "). \"Generate now\" makes a new one." end
-	if code == "other" then return "Not made by NavMeshNG (" .. n .. ")." end
+function PN.Look(code, areas)
+	local n = string.Comma(areas) .. (areas == 1 and " area" or " areas")
 
-	return "Status not received yet."
+	if code == "none" then return {color = RED, title = "No navmesh", text = "NPCs and bots cannot find their way on this map."} end
+	if code == "other" then return {color = RED, title = "Not generated", text = "The navmesh of this map does not come from NavMeshNG (" .. n .. ")."} end
+	if code == "old" then return {color = ORANGE, title = "Out of date", text = "Made by an older version of NavMeshNG (" .. n .. "). Generate it again to update it."} end
+	if code == "ours" then return {color = GREEN, title = "Up to date", text = n .. "."} end
+	if code == "busy" then return {color = BLUE, title = "Generation in progress", text = ""} end
+
+	return {color = GREY, title = "Waiting for the server", text = ""}
 end
 
 return PN

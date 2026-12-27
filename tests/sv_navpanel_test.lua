@@ -163,16 +163,29 @@ return {
 			end
 		},
 		{
-			name = "the words of the status line",
+			name = "the card: red without a mesh of ours, orange out of date, green up to date, blue at work, grey when nothing is known; its words",
 			func = function()
-				expect(PN.StatusText("none", 0)).to.equal("No navmesh on this map.")
-				expect(PN.StatusText("ours", 1390)).to.equal("Made by NavMeshNG (1390 areas).")
-				expect(PN.StatusText("ours", 1)).to.contain("(1 area)")
-				expect(PN.StatusText("old", 3)).to.contain("older NavMeshNG")
-				expect(PN.StatusText("old", 3)).to.contain("Generate now")
-				expect(PN.StatusText("other", 3)).to.contain("Not made by")
-				expect(PN.StatusText("busy", 0)).to.contain("in progress")
-				expect(PN.StatusText("", 0)).to.contain("not received")
+				local function hue(code)
+					local h = ColorToHSV(PN.Look(code, 3).color)
+
+					return h < 15 and "red" or h < 45 and "orange" or h < 160 and h > 90 and "green" or h < 240 and h > 190 and "blue" or h
+				end
+
+				expect(hue("none")).to.equal("red")
+				expect(hue("other")).to.equal("red")
+				expect(hue("old")).to.equal("orange")
+				expect(hue("ours")).to.equal("green")
+				expect(hue("busy")).to.equal("blue")
+				expect(PN.Look("none", 0).title).to.equal("No navmesh")
+				expect(PN.Look("ours", 1390).title).to.equal("Up to date")
+				expect(PN.Look("ours", 1390).text).to.contain("1,390 areas")
+				expect(PN.Look("ours", 1).text).to.contain("1 area.")
+				expect(PN.Look("old", 3).title).to.equal("Out of date")
+				expect(PN.Look("old", 3).text).to.contain("older version of NavMeshNG")
+				expect(PN.Look("old", 3).text).to.contain("Generate it again")
+				expect(PN.Look("other", 3).text).to.contain("does not come from NavMeshNG")
+				expect(PN.Look("busy", 0).title).to.contain("in progress")
+				expect(PN.Look("", 0).title).to.contain("Waiting")
 			end
 		},
 	}
