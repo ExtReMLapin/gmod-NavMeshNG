@@ -11,7 +11,7 @@
 -- S.RULE, the version of the rooms in sv_navparts.lua, goes up when a rule of the scan, of the finder or of the records changes: the files made with another one are computed again.
 -- The clients get nothing, but a super admin who draws the rooms (cl_rooms.lua) gets the file, and again each time it changes.
 -- Rooms computed while a pane or a door of the map is gone are used but not written, and computed again after the map cleanup that gives it back.
--- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Areas, S.Read, S.Write, S.Forget, S.Send, S.Progress, S.Later, S.Panes.
+-- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Areas, S.Read, S.Write, S.Forget, S.Send, S.SendLadders, S.NavLadders, S.Progress, S.Later, S.Panes.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -28,9 +28,11 @@ S.watchers = S.watchers or {} -- [player] = true while he draws the rooms
 
 local ID = "navmeshng_rooms"
 local max = math.max
+local LADDER_NEAR = 64 -- a nav ladder this near the line of a ladder is that ladder
 
 util.AddNetworkString("navmeshng_rooms_data")
 util.AddNetworkString("navmeshng_rooms_want")
+util.AddNetworkString("navmeshng_rooms_ladders")
 
 S.Scan = function(yield, progress) return NavMeshNG.RoomScan.Run(yield, progress) end
 S.Find = function(world, yield) return NavMeshNG.RoomFind.Detect(world, yield) end
@@ -66,9 +68,76 @@ function S.Send(ply, bytes)
 	end
 end
 
+S.NavLadders = function()
+	local seen, out = {}, {}
+
+	for _, area in ipairs(navmesh.GetAllNavAreas()) do
+		for _, l in ipairs(area:GetLadders()) do
+			if not seen[l:GetID()] then seen[l:GetID()], out[#out + 1] = true, l end
+		end
+	end
+
+	return out
+end
+
+-- The rooms know the line the climber follows, not the side the ladder is on: the nav ladder of the mesh knows it. Only the drawing needs it, so it is not in the file.
+-- -> {{id (of the opening), foot, head, normal (to the climber), width}, ...}, without the ladders the mesh has not
+function S.LadderSides()
+	local map, out, nav = NavMeshNG.Rooms.map, {}, nil
+
+	for _, o in ipairs(map and map.openings or {}) do
+		if o.kind == "ladder" then
+			nav = nav or S.NavLadders()
+			local best, bestD = nil, LADDER_NEAR
+
+			for _, l in ipairs(nav) do
+				local foot, head = l:GetBottom(), l:GetTop()
+				local d = max(foot:Distance2D(o.a), head:Distance2D(o.b))
+
+				if d <= bestD and foot.z < o.top and head.z > o.bottom then best, bestD = l, d end
+			end
+
+			if best then out[#out + 1] = {id = o.id, foot = best:GetBottom(), head = best:GetTop(), normal = best:GetNormal(), width = best:GetWidth()} end
+		end
+	end
+
+	return out
+end
+
+function S.SendLadders(ply, list)
+	local count = math.min(#list, 1000)
+	net.Start("navmeshng_rooms_ladders")
+	net.WriteUInt(count, 16)
+
+	for i = 1, count do
+		local l = list[i]
+		net.WriteUInt(l.id, 16)
+		net.WriteVector(l.foot)
+		net.WriteVector(l.head)
+		net.WriteNormal(l.normal)
+		net.WriteUInt(math.Clamp(math.Round(l.width), 1, 255), 8)
+	end
+
+	net.Send(ply)
+end
+
+-- the file, then the side of its ladders
+local function give(ply, sides)
+	S.Send(ply, S.bytes)
+
+	if sides[1] then S.SendLadders(ply, sides) end
+end
+
 local function tell()
+	local sides
+
 	for ply in pairs(S.watchers) do
-		if IsValid(ply) and ply:IsSuperAdmin() then S.Send(ply, S.bytes) else S.watchers[ply] = nil end
+		if IsValid(ply) and ply:IsSuperAdmin() then
+			sides = sides or S.bytes and S.LadderSides() or {}
+			give(ply, sides)
+		else
+			S.watchers[ply] = nil
+		end
 	end
 end
 
@@ -84,7 +153,7 @@ net.Receive("navmeshng_rooms_want", function(_, ply)
 	if not on or (answered[ply] or 0) > CurTime() then return end
 
 	answered[ply] = CurTime() + 1
-	S.Send(ply, S.bytes)
+	give(ply, S.bytes and S.LadderSides() or {})
 end)
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------

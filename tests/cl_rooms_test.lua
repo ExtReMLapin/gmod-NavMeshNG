@@ -186,6 +186,35 @@ return ({
 			end
 		},
 		{
+			name = "a ladder is drawn as rails and rungs, on the line of the climber until the server tells where the ladder is; nothing is kept after the switch goes off",
+			func = function()
+				local w, found = {n = 0, g = 16, x0 = 8, y0 = 8, m = 0, doors = {}, ladders = {}, panes = {}, f = {}, c = {}, ix = {}, iy = {}, fill = {}, sky = {}}, {count = 1, label = {}, openings = {}, buildings = {{1}}, links = {}}
+
+				for ix = 0, 7 do
+					local n = w.n + 1
+					w.n, w.ix[n], w.iy[n], w.f[n], w.c[n], w.fill[n], found.label[n] = n, ix, 0, 0, 200, false, 1
+				end
+
+				found.openings[1] = {x0 = 64, y0 = 8, x1 = 64, y1 = 8, z = 0, width = 32, bottom = 0, top = 160, sill1 = 0, sill2 = 0, kind = "ladder", walk = true, see = true, r1 = 1, r2 = 0}
+				wire(function() switch({false, true}) end)
+				receive(RM.Build(w, found))
+				local parts = V.Parts()
+				expect(#parts).to.equal(1)
+				expect(parts[1].quads).to.equal(24)
+				expect(parts[1].maxs.x < 100).to.beTrue()
+				V.OnLadders({{id = 1, foot = Vector(82, 8, 0), head = Vector(82, 8, 320), normal = Vector(-1, 0, 0), width = 32}})
+				parts = V.Parts()
+				expect(parts[1].quads).to.equal(44)
+				expect(parts[1].maxs.z >= 320).to.beTrue()
+				local made = 0
+				parts[1].make(function() made = made + 1 end)
+				expect(made).to.equal(44)
+				wire(function() switch({}) end)
+				V.OnLadders({{id = 1, foot = Vector(), head = Vector(0, 0, 100), normal = Vector(1, 0, 0), width = 32}})
+				expect(V.Drawing()).to.beFalse()
+			end
+		},
+		{
 			name = "the line on the screen: room, building and level; a link; no room; nothing received",
 			func = function()
 				wire(function() switch({true}) end)

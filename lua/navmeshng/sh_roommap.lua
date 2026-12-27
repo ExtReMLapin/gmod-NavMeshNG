@@ -648,6 +648,55 @@ function RM.Build(world, found, ctx)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The drawing of a ladder: its shape only (cl_rooms.lua paints it)
+
+local RAIL, RUNG, EVERY, MAX_RUNGS = 1.5, 1, 16, 64 -- half thicknesses; one rung every EVERY u
+local PROUD = 3 -- the drawing is this much in front of the ladder, or its model hides it
+
+-- LadderQuads({foot, head, normal (to the climber; nil = not known), width}) -> {{p1, p2, p3, p4}, ...}: two rails and the rungs, each of two crossed ribbons, so that it is seen from every side
+function RM.LadderQuads(l)
+	local out = {}
+	local along = l.head - l.foot
+	local length = along:Length()
+
+	if length < 8 then return out end
+
+	along = along / length
+	local n = l.normal
+
+	if not n then
+		-- a ladder that leans is climbed from under its lean or from over it: either way it is wide across it
+		n = Vector(-along.x, -along.y, 0)
+		n = n:Length() > 0.02 and n:GetNormalized() or Vector(0, 1, 0)
+	end
+
+	local across = Vector(-n.y, n.x, 0)
+	local face = across:Cross(along)
+	local shift = l.normal and n * PROUD or Vector(0, 0, 0)
+	local foot, half = l.foot + shift, max(l.width / 2, 8)
+
+	local function ribbon(a, b, side) out[#out + 1] = {a - side, b - side, b + side, a + side} end
+
+	for s = -1, 1, 2 do
+		local a = foot + across * (s * (half - RAIL))
+		local b = a + along * length
+		ribbon(a, b, across * RAIL)
+		ribbon(a, b, face * RAIL)
+	end
+
+	local rungs = min(max(floor(length / EVERY), 1), MAX_RUNGS)
+	local reach = across * (half - 2 * RAIL)
+
+	for i = 1, rungs do
+		local c = foot + along * (length * (i - 0.5) / rungs)
+		ribbon(c - reach, c + reach, along * RUNG)
+		ribbon(c - reach, c + reach, face * RUNG)
+	end
+
+	return out
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The file
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- little endian. header (20 bytes): "NRM1", uint8 version, uint8 0, uint16 rule, uint32 size of the .bsp, uint16 rooms, uint16 openings, uint32 rects. Then the rooms (32 bytes each), the rects of

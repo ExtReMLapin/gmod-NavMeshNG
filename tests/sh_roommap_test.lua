@@ -952,6 +952,39 @@ return ({
 			end
 		},
 		{
+			name = "the drawing of a ladder: two rails and rungs in the plane of the ladder, between its foot and its head, leaning with it; without a side the lean gives it; no height, no drawing",
+			func = function()
+				local function box(quads)
+					local lo, hi = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+
+					for _, quad in ipairs(quads) do
+						expect(#quad).to.equal(4)
+
+						for _, p in ipairs(quad) do
+							for _, k in ipairs({"x", "y", "z"}) do lo[k], hi[k] = math.min(lo[k], p[k]), math.max(hi[k], p[k]) end
+						end
+					end
+
+					return lo, hi
+				end
+
+				-- the climber is on the side of -x: the ladder is wide along y, and thin along x
+				local quads = RM.LadderQuads({foot = Vector(100, 50, 0), head = Vector(100, 50, 160), normal = Vector(-1, 0, 0), width = 32})
+				local lo, hi = box(quads)
+				expect(#quads).to.equal(4 + 2 * 10) -- a rung every 16 u
+				expect(math.abs(lo.y - 34) < 0.01 and math.abs(hi.y - 66) < 0.01).to.beTrue()
+				expect(hi.x - lo.x < 5 and lo.x > 90 and hi.x <= 101).to.beTrue()
+				expect(math.abs(lo.z) < 0.01 and math.abs(hi.z - 160) < 0.01).to.beTrue()
+				-- one that leans, its side not known: wide across the lean
+				lo, hi = box(RM.LadderQuads({foot = Vector(0, 0, 0), head = Vector(60, 0, 160), width = 32}))
+				expect(math.abs(hi.y - lo.y - 32) < 0.01).to.beTrue()
+				expect(hi.x > 55 and lo.x < 5).to.beTrue()
+				-- a very long one: fewer rungs, not thousands of quads
+				expect(#RM.LadderQuads({foot = Vector(0, 0, 0), head = Vector(0, 0, 8000), width = 32}) <= 132).to.beTrue()
+				expect(#RM.LadderQuads({foot = Vector(0, 0, 0), head = Vector(0, 0, 0), width = 32})).to.equal(0)
+			end
+		},
+		{
 			name = "NavMeshNG.Rooms.Views: the rooms seen through the openings the feet do not take, one entry per opening, from both sides; not the door, not the window on the open air; the same rule as sees",
 			func = function()
 				local R = NavMeshNG.Rooms

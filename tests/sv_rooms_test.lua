@@ -561,6 +561,39 @@ return ({
 			end
 		},
 		{
+			name = "the side of the ladders: a ladder of the rooms is matched with the nav ladder on the same line and heights, and told to who draws the rooms, after the file; one with no nav ladder is left out",
+			func = function()
+				local function nav(foot, head, normal)
+					return {GetBottom = function() return foot end, GetTop = function() return head end, GetNormal = function() return normal end, GetWidth = function() return 32 end}
+				end
+
+				local far, below = nav(Vector(300, 0, 0), Vector(300, 0, 200), Vector(1, 0, 0)), nav(Vector(40, 32, -500), Vector(40, 32, -300), Vector(1, 0, 0))
+				local mine = nav(Vector(82, 32, 0), Vector(82, 32, 200), Vector(-1, 0, 0))
+				stub(S, "NavLadders", function() return {far, below, mine} end)
+				local told = {}
+				stub(S, "SendLadders", function(ply, list) told[#told + 1] = {to = ply, list = list, after = #sent} end)
+				local super = player("super")
+				S.Start({sync = true})
+				want(super, true)
+				expect(#told).to.equal(0) -- no ladder on this level
+				local ladder = {x0 = 64, y0 = 32, x1 = 64, y1 = 32, z = 0, width = 32, bottom = 0, top = 200, sill1 = 0, sill2 = 0, kind = "ladder", walk = true, see = true, r1 = 1, r2 = 2}
+				local alone = table.Copy(ladder)
+				alone.x0, alone.x1 = 900, 900
+				found.openings = {ladder, alone}
+				S.Start({sync = true, force = true})
+				expect(#told).to.equal(1)
+				expect(told[1].to).to.equal(super)
+				expect(told[1].after).to.equal(#sent)
+				expect(#told[1].list).to.equal(1)
+				local l = told[1].list[1]
+				expect(R.Opening(l.id).a.x).to.equal(64)
+				expect(l.foot).to.equal(Vector(82, 32, 0))
+				expect(l.head).to.equal(Vector(82, 32, 200))
+				expect(l.normal).to.equal(Vector(-1, 0, 0))
+				expect(l.width).to.equal(32)
+			end
+		},
+		{
 			name = "the command computes again for a super admin and the console, for nobody else; the button of the panel works for a remote super admin with the server-only rule on",
 			func = function()
 				local NB = NavMeshNG.NavBoot

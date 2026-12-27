@@ -61,11 +61,12 @@ function V.BuildingColor(id) return colorOf("buildings", id) end
 -- What the server sends
 
 local pieces, expected
+local sides = {} -- [opening] = {foot, head, normal, width}: where the ladders are and the side they are climbed from
 local drawing, answered = false, false
 
 local function keep(map)
 	free()
-	buildingHues, roomHues = nil, nil
+	buildingHues, roomHues, sides = nil, nil, {}
 	NavMeshNG.Rooms.Set(map, map and "received", game.GetMap())
 
 	if NavMeshNG.RoomTool then NavMeshNG.RoomTool.OnMap(map) end
@@ -98,6 +99,27 @@ net.Receive("navmeshng_rooms_data", function()
 	local index, count, length = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
 
 	V.OnData(index, count, length > 0 and net.ReadData(length) or "")
+end)
+
+-- they come after the rooms they belong to
+function V.OnLadders(list)
+	if not drawing or not NavMeshNG.Rooms.map then return end
+
+	sides = {}
+
+	for _, l in ipairs(list) do sides[l.id] = l end
+
+	free()
+end
+
+net.Receive("navmeshng_rooms_ladders", function()
+	local list = {}
+
+	for i = 1, net.ReadUInt(16) do
+		list[i] = {id = net.ReadUInt(16), foot = net.ReadVector(), head = net.ReadVector(), normal = net.ReadNormal(), width = net.ReadUInt(8)}
+	end
+
+	V.OnLadders(list)
 end)
 
 local function want(on)
@@ -186,14 +208,17 @@ local function floorParts(out, r, color, alpha)
 	end
 end
 
--- a frame of four ribbons and a thin face; a ladder is one ribbon on each side of it
+-- a ladder: rails and rungs, on the ladder itself when the server told where it is, else on the line of the climber
+local function ladderQuads(o)
+	return NavMeshNG.RoomMap.LadderQuads(sides[o.id] or {foot = o.a, head = o.b, width = 24})
+end
+
+-- a frame of four ribbons and a thin face
 local function frame(o, quad)
 	local color = KIND[o.kind] or color_white
 	local a, b = o.a, o.b
 	local x, y = b.x - a.x, b.y - a.y
 	local long = math.sqrt(x * x + y * y)
-
-	if o.kind == "ladder" then a, b, x, y, long = Vector(a.x - 12, a.y, 0), Vector(a.x + 12, a.y, 0), 24, 0, 24 end
 
 	if long < 1 then x, y, long = 1, 0, 1 end
 
@@ -214,19 +239,38 @@ local function frameParts(out, list)
 	for from = 1, #list, 16 do
 		local to = math.min(from + 15, #list)
 		local mins, maxs = Vector(math.huge, math.huge, math.huge), Vector(-math.huge, -math.huge, -math.huge)
+		local count, ladders = 0, {}
+
+		local function hold(p, low, high)
+			mins.x, mins.y, mins.z = math.min(mins.x, p.x - 12), math.min(mins.y, p.y - 12), math.min(mins.z, low)
+			maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x + 12), math.max(maxs.y, p.y + 12), math.max(maxs.z, high)
+		end
 
 		for i = from, to do
 			local o = list[i]
 
-			for _, p in ipairs({o.a, o.b}) do
-				mins.x, mins.y, mins.z = math.min(mins.x, p.x - 12), math.min(mins.y, p.y - 12), math.min(mins.z, o.bottom, o.top)
-				maxs.x, maxs.y, maxs.z = math.max(maxs.x, p.x + 12), math.max(maxs.y, p.y + 12), math.max(maxs.z, o.bottom, o.top)
+			for _, p in ipairs({o.a, o.b}) do hold(p, math.min(o.bottom, o.top), math.max(o.bottom, o.top)) end
+
+			if o.kind == "ladder" then
+				ladders[i] = ladderQuads(o)
+
+				for _, t in ipairs(ladders[i]) do hold(t[1], t[1].z, t[1].z) hold(t[3], t[3].z, t[3].z) end
 			end
+
+			count = count + (ladders[i] and #ladders[i] or 5)
 		end
 
-		out[#out + 1] = {mins = mins, maxs = maxs, quads = (to - from + 1) * 5, make = function(quad)
-			for i = from, to do frame(list[i], quad) end
-		end}
+		if count > 0 then
+			out[#out + 1] = {mins = mins, maxs = maxs, quads = count, make = function(quad)
+				for i = from, to do
+					if ladders[i] then
+						for _, t in ipairs(ladders[i]) do quad(t[1], t[2], t[3], t[4], KIND.ladder, 230) end
+					else
+						frame(list[i], quad)
+					end
+				end
+			end}
+		end
 	end
 end
 
