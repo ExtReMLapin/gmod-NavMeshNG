@@ -7,7 +7,7 @@
 --   d. a send is paced and pinned bit by bit: a begin, the areas in chunks, an end, no links; one timer a player
 --   m. the snapshot of the mesh is built over frames (never one long frame), l. a start during the build joins it
 --   e. no area: nothing is sent, and it says so
---   f. the switch: 0 = a generation sends nothing
+--   f. the switch: 0 = a generation sends nothing; 1 = the wave starts once nothing works on the mesh any more (rooms...)
 --   g. a player who leaves ends his send without an error
 --   h. a second send to the same player restarts the first
 --   i. a mesh over the message's limit is cut and says so
@@ -218,9 +218,9 @@ return ({
 			end
 		},
 		{
-			name = "f. with the switch at 0 a generation sends nothing; at 1 it starts one send per recipient",
+			name = "f. with the switch at 0 a generation sends nothing; at 1 it starts one send per recipient, once the rooms and the rest are done",
 			func = function()
-				captureTimers()
+				local timers = captureTimers()
 				captureSends()
 				local admin = fakePlayer(13, true)
 				NW.Recipients = function() return {admin} end
@@ -231,6 +231,16 @@ return ({
 
 				GetConVar("navmeshng_navwave"):SetString("1")
 				expect(NW.OnGenerated({})).to.equal(1)
+
+				local working, was = true, NW.Working
+				NW.Working = function() return working end
+				timers.navmeshng_navwave_wait.fn()
+				local early = NW.Sending(admin)
+				working = false
+				timers.navmeshng_navwave_wait.fn()
+				NW.Working = was
+
+				expect(early).to.beFalse()
 				expect(NW.Sending(admin)).to.beTrue()
 			end
 		},

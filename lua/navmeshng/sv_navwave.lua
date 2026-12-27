@@ -3,7 +3,8 @@
 --   * Who: an admin (IsAdmin, superadmins included), the host of a listen server, anyone in single-player (NW.IsRecipient). Not a player who joins later.
 --   * What: the areas on the viewer's wire format (no links), each followed by 9 bits: the length of the path from the player's area to this one, in buckets of BUCKET units (511 = no path).
 --     A begin, the areas in chunks, an end, one batch every NavShow.INTERVAL seconds to each player (paced, like the viewer).
---   * When: the end of a generation that built or restored a mesh (sv_navprep.lua's finish calls NW.OnGenerated), unless navmeshng_navwave is 0. The debug command navmeshng_navwave_now plays it on the
+--   * When: a generation built or restored a mesh (sv_navprep.lua's finish calls NW.OnGenerated) AND all that is computed from it is done (NW.Working: the save, the in/out map, the rooms...), unless
+--     navmeshng_navwave is 0: the game is smooth again when the wave plays (owner, 2026-12-27). The debug command navmeshng_navwave_now plays it on the
 --     live mesh at any time, with the switch at 0 too: the server console reaches every recipient, an admin in the game reaches himself.
 -- The mesh is read ONCE per wave into a snapshot built over frames (a timer reads a few areas a step: measured, one frame for 32 589 areas took 83 to 105 ms) with NavShow.NewSnapshot / ReadArea; an
 -- area is written with NavShow.WriteArea: nothing of the viewer is copied. Then, still over frames, one path search a player (NW.NewGeodesic: Dial's algorithm, by buckets, along the links).
@@ -20,13 +21,14 @@ end
 
 local NS = NavMeshNG.NavShow
 
-NavMeshNG.AddCvar("navmeshng_navwave", "1", "1 = when a generation has built a navmesh, every admin sees a shockwave spread over it (the whole mesh is sent to them, areas only). 0 = nothing is sent. The command navmeshng_navwave_now plays it by hand")
+NavMeshNG.AddCvar("navmeshng_navwave", "1", "1 = when a generation has built a navmesh and all that comes after it is done (save, in/out map, rooms), every admin sees a shockwave spread over it (the whole mesh is sent to them, areas only). 0 = nothing is sent. The command navmeshng_navwave_now plays it by hand")
 
 util.AddNetworkString("navmeshng_navwave")
 
 local sending = {} -- [timer name] = true from the start of the snapshot to the last batch of a player
 local pending = nil -- the players waiting for the snapshot being built: {{ply, name}, ...}
 local BUILD = "navmeshng_navwave_build"
+local WAIT = "navmeshng_navwave_wait"
 local CHECK_EVERY = 64 -- areas read (or popped by the path search) between two looks at the clock
 local NO_PATH = 511 -- the 9-bit value of an area with no path from the player
 
@@ -68,6 +70,7 @@ end
 
 -- stops everything in flight: the snapshot, the sends (the tests call it between two cases)
 function NW.Cancel()
+	timer.Remove(WAIT)
 	timer.Remove(BUILD)
 	pending = nil
 
@@ -341,14 +344,36 @@ function NW.Start(targets)
 	return true, n
 end
 
--- the end of a generation (sv_navprep.lua): how many sends started; 0 with the switch at 0
+-- Is there still work on the fresh mesh? A new part that is computed after a generation (sv_navparts.lua) is added here.
+function NW.Working()
+	local hiding, blocked = NavMeshNG.Require("NavHiding"), NavMeshNG.Require("NavBlocked")
+
+	return NavMeshNG.NavPrep ~= nil and NavMeshNG.NavPrep.Busy()
+		or NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.Working() -- the save
+		or NavMeshNG.ReadyInfo() == nil
+		or NavMeshNG.ZonesServer ~= nil and NavMeshNG.ZonesServer.Busy()
+		or NavMeshNG.RoomsServer ~= nil and NavMeshNG.RoomsServer.Busy()
+		or hiding ~= nil and hiding.Busy()
+		or blocked ~= nil and blocked.Busy()
+		or false
+end
+
+-- the end of a generation (sv_navprep.lua): the wave is played once nothing works any more -> 1 when it will come, 0 with the switch at 0
 function NW.OnGenerated(_)
 	if GetConVar("navmeshng_navwave"):GetInt() <= 0 then return 0 end
 
-	local ok, n = NW.Start(NW.Recipients())
+	NavMeshNG.SafeTimer(WAIT, 0.25, 0, function()
+		if NW.Working() then return end
 
-	return ok and n or 0
+		timer.Remove(WAIT)
+		NW.Start(NW.Recipients())
+	end)
+
+	return 1
 end
+
+-- another generation starts: its own end plays the wave
+hook.Add("NavMeshNG_GenerationStarted", "navmeshng_navwave", function() timer.Remove(WAIT) end)
 
 -- the debug command: true and a line, or false and the reason
 function NW.RunCommand(ply)

@@ -16,7 +16,7 @@ PN.SETTINGS = {
 	{key = "progress", convar = "navmeshng_navboot_progress", label = "Progress bar for every player"},
 	{key = "zones", convar = "navmeshng_zones", label = "Find what is indoors and outdoors"},
 	{key = "rooms", convar = "navmeshng_rooms", label = "Find the rooms, doors and windows"},
-	{key = "wave", convar = "navmeshng_navwave", label = "Shockwave when a navmesh is ready"},
+	{key = "wave", convar = "navmeshng_navwave", label = "Shockwave when everything is ready"},
 }
 
 PN.BY_KEY = {}
