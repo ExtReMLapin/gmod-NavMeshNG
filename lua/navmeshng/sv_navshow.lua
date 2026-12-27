@@ -24,6 +24,27 @@ NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END = 0, 1, 2, 3, 4
 NS.AREAS_PER_MSG = 300 -- 300 areas of 8 coordinates of 18 bits: about 5.4 KB a message
 NS.LINKS_PER_MSG = 700 -- 700 links of two 18-bit numbers: about 3.2 KB a message
 NS.INTERVAL = 0.1 -- seconds between two batches to one player
+
+NS.HOST_INTERVAL = 0.02 -- the host of the game has no network to spare (62 726 areas took 21 s with the other one)
+
+-- the timer of a send of `steps` batches to this player: delay, repetitions (0: the sender removes it), due() = a batch may go now. For the host the time is the real one: a slow frame runs many ticks at once.
+function NS.Pace(ply, steps, clock)
+	if not (ply.IsListenServerHost and ply:IsListenServerHost()) then return NS.INTERVAL, steps, function() return true end end
+
+	clock = clock or SysTime
+	local last
+
+	return 0, 0, function()
+		local now = clock()
+
+		if last and now - last < NS.HOST_INTERVAL then return false end
+
+		last = now
+
+		return true
+	end
+end
+
 NS.MAX_AREAS = 2 ^ Sel.ID_BITS - 1 -- 262 143: the biggest area number of the message
 
 -- the convars of the viewer are in sh_navshowsel.lua: they are replicated, so the client declares them too
@@ -151,7 +172,9 @@ function NS.Send(ply)
 	sending[name] = true
 	NS.holders[ply] = true
 
-	NavMeshNG.SafeTimer(name, NS.INTERVAL, steps, function()
+	local delay, reps, due = NS.Pace(ply, steps)
+
+	NavMeshNG.SafeTimer(name, delay, reps, function()
 		if not IsValid(ply) then
 			timer.Remove(name)
 			sending[name] = nil
@@ -159,10 +182,15 @@ function NS.Send(ply)
 			return
 		end
 
+		if not due() then return end
+
 		step = step + 1
 		local b = plan[step]
 
-		if step >= steps then sending[name] = nil end
+		if step >= steps then
+			sending[name] = nil
+			timer.Remove(name)
+		end
 
 		net.Start("navmeshng_navshow")
 

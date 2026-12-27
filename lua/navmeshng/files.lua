@@ -70,6 +70,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_navsliver.lua", -- NM-19: slivers the body does not fit in, ledges as narrow as a railing, steep links, in memory, navmeshng_navsliver / navmeshng_navsteep
 		"navmeshng/sv_navshow.lua", -- the navmesh viewer, server half: reads the live mesh and streams it to the client that asked (navmeshng_navshow, a cheat convar)
 		"navmeshng/sv_navwave.lua", -- the shockwave over a fresh mesh, server half: sends the areas to the admins at the end of a generation (navmeshng_navwave), navmeshng_navwave_now plays it by hand
+		"navmeshng/sv_navafter.lua", -- the bar of a generation goes on through the save, the in/out map, the rooms and the send
 		"navmeshng/sv_zones.lua", -- the in/out map of the level from the areas, navmeshng_zones
 		"navmeshng/sv_roomscan.lua", -- the rooms, 1: floors, ceilings and walls read with rays
 		"navmeshng/sv_roomfind.lua", -- the rooms, 2: rooms, openings and buildings found in the scan (pure)

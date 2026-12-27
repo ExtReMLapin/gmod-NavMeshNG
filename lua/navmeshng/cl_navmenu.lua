@@ -31,6 +31,21 @@ local function follow(thing, read, show)
 	end
 end
 
+-- a line of text that stays true while the panel is open
+local function status(panel, read)
+	local line = panel:Help(read())
+	local was = read()
+
+	function line:Think()
+		local now = read()
+
+		if now ~= was then
+			was = now
+			self:SetText(now)
+		end
+	end
+end
+
 local function settingBox(panel, s)
 	local box = panel:CheckBox(s.label)
 	box:SetChecked(NavMeshNG.NavPanel.Get(s.key))
@@ -52,9 +67,7 @@ end
 
 -- the bar of the pass that runs now (the mesh, then the in/out map and the rooms), or nil
 local function running()
-	local s = NavMeshNG.NavProgressView and NavMeshNG.NavProgressView.state
-
-	return s and s.state == 0 and s or nil
+	return NavMeshNG.NavProgressView and NavMeshNG.NavProgressView.Running()
 end
 
 -- the state of the navmesh: a disc of its colour, a title, a line of text; while something is computed, how far it is
@@ -137,7 +150,7 @@ function M.Build(panel)
 	again.DoClick = function() NavMeshNG.NavShowView.AskMine() end
 
 	heading(panel, "Drawings: indoors and outdoors")
-	panel:Help(NavMeshNG.ZonesView.StatusText())
+	status(panel, NavMeshNG.ZonesView.StatusText)
 	panel:CheckBox("Draw the in/out map", "navmeshng_zones_show")
 	panel:CheckBox("Indoor zones (red)", "navmeshng_zones_show_in")
 	panel:CheckBox("Outdoor zones (green)", "navmeshng_zones_show_out")
@@ -147,7 +160,7 @@ function M.Build(panel)
 	panel:Button("Make the in/out map again", "navmeshng_zones_rebuild")
 
 	heading(panel, "Drawings: rooms and buildings")
-	panel:Help(NavMeshNG.RoomsView.StatusText())
+	status(panel, NavMeshNG.RoomsView.StatusText)
 	panel:CheckBox("Rooms (a floor colour each)", "navmeshng_rooms_show")
 	panel:CheckBox("Openings (a frame, coloured by kind)", "navmeshng_rooms_show_openings")
 	panel:CheckBox("Buildings (a box each)", "navmeshng_rooms_show_buildings")

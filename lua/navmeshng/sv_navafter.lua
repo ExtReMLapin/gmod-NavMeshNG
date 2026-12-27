@@ -1,0 +1,77 @@
+-- What follows a generation: the save, the in/out map, the rooms, the send of the mesh to the players. The bar of the generation (sv_navprep.lua) goes on through all of it and says "done" once nothing
+-- works any more (owner, 2026-12-27: with "done" at the end of the areas alone, he ticked a drawing that was not computed yet).
+--   NA.Begin(job)                     the generation is over, its job hands its bar over      NA.Job() -> that job, nil when nothing follows
+--   NA.Step() -> phase, share | nil   what works now (a new part computed after a generation is added here and in NavWave.Working)
+--   NA.Progress(phase, done, total) -> taken    the passes feed the bar; false: there is none, the pass shows its own
+--   NA.Tick(), NA.Stop()              one look (every 0.25 s); the bar is given up without a word (another generation starts)
+
+NavMeshNG = NavMeshNG or {}
+
+local NA = NavMeshNG.NavAfter or {}
+NavMeshNG.NavAfter = NA
+
+NA.TIMER = "navmeshng_navafter"
+
+local job
+
+function NA.Job()
+	return job
+end
+
+function NA.Step()
+	local boot, zones, rooms, wave = NavMeshNG.NavBoot, NavMeshNG.ZonesServer, NavMeshNG.RoomsServer, NavMeshNG.NavWave
+
+	if boot and boot.Working() or NavMeshNG.ReadyInfo() == nil then return "saving" end
+	if zones and zones.Busy() then return "zones" end
+	if rooms and rooms.Busy() then return "rooms" end
+	if not wave then return nil end
+	if wave.Working() then return "saving" end -- the cover points, the blocked marks
+
+	local sent = wave.SendPct()
+
+	if sent then return "sending", sent end
+end
+
+function NA.Stop()
+	job = nil
+	timer.Remove(NA.TIMER)
+	hook.Remove("PlayerInitialSpawn", NA.TIMER)
+end
+
+function NA.Tick()
+	if not job then return NA.Stop() end
+
+	local NP, j = NavMeshNG.NavPrep, job
+	local phase, share = NA.Step()
+
+	if phase then
+		j.progress:Update(phase, share or 0, 1, SysTime())
+		NP.SendProgress(j)
+	else
+		NA.Stop()
+		j.progress:Finish(true)
+		NP.SendProgress(j, true)
+	end
+end
+
+function NA.Begin(j)
+	NA.Stop()
+	job = j
+	NavMeshNG.SafeTimer(NA.TIMER, 0.25, 0, NA.Tick)
+
+	-- who joins meanwhile sees the bar too
+	if NavMeshNG.NavPrep.EveryoneSees(j) then
+		NavMeshNG.Fault.Hook("PlayerInitialSpawn", NA.TIMER, function(ply) NavMeshNG.NavPrep.SendProgressTo(ply) end)
+	end
+end
+
+function NA.Progress(phase, done, total)
+	if not job then return false end
+
+	job.progress:Update(phase, done, total, SysTime())
+	NavMeshNG.NavPrep.SendProgress(job)
+
+	return true
+end
+
+hook.Add("NavMeshNG_GenerationStarted", NA.TIMER, function() NA.Stop() end)

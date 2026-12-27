@@ -221,7 +221,7 @@ local job
 function S.Progress(j, done, total, finished)
 	local NP = NavMeshNG.NavPrep
 
-	if not (NP and NP.SendProgress) then return end
+	if not (NP and NP.SendProgress) or NavMeshNG.NavAfter and NavMeshNG.NavAfter.Progress("zones", done, total) then return end
 
 	if not j.bar then
 		j.bar = {progress = NavMeshNG.NavProgress.New({zones = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}

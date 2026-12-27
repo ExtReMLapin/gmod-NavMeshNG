@@ -79,6 +79,11 @@ function V.Receive(m)
 	end
 end
 
+-- something is being computed (the mesh, the in/out map, the rooms, the send) -> the state of the bar, or nil
+function V.Running()
+	return V.state and V.state.state == 0 and V.state or nil
+end
+
 function V.Hooked()
 	return hooked
 end

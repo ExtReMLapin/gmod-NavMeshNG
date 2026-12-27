@@ -859,7 +859,7 @@ function NP.Generate(opts)
 		return nil, why
 	end
 
-	if opts.tick then opts.tick(0, 1, "areas") end
+	if opts.tick then opts.tick(0, 1, opts.replace and "clearing" or "areas") end
 	local carrySnap = NP.TakeCarry(opts) -- before NG.ToNavMesh empties it
 	-- E7: the soldier jumps at the take-off of a climb or gap link (NF.JumpAhead), with gsol_navfallback_jumps as for the node-graph mesh
 	-- COVER-G (sv_covergeo.lua): hideSpots = the hiding spots beside the walls, as the engine's analysis makes (not on the synthetic world of a test)
@@ -867,7 +867,7 @@ function NP.Generate(opts)
 	-- are not added here (two sets of near-duplicate spots on one mesh)
 	local hideSpots = NavMeshNG.Bridge.GeometrySpotsWanted() and not opts.world and not (opts.hiding ~= false and loadHD().Wanted())
 	local made, stats = NG.ToNavMesh(plan.G, plan.R, plan.L, {replace = opts.replace, keep = plan.keep, world = W, attributes = attrs, updateBlocked = opts.updateBlocked, hideSpots = hideSpots,
-		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), fitGrid = opts.fitGrid, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total) opts.tick(done, total, "areas") end})
+		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), fitGrid = opts.fitGrid, clearing = opts.tick and function(done, total) opts.tick(done, total, "clearing") end, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total) opts.tick(done, total, "areas") end})
 	-- roomkey1 (B9): what the soldiers cached by area id (hiding spots, cover) and what the addon measured about the areas that are gone: ONE call, the same as every other place that renews the mesh
 	NavMeshNG.Bridge.Changed("generate")
 
@@ -925,7 +925,7 @@ function NP.GenerateFromCache(opts, snap)
 	local tick = opts.tick
 	local carrySnap = NP.TakeCarry(opts)
 
-	if tick then tick(0, 1, "areas") end
+	if tick then tick(0, 1, "clearing") end
 
 	local extent
 
@@ -940,7 +940,7 @@ function NP.GenerateFromCache(opts, snap)
 		extent = add()
 	end
 
-	NG.ClearMesh({waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, fitGrid = opts.fitGrid, extent = extent})
+	NG.ClearMesh({clearing = tick and function(done, total) tick(done, total, "clearing") end, waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, fitGrid = opts.fitGrid, extent = extent})
 	NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9)
 
 	local made, created, failed, n = {}, 0, 0, #snap.areas
@@ -1044,10 +1044,10 @@ function NP.CurrentJob()
 	return running
 end
 
--- A generation may be stopped while the engine's mesh is still in place: every phase but "areas" (NG.ToNavMesh empties the loaded mesh first and then creates the areas) and
+-- A generation may be stopped while the engine's mesh is still in place: every phase but "clearing" and "areas" (NG.ToNavMesh empties the loaded mesh first and then creates the areas) and
 -- "hiding" (FNAVHIDE: after it, the mesh is already replaced).
 function NP.PhaseCancelable(phase)
-	return phase ~= "areas" and phase ~= "hiding"
+	return phase ~= "clearing" and phase ~= "areas" and phase ~= "hiding"
 end
 
 -- NAVGUI-1: NP.Cancel() -> true | false, reason. The coroutine is simply never resumed again: the engine's mesh was not touched yet (phases before "areas").
@@ -1228,7 +1228,7 @@ function NP.RunningJob()
 end
 
 function NP.SendProgressTo(ply)
-	local job = NP.RunningJob()
+	local job = NP.RunningJob() or NavMeshNG.NavAfter and NavMeshNG.NavAfter.Job()
 
 	if not job or not IsValid(ply) then return false end
 
@@ -1246,8 +1246,12 @@ local function finish(res, why)
 
 	-- O3: the bar ends (green when built, red with the reason when not) and the clients remove it 3 s later
 	if res then res.worstFrameMs, res.worstFramePhase = math.floor(job.worstMs + 0.5), job.worstPhase end
-	job.progress:Finish(res ~= nil, res and string.format("%d areas in %.0f s", res.areas or 0, res.seconds or 0) or (why == "cancelled" and "cancelled" or tostring(why)))
-	NP.SendProgress(job, true)
+	if res and NavMeshNG.NavAfter then
+		NavMeshNG.NavAfter.Begin(job) -- the save, the in/out map, the rooms: the bar goes on, "done" comes after them
+	else
+		job.progress:Finish(res ~= nil, res and string.format("%d areas in %.0f s", res.areas or 0, res.seconds or 0) or (why == "cancelled" and "cancelled" or tostring(why)))
+		NP.SendProgress(job, true)
+	end
 
 	if res then
 		local NF = NavMeshNG.Bridge.Fallback()
@@ -1330,6 +1334,10 @@ function NP.Start(opts, onDone)
 	local wantLinks = opts.links
 	if wantLinks == nil then wantLinks = NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 end
 	if not wantLinks then weights.jumps = nil end
+	if not opts.replace then weights.clearing = nil end
+	if NavMeshNG.Cvar("navmeshng_zones") == 0 then weights.zones = nil end
+	if NavMeshNG.Cvar("navmeshng_rooms") == 0 then weights.rooms = nil end
+	if NavMeshNG.Cvar("navmeshng_navwave") == 0 then weights.sending = nil end
 	if opts.hiding == false or not loadHD().Wanted() then weights.hiding = nil end -- FNAVHIDE: the bar counts the hiding-spot pass only when it will run
 	job.progress = NPG.New(weights)
 	job.to = opts.to -- the player who asked (nil: every superadmin)

@@ -178,6 +178,7 @@ local function newClient(opts)
 	local color
 
 	env.surface = {
+		CreateFont = function() end,
 		SetFont = function() end,
 		GetTextSize = function(text) return #text * 6, 13 end,
 		SetDrawColor = function(r, g, b) if istable(r) then color = {r = r.r, g = r.g, b = r.b} else color = {r = r, g = g, b = b} end end,

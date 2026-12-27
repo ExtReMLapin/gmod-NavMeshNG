@@ -410,6 +410,7 @@ end
 function V.HudLine(pos)
 	local R = NavMeshNG.Rooms
 
+	if not R.Ready() and NavMeshNG.NavProgressView.Running() then return "Rooms: not ready yet, see the bar at the top of the screen" end
 	if not R.Ready() then return answered and "Rooms: the server has none yet" or "Rooms: waiting for the server" end
 
 	local r = R.Room(R.At(pos))

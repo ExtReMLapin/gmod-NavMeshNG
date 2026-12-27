@@ -26,6 +26,7 @@ NavMeshNG.AddCvar("navmeshng_navwave", "1", "1 = when a generation has built a n
 util.AddNetworkString("navmeshng_navwave")
 
 local sending = {} -- [timer name] = true from the start of the snapshot to the last batch of a player
+local share = {} -- [timer name] = how much of the mesh the player was sent, 0 to 1
 local pending = nil -- the players waiting for the snapshot being built: {{ply, name}, ...}
 local BUILD = "navmeshng_navwave_build"
 local WAIT = "navmeshng_navwave_wait"
@@ -64,6 +65,15 @@ function NW.Sending(ply)
 	return sending[timerName(ply)] == true
 end
 
+-- how much of the mesh the players of the wave have, 0 to 1 (the slowest one); nil: nothing is on its way nor about to be
+function NW.SendPct()
+	local least = (pending or timer.Exists(WAIT)) and 0 or nil
+
+	for name in pairs(sending) do least = math.min(least or 1, share[name] or 0) end
+
+	return least
+end
+
 function NW.IsBuilding()
 	return pending ~= nil
 end
@@ -76,7 +86,7 @@ function NW.Cancel()
 
 	for name in pairs(sending) do timer.Remove(name) end
 
-	sending = {}
+	sending, share = {}, {}
 end
 
 local function sendTo(ply, snap, plan, cut, dist)
@@ -88,7 +98,9 @@ local function sendTo(ply, snap, plan, cut, dist)
 	local step = 0
 	local steps = #plan
 
-	NavMeshNG.SafeTimer(name, NS.INTERVAL, steps, function()
+	local delay, reps, due = NS.Pace(ply, steps)
+
+	NavMeshNG.SafeTimer(name, delay, reps, function()
 		if not IsValid(ply) then
 			timer.Remove(name)
 			sending[name] = nil
@@ -96,7 +108,10 @@ local function sendTo(ply, snap, plan, cut, dist)
 			return
 		end
 
+		if not due() then return end
+
 		step = step + 1
+		share[name] = step / steps
 		local b = plan[step]
 
 		net.Start("navmeshng_navwave")
@@ -119,7 +134,10 @@ local function sendTo(ply, snap, plan, cut, dist)
 
 		NW.Transmit(ply)
 
-		if step >= steps then sending[name] = nil end
+		if step >= steps then
+			sending[name] = nil
+			timer.Remove(name)
+		end
 	end)
 end
 
@@ -327,7 +345,7 @@ function NW.Start(targets)
 			if not queued[name] then
 				queued[name] = true
 				pending[#pending + 1] = {ply = ply, name = name}
-				sending[name] = true
+				sending[name], share[name] = true, nil
 				n = n + 1
 			end
 		end

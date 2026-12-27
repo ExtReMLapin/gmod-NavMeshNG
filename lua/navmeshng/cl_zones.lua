@@ -149,8 +149,12 @@ function V.BoxAt(pos)
 end
 
 -- the three lines under the crosshair (the last two nil when there is no box)
+local function missing()
+	return NavMeshNG.NavProgressView.Running() and "In/out map: not ready yet, see the bar at the top of the screen" or "In/out map: the server has none"
+end
+
 function V.HudLines(pos)
-	if not V.map then return "In/out map: not received" end
+	if not V.map then return missing() end
 
 	local i = V.BoxAt(pos)
 
@@ -173,7 +177,7 @@ function V.HudLines(pos)
 end
 
 function V.StatusText()
-	return V.map and ("In/out map: ready, " .. #V.map.boxes .. " boxes") or "In/out map: not received"
+	return V.map and ("In/out map: ready, " .. #V.map.boxes .. " boxes") or missing()
 end
 
 local FACE = {[1] = Color(40, 200, 80, 25), [2] = Color(230, 60, 50, 35)}
