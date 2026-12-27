@@ -2,7 +2,7 @@
 -- The server publishes them as global variables (sv_navpanel.lua), the panel (cl_navmenu.lua) and the hint of the progress bar (cl_navprogress.lua) read them.
 --   PN.SETTINGS            the rows: key (navmeshng_set <key> 0|1), convar, label
 --   PN.Get(key) -> bool    the server's value, as this realm knows it
---   PN.Status() -> code, areas     none | busy | ours | old | other
+--   PN.Status() -> code, areas     none | busy | ours | old (by a version of the generator before this one, kept or not) | other
 --   PN.StatusText(code, areas) -> the line of the panel
 
 NavMeshNG = NavMeshNG or {}
@@ -40,7 +40,7 @@ function PN.StatusText(code, areas)
 	if code == "none" then return "No navmesh on this map." end
 	if code == "busy" then return "Generation in progress..." end
 	if code == "ours" then return "Made by NavMeshNG (" .. n .. ")." end
-	if code == "old" then return "Made by an older NavMeshNG (" .. n .. ")." end
+	if code == "old" then return "Not up to date: made by an older NavMeshNG (" .. n .. "). \"Generate now\" makes a new one." end
 	if code == "other" then return "Not made by NavMeshNG (" .. n .. ")." end
 
 	return "Status not received yet."

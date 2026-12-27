@@ -132,6 +132,8 @@ return {
 				expect(state()).to.equal("other 7")
 				ready = {ours = true}
 				expect(state()).to.equal("ours 7")
+				gen = NP.GEN_VERSION - 1 -- still kept at the map's start, but "Generate now" would make a better one
+				expect(state()).to.equal("old 7")
 				gen = NP.GEN_OLDEST - 1
 				expect(state()).to.equal("old 7")
 				gen = nil
@@ -167,6 +169,7 @@ return {
 				expect(PN.StatusText("ours", 1390)).to.equal("Made by NavMeshNG (1390 areas).")
 				expect(PN.StatusText("ours", 1)).to.contain("(1 area)")
 				expect(PN.StatusText("old", 3)).to.contain("older NavMeshNG")
+				expect(PN.StatusText("old", 3)).to.contain("Generate now")
 				expect(PN.StatusText("other", 3)).to.contain("Not made by")
 				expect(PN.StatusText("busy", 0)).to.contain("in progress")
 				expect(PN.StatusText("", 0)).to.contain("not received")

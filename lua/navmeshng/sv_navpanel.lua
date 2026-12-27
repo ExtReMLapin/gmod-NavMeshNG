@@ -21,7 +21,7 @@ function PN.State()
 
 	local source, gen = NP.MeshOrigin()
 
-	return source == "generator" and (gen or 0) < NP.GEN_OLDEST and "old" or "ours", areas
+	return source == "generator" and (gen or 0) < NP.GEN_VERSION and "old" or "ours", areas
 end
 
 function PN.Publish()
