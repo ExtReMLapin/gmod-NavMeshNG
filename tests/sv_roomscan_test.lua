@@ -5,7 +5,7 @@ local S
 local saved, level
 
 local G = 16
-local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "Under", "Ways", "shotBlocks"}
+local SEAMS = {"Trace", "Hull", "InWorld", "Areas", "Entities", "Ladders", "Bounds", "Solid", "Nearest", "Under", "Ways", "shotBlocks", "MAX_CELLS"}
 
 -- ------------------------------------------------------------------------------------------------------------------------------------
 -- The made-up level: level.boxes[i] = {x0, y0, z0, x1, y1, z1, sky, ent, crust}; crust = only the top face is there, for a line that comes from above (terrain)
@@ -255,6 +255,41 @@ return ({
 				expect(W.m).to.equal(0)
 				expect(#W.doors).to.equal(0)
 				expect(info.columns).to.equal(0)
+			end
+		},
+		{
+			name = "the cells past the first million keep their links and their falls (rp_nycity has two million)",
+			func = function()
+				local first = 2 ^ 20
+				local raw = {n = first + 3, m = 2, x0 = 8, y0 = 8, f = {}, c = {}, pos = {}, flag = {}, link = {}}
+
+				for i = 1, raw.n do raw.f[i], raw.c[i], raw.pos[i], raw.flag[i] = 0, 200, 65536 + 5, 0 end
+
+				-- three cells in a row; the last one is 100 lower and has no mesh: only the fall leads to it
+				for k = 1, 3 do raw.pos[first + k], raw.flag[first + k] = k * 65536 + 5, 4 + 8 + (k < 3 and 64 or 0) end
+
+				raw.f[first + 3] = -100
+				raw.link[1], raw.link[2] = S.Pack(first + 1, first + 2, 0, 255), S.Pack(first + 2, first + 3, 0, 255)
+				local W = S.World(raw)
+				expect(W.n).to.equal(3)
+				expect(W.m).to.equal(2)
+				expect(table.concat(W.f, " ")).to.equal("0 0 -100")
+				expect(table.concat(W.a, " ") .. " / " .. table.concat(W.b, " ")).to.equal("1 2 / 2 3")
+				expect(S.MAX_CELLS).to.equal(jit.arch == "x64" and 4000000 or 1000000)
+			end
+		},
+		{
+			name = "a scan that stops at its largest number of cells says so",
+			func = function()
+				ground(640, 640, 512)
+				house(64, 64, 576, 576, 200)
+				area(80, 80, 560, 560, 0)
+				local _, info = run()
+				expect(info.full).to.beFalse()
+				S.MAX_CELLS = 300
+				_, info = run()
+				expect(info.full).to.beTrue()
+				expect(info.cells).to.equal(300)
 			end
 		},
 		{

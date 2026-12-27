@@ -37,7 +37,8 @@ local HOLE = 0.2 -- the rule of the finder: a piece of sky is a hole in a roof w
 local ROUNDS = 24
 local GAP = 9 -- half of the widest gap between two steps or two boards that is still a floor
 local PAINTED, CLOSED_MIN = 0.9, 128 * 128 -- a closed place is a place when this share of what it has under a roof, and this much, is painted, floor and ceiling
-S.MAX_CELLS = 1000000 -- 20 bits in a packed link
+local CELL, LINK = 2 ^ 22, 2 ^ 23 -- the number of a cell and of a link inside a packed number (a number of Lua holds 53 bits)
+S.MAX_CELLS = jit.arch == "x64" and 4000000 or 1000000 -- under CELL. rp_nycity has 2.2 million (1.1 GB of Lua memory at the peak): at one million its eastern half had no rooms. A 32-bit game has 1.5 GB in all
 
 local SKY, DISP, KEPT, DONE, NEAR_DISP, CLOSED, SEED = 1, 2, 4, 8, 16, 32, 64 -- flags of a cell; bits 128 and 256: its distance under the sky (columns)
 local FAR = 128
@@ -85,8 +86,8 @@ local function join(p, i, j)
 	if i < j then p[j] = i elseif j < i then p[i] = j end
 end
 
--- a link of the raw scan in one number: a and b (20 bits each), axis, 4 bits for the body and 4 for the eyes
-local LA, LB = 2 ^ 29, 2 ^ 9
+-- a link of the raw scan in one number: a and b (22 bits each), axis, 4 bits for the body and 4 for the eyes
+local LA, LB = CELL * 2 ^ 9, 2 ^ 9
 
 function S.Pack(a, b, axis, bits)
 	return a * LA + b * LB + axis * 256 + bits
@@ -324,7 +325,7 @@ local function reachOf(raw, yield)
 		if band(w, 7) == 7 and min(c[a], c[b]) - max(f[a], f[b]) >= 72 and band(flag[a], flag[b], KEPT) ~= 0 then
 			local up = f[b] - f[a]
 
-			if abs(up) <= STEP then join(p, a, b) else falls[#falls + 1] = up > 0 and b * 1048576 + a or a * 1048576 + b end
+			if abs(up) <= STEP then join(p, a, b) else falls[#falls + 1] = up > 0 and b * CELL + a or a * CELL + b end
 		end
 
 		if l % 256 == 0 then yield() end
@@ -351,8 +352,8 @@ local function reachOf(raw, yield)
 	for r in pairs(seeded) do reached[r] = true end
 
 	for _, e in ipairs(falls) do
-		local a = floor(e / 1048576)
-		local b = e % 1048576
+		local a = floor(e / CELL)
+		local b = e % CELL
 		local ra, rb = find(p, a), find(p, b)
 
 		if seeded[ra] and seeded[rb] and not cut[ra] and size[ra] <= ISLAND and size[rb] > size[ra] and f[a] - f[b] <= FALL_MAX then reached[ra] = nil end
@@ -369,10 +370,10 @@ local function reachOf(raw, yield)
 		local more = false
 
 		for k, e in ipairs(falls) do
-			local a = find(p, floor(e / 1048576))
+			local a = find(p, floor(e / CELL))
 
 			if reached[a] then
-				local b = find(p, e % 1048576)
+				local b = find(p, e % CELL)
 
 				-- a large roofed floor without any mesh is no place: the mesh of gm_lakeview has one area on the edge of the empty slab under the whole map (257 000 cells)
 				if not reached[b] and (seeded[b] or (roofed[b] or 0) <= ISLAND and not leak[b]) then reached[b], more = true, true end
@@ -504,7 +505,7 @@ function S.World(raw, yield)
 
 			if iy < y0 then y0 = iy end
 
-			row[#row + 1] = iy * 2 ^ 36 + (65535 - floor((f[i] + 16384) * 2 + 0.5)) * 2 ^ 20 + i
+			row[#row + 1] = (iy * 65536 + 65535 - floor((f[i] + 16384) * 2 + 0.5)) * CELL + i
 		end
 
 		if i % 1024 == 0 then yield() end
@@ -521,7 +522,7 @@ function S.World(raw, yield)
 			table.sort(row)
 
 			for _, k in ipairs(row) do
-				local i = k % 2 ^ 20
+				local i = k % CELL
 				n = n + 1
 				from[n], to[i] = i, n
 			end
@@ -563,17 +564,17 @@ function S.World(raw, yield)
 			k = k + 1
 			local at = k
 
-			while at > 1 and mine[at - 1] > to[b] * 2 ^ 21 do
+			while at > 1 and mine[at - 1] > to[b] * LINK do
 				mine[at] = mine[at - 1]
 				at = at - 1
 			end
 
-			mine[at] = to[b] * 2 ^ 21 + l
+			mine[at] = to[b] * LINK + l
 			l = after[l]
 		end
 
 		for e = 1, k do
-			local a, b, w = unpackLink(link[mine[e] % 2 ^ 21])
+			local a, b, w = unpackLink(link[mine[e] % LINK])
 			local axis = w >= 256 and 1 or 0
 			local door = leafOf(raw, a, b)
 			m = m + 1
@@ -1402,7 +1403,7 @@ function S.Run(yield, progress)
 	end
 
 	local function expand(i)
-		if band(flag[i], DONE) ~= 0 or raw.m >= 2 ^ 21 - 1024 or band(flag[i], SKY) == 0 and not nearMesh(i) then return end
+		if band(flag[i], DONE) ~= 0 or raw.m >= LINK - 1024 or band(flag[i], SKY) == 0 and not nearMesh(i) then return end
 
 		neighbours(i, visit)
 		flag[i] = flag[i] + DONE
@@ -1589,6 +1590,7 @@ function S.Run(yield, progress)
 	end
 
 	info.cells, info.links = raw.n, raw.m
+	info.full = raw.n >= S.MAX_CELLS or raw.m >= LINK - 1024 -- the rest of the map was not read
 	f, c, pos, flag, link, rows = nil, nil, nil, nil, nil, nil -- World lets go of these tables one by one
 	local W = S.World(raw, rest)
 	info.n, info.m = W.n, W.m

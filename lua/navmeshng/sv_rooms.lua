@@ -52,6 +52,19 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The super admins who draw the rooms
 
+-- the finder leaves much garbage, and the collector of the game waits until the memory has doubled (rp_nycity: 1.8 GB for 0.8 in use). A step of it now and then as the work goes: 1.1 GB
+function S.Tidy(yield)
+	local calls, mark = 0, collectgarbage("count")
+
+	return function()
+		calls = calls + 1
+
+		if calls % 64 == 0 and collectgarbage("count") > mark * 1.15 and collectgarbage("step", 2000) then mark = collectgarbage("count") end
+
+		yield()
+	end
+end
+
 -- the file, packed and in pieces; nil bytes = "there are no rooms"
 function S.Send(ply, bytes)
 	local data = bytes and util.Compress(bytes)
@@ -451,7 +464,8 @@ local function work(j, yield)
 
 	-- nearly all of the time goes to the rays of the scan
 	local damaged, begun = S.Damaged(), false
-	local world = S.Scan(yield, function(done, total)
+	yield = S.Tidy(yield)
+	local world, info = S.Scan(yield, function(done, total)
 		-- by its first word it has read the entities: what breaks later is in the result and changes as usual
 		if not begun then damaged, begun = damaged or S.Damaged(), true end
 
@@ -459,6 +473,8 @@ local function work(j, yield)
 	end)
 
 	if not world then error("the scan gave nothing", 0) end
+
+	if info and info.full then MsgN("[NavMeshNG] rooms: this map is too large to be read whole, a part of it has no rooms") end
 
 	local found = {count = 0, label = {}, openings = {}, buildings = {}, links = {}}
 

@@ -206,6 +206,46 @@ return ({
 			end
 		},
 		{
+			name = "a map with more cells than the scan can hold: the rooms found are used, and the console says that some are missing",
+			func = function()
+				local lines, scan = {}, S.Scan
+				stub(_G, "MsgN", function(...) lines[#lines + 1] = table.concat({...}) end)
+				S.Start({sync = true})
+				expect(#lines).to.equal(0)
+				S.Drop()
+				stub(S, "Scan", function(...) return scan(...), {full = true} end)
+				S.Start({sync = true, force = true})
+				expect(R.Ready()).to.beTrue()
+				expect(#lines).to.equal(1)
+				expect(string.find(lines[1], "too large", 1, true) ~= nil).to.beTrue()
+			end
+		},
+		{
+			name = "the garbage of a computation is collected as it goes: a step when the memory has grown by 15 %, none otherwise; the frame is handed back at every call",
+			func = function()
+				local memory, steps, rests, over = 100, 0, 0, false
+
+				stub(_G, "collectgarbage", function(what)
+					if what == "count" then return memory end
+					if what == "step" then steps = steps + 1 end
+
+					return over
+				end)
+
+				local rest = S.Tidy(function() rests = rests + 1 end)
+				local function call(n) for _ = 1, n do rest() end end
+				call(640)
+				expect(steps).to.equal(0)
+				memory = 120
+				call(640)
+				expect(steps).to.equal(10)
+				over = true -- the collector ends its cycle: what is left now is the new measure
+				call(640)
+				expect(steps).to.equal(11)
+				expect(rests).to.equal(1920)
+			end
+		},
+		{
 			name = "the next time: read from the file, not computed, the same key; force computes again",
 			func = function()
 				S.Start({sync = true})

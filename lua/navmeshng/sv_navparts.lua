@@ -32,7 +32,7 @@ PT.LIST = {
 	-- the in/out map
 	zones = {version = 5, needs = {"mesh"}},
 	-- rooms, openings, buildings
-	rooms = {version = 4, needs = {"mesh", "ladders"}},
+	rooms = {version = 5, needs = {"mesh", "ladders"}},
 }
 
 PT.drops = PT.drops or {}
