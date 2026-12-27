@@ -3451,6 +3451,11 @@ NG.CLEAR_CHUNK_MAX = 200
 NG.CLEAR_SLOW = 0.05 -- seconds: a frame longer than this halves the number
 NG.CLEAR_FAST = 0.03 -- a shorter one raises it by half
 
+-- But the frames may be held by somebody else: an addon that reads the whole mesh again at each change of its size (10 s a frame, one area removed in each: a week for 64 000). So after CLEAR_JUDGE seconds, a
+-- removal that would last more than CLEAR_LIMIT at its pace is given up for one navmesh.Reset() (64 000 areas: 41 s in one frame).
+NG.CLEAR_JUDGE = 10
+NG.CLEAR_LIMIT = 300
+
 function NG.ClearChunk(chunk, seconds)
 	if seconds > NG.CLEAR_SLOW then return math.max(1, math.floor(chunk / 2)) end
 
@@ -3494,13 +3499,24 @@ function NG.ClearMesh(opt)
 	local how = "reset"
 
 	if wait and navmesh.GetNavAreaCount() > 0 then
-		local chunk, n, since = NG.CLEAR_CHUNK, 0, SysTime()
+		local clock = opt.clock or SysTime
+		local chunk, n, since = NG.CLEAR_CHUNK, 0, clock()
+		local start, gone, slow = since, 0, false
+		local old = navmesh.GetAllNavAreas()
 
-		for _, a in ipairs(navmesh.GetAllNavAreas()) do
+		for _, a in ipairs(old) do
 			if n >= chunk then
 				wait()
-				local now = SysTime()
+				local now = clock()
+				gone = gone + n
 				chunk, n, since = NG.ClearChunk(chunk, now - since), 0, now
+
+				if opt.clearing then opt.clearing(gone, #old) end
+
+				local spent = now - start
+				slow = spent >= NG.CLEAR_JUDGE and spent / gone * (#old - gone) > NG.CLEAR_LIMIT
+
+				if slow then break end
 			end
 
 			if a.IsValid == nil or a:IsValid() then
@@ -3514,7 +3530,7 @@ function NG.ClearMesh(opt)
 			end
 		end
 
-		if waitEmpty(wait) then how = "removed" end
+		if not slow and waitEmpty(wait) then how = "removed" end
 	end
 
 	if fit then

@@ -739,6 +739,49 @@ return ({
 			end
 		},
 		{
+			-- the owner's game, 2026-12-27, gm_white_forest_valley: another addon read the whole mesh again at each change of its size, 10 s a frame; one area went per frame, 64 000 were left: a week
+			name = "ClearMesh gives up the slow removal when it would take minutes (each frame is held by another addon): one Reset, the bar is told how far it is; a removal at a good pace goes to its end",
+			func = function()
+				local real = {Reset = navmesh.Reset, GetNavAreaCount = navmesh.GetNavAreaCount, GetAllNavAreas = navmesh.GetAllNavAreas}
+
+				local function run(frame)
+					local alive, gone, resets, waits, now, told = {}, 0, 0, 0, 0, {}
+
+					for i = 1, 20000 do alive[i] = {Remove = function() gone = gone + 1 end} end
+
+					navmesh.Reset = function() resets = resets + 1 gone = #alive end
+					navmesh.GetNavAreaCount = function() return #alive - gone end
+					navmesh.GetAllNavAreas = function() return alive end
+
+					local how = NG.ClearMesh({clock = function() return now end, clearing = function(done, total) told[#told + 1] = {done, total} end, waitFrame = function()
+						waits = waits + 1
+						now = now + frame
+
+						if waits > 5000 then error("the removal does not end") end
+					end})
+
+					return how, resets, now, told
+				end
+
+				local ok, err = pcall(function()
+					local how, resets, now = run(10)
+					expect(how).to.equal("reset")
+					expect(resets).to.equal(1)
+					expect(now <= 30).to.beTrue()
+
+					local how2, resets2, _, told = run(0.04)
+					expect(how2).to.equal("removed")
+					expect(resets2).to.equal(0)
+					expect(#told > 10).to.beTrue()
+					expect(told[1][2]).to.equal(20000)
+					expect(told[#told][1] > told[1][1]).to.beTrue()
+				end)
+
+				navmesh.Reset, navmesh.GetNavAreaCount, navmesh.GetAllNavAreas = real.Reset, real.GetNavAreaCount, real.GetAllNavAreas
+				assert(ok, err)
+			end
+		},
+		{
 			name = "ClearMesh spreads the removal over the frames (the engine deletes at the end of a frame, the price is areas removed x areas alive: 13 738 at once froze a server 3.2 s): never more than NG.CLEAR_CHUNK_MAX between two frames, fewer when a frame was slow, more when it was fast",
 			func = function()
 				local real = {Reset = navmesh.Reset, GetNavAreaCount = navmesh.GetNavAreaCount, GetAllNavAreas = navmesh.GetAllNavAreas}
