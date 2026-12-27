@@ -3,7 +3,7 @@
 --   1. what is indoors: roofed cells, without the eaves, with the holes of a roof
 --   2. every door, every lintel and the top of every flight of stairs closes the flood; a border without jambs, or as wide as the place behind it, opens again
 --   3. openings as high as the ceiling: rows of links that get wider at both ends (mouths)
---   4. small pieces join a neighbour; places without walls (awning, bridge, shelter) are outdoors
+--   4. small pieces join a neighbour; places without walls (awning, bridge, shelter, the ground under a house on piles) are outdoors
 --   5. what is left between two rooms is an opening; rooms joined by feet, stairs, ladders or a drop are a building
 --
 --   RoomFind.Detect(world, yield) -> found        the fields of both are listed at Detect and at World below
@@ -23,6 +23,8 @@ RF.P = {
 	LINTEL = 10, -- a ceiling step of this height closes a link (a door of 108 under a ceiling of 120 has 12)
 	EAVE = 48, -- a roofed strip this narrow, open to the sky along its length, is outdoors
 	WALLS = 0.35, -- a room has at least this share of its cells between two walls (see openAir)
+	TALL = 384, -- under a ceiling this high (the median of the place) a cliff or a pile is easily taken for a wall:
+	TALL_WALLS = 0.6, -- the share it needs there (the beach under a house on piles has 0.41, a hall 1)
 	DEEP = 160, -- a place with one open side is a room when it is this deep, a shelter when it is not
 	HOLE = 0.2, -- a piece of sky whose outline is roof for this share is a hole in the roof of the room around it
 	WIDE = 0.75, -- an opening under a lintel closes when it is narrower than this share of the space behind it
@@ -35,6 +37,7 @@ RF.P = {
 	BODY = 0.4, -- a piece where a player 32 wide fits on less than this share of the cells is no room
 	FURN = 110, -- furniture up to this height is filled
 	RISE = 96, -- a flight of stairs of this height separates two levels
+	DECK = 0.5, -- a room whose outline is open to the outdoors for this share is a deck (a covered terrace, an outside stair)
 	LINK = 3, -- a room between two buildings is a link when it is this many times longer than wide
 }
 
@@ -1035,7 +1038,8 @@ local function mouths(W, closed)
 		for i = 1, #q do
 			local r = row[i]
 
-			if t[W.a[q[i]]] == first[r] + floor(w[r] / 2) then mid[r] = q[i] end
+			-- the boards of a shelf give several links at the same place: the row is shorter than its links, any of them will do
+			if not mid[r] or t[W.a[q[i]]] == first[r] + floor(w[r] / 2) then mid[r] = q[i] end
 		end
 
 		-- does the free row grow behind the row r, walking from cell s in direction d? Where the ceiling rises too, the width alone is enough
@@ -1181,7 +1185,7 @@ local function openAir(W, lab, count)
 		end
 	end
 
-	local walled, total, airy = filled(count, 0), filled(count, 0), {}
+	local walled, total, airy, heights = filled(count, 0), filled(count, 0), {}, {}
 
 	for i = 1, W.n do
 		if i % BATCH == 0 then yield() end
@@ -1196,12 +1200,18 @@ local function openAir(W, lab, count)
 			local r = lab[i]
 
 			total[r] = total[r] + 1
+			heights[r] = heights[r] or {}
+			heights[r][total[r]] = W.c[i] - W.f[i]
 
 			if ends == 0 or ox + oy == 1 and deep * W.g >= P.DEEP and deep * 2 >= wide then walled[r] = walled[r] + 1 end
 		end
 	end
 
-	for r = 1, count do airy[r] = walled[r] / max(total[r], 1) < P.WALLS end
+	for r = 1, count do
+		local share = walled[r] / max(total[r], 1)
+
+		airy[r] = share < P.WALLS or share < P.TALL_WALLS and median(heights[r]) >= P.TALL
+	end
 
 	return airy
 end
@@ -1653,6 +1663,44 @@ local function roomNear(W, lab, p)
 	return room
 end
 
+-- deck[room]: most of its outline is open to the outdoors, over a drop too. Its open sides are no windows and no ledges
+local function decks(W, lab, count)
+	local a, b, f = W.a, W.b, W.f
+	local side = {[0] = {}, {}, {}, {}} -- [direction][cell]: 1 = goes on inside, 2 = the outdoors, nil = a wall
+
+	for e = 1, W.m do
+		if e % BATCH == 0 then yield() end
+
+		local i, j, k = a[e], b[e], 2 * W.axis[e]
+
+		if lab[i] > 0 and lab[j] > 0 then
+			if lab[i] ~= lab[j] or W.air[e] then side[k][i], side[k + 1][j] = 1, 1 end
+		elseif W.air[e] then
+			if lab[i] > 0 and f[j] - f[i] <= P.STEP then side[k][i] = side[k][i] or 2 end
+			if lab[j] > 0 and f[i] - f[j] <= P.STEP then side[k + 1][j] = side[k + 1][j] or 2 end
+		end
+	end
+
+	local open, edge, deck = filled(count, 0), filled(count, 0), {}
+
+	for i = 1, W.n do
+		if i % BATCH == 0 then yield() end
+
+		local r = lab[i]
+
+		for d = 0, r > 0 and 3 or -1 do
+			local s = side[d][i]
+
+			if s ~= 1 then edge[r] = edge[r] + 1 end
+			if s == 2 then open[r] = open[r] + 1 end
+		end
+	end
+
+	for r = 1, count do deck[r] = open[r] >= P.DECK * max(edge[r], 1) end
+
+	return deck
+end
+
 -- one record per straight patch of links that cross from a room to another one or to the outdoors, with the feet or only with the eyes
 local function openings(W, lab, count)
 	local n, m, a, b, f, c, sky, see = W.n, W.m, W.a, W.b, W.f, W.c, W.sky, W.see
@@ -1661,6 +1709,7 @@ local function openings(W, lab, count)
 
 	W.nb = neighbours(W, W.base)
 	W.beside = {}
+	W.deck = decks(W, lab, count)
 
 	for e = 1, m do
 		if e % BATCH == 0 then yield() end
@@ -1687,14 +1736,19 @@ local function openings(W, lab, count)
 			local hi, lo, s = max(f[i], f[j]), min(c[i], c[j]), see[e]
 			local up = hi - min(F[i], F[j]) -- from the floor of the room, not from the sill
 			local flight = W.flight[i] > 0 or W.flight[j] > 0
+			local bare = (lab[i] == 0 or lab[j] == 0) and W.deck[lab[i] + lab[j]] -- the open side of a deck: only what one walks through or hops down from counts
 
 			if W.free[e] then
 				if known[i] and known[j] then
 					bottom[e], top[e] = hi, lo
 
-					if (up <= 18 or abs(f[i] - f[j]) <= 36 and flight) and lo - hi >= 64 then feet[#feet + 1] = e else eyes[#eyes + 1] = e end
+					if (up <= 18 or abs(f[i] - f[j]) <= 36 and flight) and lo - hi >= 64 then
+						feet[#feet + 1] = e
+					elseif not bare or abs(f[i] - f[j]) <= P.FURN then
+						eyes[#eyes + 1] = e
+					end
 				end
-			elseif band(s, 6) > 0 and lo - hi >= 40 then
+			elseif band(s, 6) > 0 and lo - hi >= 40 and not bare then
 				bottom[e] = hi + (band(s, 1) > 0 and 0 or band(s, 2) > 0 and 32 or 52)
 				top[e] = band(s, 8) > 0 and lo or max((hi + 64 + lo) / 2, bottom[e] + 16)
 				eyes[#eyes + 1] = e
@@ -1806,7 +1860,7 @@ local function flanked(W, lab, wanted)
 	return function(r) return (hit[r] or 0) / max(total[r] or 0, 1) end
 end
 
--- the groups of rooms, and the links: a long room alone between two groups that can live without it
+-- the groups of rooms, and the links: a long room alone between two groups that can live without it, and no deck: that one is part of the house
 local function buildings(W, lab, count, list)
 	local next, exits, degree = {}, {}, {}
 
@@ -1845,7 +1899,7 @@ local function buildings(W, lab, count, list)
 	local slim, wanted, order, isLink, links = slimness(W, lab, count), {}, {}, {}, {}
 
 	for r = 1, count do
-		if degree[r] == 2 and slim[r] >= P.LINK then
+		if degree[r] == 2 and slim[r] >= P.LINK and not W.deck[r] then
 			wanted[r] = true
 			order[#order + 1] = r
 		end

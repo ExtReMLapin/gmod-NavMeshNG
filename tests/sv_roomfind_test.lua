@@ -1,8 +1,8 @@
 -- ROOMS, OPENINGS AND BUILDINGS (lua/navmeshng/sv_roomfind.lua, NavMeshNG.RoomFind), GLuaTest, server realm. The module is pure: every level here is drawn with characters, 16 u each, first line = north.
---   "." open ground under the sky   "r" roofed, ceiling at 128   "l" under a lintel, ceiling at 104   "h" ceiling at 192   0..9 = a slope, ceiling at 128 + 12 x the digit   "#" or " " a wall
+--   "." open ground under the sky   "r" roofed, ceiling at 128   "l" under a lintel, ceiling at 104   "h" ceiling at 192   "t" ceiling at 800   "s" a shelf, ceiling at 44   0..9 = a slope, ceiling at 128 + 12 x the digit   "#" or " " a wall
 -- The plans come from the laboratory of the method (hand-checked against pictures of real maps); the ones with a place name are the reduced copy of a real place.
 
-local CEIL = {["."] = 9999, r = 128, l = 104, h = 192}
+local CEIL = {["."] = 9999, r = 128, l = 104, h = 192, t = 800, s = 44}
 
 -- drawn(plans, o) -> found, at(column, line, plan) = the room there. plans = a drawing, or several one over the other: {text, z = floor height}
 -- o.doors / o.panes = {x0, y0, x1, y1} in cells of the drawing, south-west corner = 0, 0 (closed leaves / panes the body does not pass and the eyes do)   o.floor(i, j, plan) = another floor height
@@ -220,6 +220,23 @@ case("a higher bay on the side, a beam, or a beam with its two posts do not cut 
 	end
 end)
 
+case("under a very high roof, half of the walls is not enough: the beach under a house on piles (gm_lakeview)", function()
+	local function under(ch) return drawn(boxed(wall(40) .. rep(string.rep(ch, 40), 10) .. rep(string.rep("#", 18) .. string.rep(ch, 22)))) end
+	expect((under("r")).count).to.equal(1)
+	expect((under("t")).count).to.equal(0)
+	expect(#(under("t")).openings).to.equal(0)
+	-- a hall as high, with its walls and a way in
+	expect((drawn(boxed(wall(40) .. rep("#" .. string.rep("t", 38) .. "#", 20) .. rep(string.rep("#", 18) .. "llll" .. string.rep("#", 18))))).count).to.equal(1)
+end)
+
+case("a shelf of three boards does not stop the finder (gm_rutland_home)", function()
+	local function boards(row) return boxed(wall(16) .. rep("#" .. string.rep(row, 14) .. "#") .. rep("#" .. string.rep("s", 14) .. "#") .. wall(16)) end
+	local low = boards("9")
+	local high = string.gsub(boards(" "), "[%.#]", " ")
+	local ok, err = pcall(drawn, {{low, z = 0}, {high, z = 48}, {high, z = 108}}, {joins = true, fill = function(_, y) return y == 7 end})
+	expect(ok and "" or err).to.equal("")
+end)
+
 case("a lower corridor that ends in the corner of a higher room is another room", function()
 	expect((drawn(boxed(wall(44) .. rep("#" .. string.rep("r", 24) .. string.rep("h", 18) .. "#", 8) .. rep(string.rep("#", 25) .. string.rep("h", 18) .. "#", 10) .. wall(44)))).count).to.equal(2)
 end)
@@ -374,6 +391,46 @@ case("a long tunnel between two houses is a link, in no building", function()
 	expect(#found.links).to.equal(1)
 	expect(found.links[1]).to.equal(at(6 + 34, 6 + 9))
 	expect(#found.buildings).to.equal(2)
+end)
+
+-- a covered deck 300 over the ground, between two houses, all under one roof 800 high; house = false: the deck alone, against a wall
+local function deck(house)
+	local side = house and "#" .. string.rep("r", 14) or ""
+	local other = house and string.rep("r", 14) .. "#" or ""
+	local w = 40 + #side + #other
+	local up = house and rep(string.rep("#", 15) .. string.rep(" ", 40) .. string.rep("#", 15)) .. rep(side .. string.rep(" ", 40) .. other, 3) .. rep(side .. string.rep("r", 40) .. other, 6) .. rep(side .. string.rep(" ", 40) .. other, 3)
+		.. rep("######ll#######" .. string.rep(" ", 40) .. "######ll#######") .. rep("      ..       " .. string.rep(" ", 40) .. "      ..       ", 2) or wall(40) .. rep(string.rep("r", 40), 6) .. rep("....", 10)
+	local ground, above, blank = {}, {}, rep(string.rep(" ", w + 24), 12)
+
+	-- the ground: 9 cells of open sky, 3 under the high roof all round, solid under what stands over it
+	for line in string.gmatch(boxed(boxed(up)), "[^\n]+") do ground[#ground + 1] = string.rep(".", 9) .. string.gsub(string.sub(line, 10, -10), ".", function(c) return (c == "." or c == " ") and "t" or "#" end) .. string.rep(".", 9) end
+
+	for i = 1, 9 do ground[i], ground[#ground + 1 - i] = string.rep(".", w + 24), string.rep(".", w + 24) end
+	for line in string.gmatch(up, "[^\n]+") do above[#above + 1] = string.rep(" ", 12) .. line .. string.rep(" ", w + 12 - #line) end
+
+	return drawn({{table.concat(ground, "\n"), z = 0}, {blank .. table.concat(above, "\n") .. "\n" .. blank, z = 300}}, {joins = true})
+end
+
+case("the open sides of a covered deck are no windows and no ledges, only the ways off it are openings", function()
+	local found, at = deck(false)
+	expect(found.count).to.equal(1)
+	expect(at(30, 15, 2)).to.equal(1)
+	expect(kinds(found, false)).to.equal("")
+	expect(kinds(found, true)).to.equal("passage")
+end)
+
+case("a room whose front is blown out over a drop keeps its ledge", function()
+	local up = wall(18) .. rep("#rrrrrrrrrrrrrrrr#", 11)
+	local above = string.gsub(boxed(up), "%.", " ")
+	local found = drawn({{(string.gsub(boxed(up), "#", "r")), z = 0}, {above, z = 300}}, {joins = true})
+	expect(string.find(kinds(found, false), "ledge", 1, true) ~= nil).to.beTrue()
+end)
+
+case("two houses joined by a covered deck are one building: a tunnel is a link, an open deck is not", function()
+	local found, at = deck(true)
+	expect(at(12 + 35, 12 + 9, 2) > 0 and at(12 + 35, 12 + 9, 2) ~= at(12 + 5, 12 + 9, 2)).to.beTrue()
+	expect(#found.links).to.equal(0)
+	expect(building(found, at(12 + 5, 12 + 6, 2))).to.equal(building(found, at(12 + 65, 12 + 6, 2)))
 end)
 
 -- ------------------------------------------------------------------------------------------------------------------------------- the contract
