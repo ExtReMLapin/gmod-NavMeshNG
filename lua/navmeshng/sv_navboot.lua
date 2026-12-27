@@ -285,7 +285,7 @@ function NB.Gather(W)
 	if inp.busy then return inp end
 
 	local v = W.verify()
-	inp.action, inp.verdict, inp.reason, inp.ours, inp.gen = v.action, v.verdict, v.reason, v.ours, v.gen
+	inp.action, inp.verdict, inp.reason, inp.ours, inp.gen, inp.parts, inp.sha256 = v.action, v.verdict, v.reason, v.ours, v.gen, v.parts, v.sha256
 	inp.shippedOn = W.cvar("navmeshng_navgen_shipped") ~= 0
 	inp.save = W.cvar("navmeshng_navboot_save") ~= 0
 
@@ -303,6 +303,27 @@ function NB.Gather(W)
 	return inp
 end
 
+-- A mesh of ours that is kept, with ladders of an older version, or of none noted: they alone are made again (sv_navparts.lua), what depends on them is thrown away. Returns changed (the mesh has to be saved again), right (nothing to change: only the version is to be noted)
+local function renewLadders(W, inp)
+	local PT = NavMeshNG.NavParts
+
+	if not (W.ladders and inp.ours and PT.Old("ladders", inp.parts and inp.parts.ladders)) then return false end
+
+	local ok, st = pcall(W.ladders)
+
+	if not ok then line(W, "the ladders could not be made again: " .. tostring(st)) end
+	if not ok or not st then return false end -- nil: navmeshng_navgen_ladders 0
+
+	NB.last.parts.ladders = PT.LIST.ladders.version
+
+	if st.changed == 0 then return false, true end
+
+	line(W, "the ladders of this mesh were placed by an older version: " .. st.changed .. " made again, " .. st.same .. " already right; the mesh itself is kept")
+	PT.Renewed("ladders")
+
+	return true
+end
+
 function NB.Run(W)
 	W = W or NB.RealWorld()
 	NB.kept = nil
@@ -316,7 +337,7 @@ function NB.Run(W)
 
 	NB.ranFor = inp.map
 	-- ours, gen: who made the loaded mesh (NP.MeshOrigin). NavRepair leaves ours alone, the carry takes no ladder of it; NavSliver runs on every mesh, ours too
-	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time(), ours = inp.ours, gen = inp.gen}
+	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time(), ours = inp.ours, gen = inp.gen, parts = table.Copy(inp.parts or {})}
 
 	-- ONE console line at the start: the verdict and the plan (the end of the run has one more, NB.Announce)
 	local what = plan.act == "keep" and "nothing to do" or plan.install and "installing the mesh this addon ships" or "building the mesh" .. (plan.save and ", then saving it to maps/" or " (not saved: navmeshng_navboot_save 0)")
@@ -329,7 +350,19 @@ function NB.Run(W)
 			line(W, "this mesh was made by an older version of the generator (" .. (inp.gen or "not noted") .. ", now " .. now .. ") and is kept. To rebuild it: navmeshng_nav_prepare generate replace, then, once it has ended, navmeshng_nav_save confirm")
 		end
 
-		if W.stairs then W.stairs() end
+		local changed, right = renewLadders(W, inp)
+
+		-- the file is written once the stairs marks are back on the areas, else it would lose them. A generation that began meanwhile saves its own mesh
+		local function marked(ok)
+			if not (changed and ok and inp.save) or W.busy() then return end
+
+			local saved, why = W.save()
+
+			if not saved then line(W, "the new ladders are used but were not saved: " .. tostring(why)) end
+		end
+
+		if W.stairs then W.stairs(marked) end
+		if right and W.note then W.note(inp.sha256, NB.last.parts) end
 
 		if liveAreas(W) > 0 then NavMeshNG.EmitReady("loaded", inp.ours, liveAreas(W)) end
 
@@ -345,7 +378,7 @@ function NB.Run(W)
 				local st = W.readState() or {}
 				st[inp.map] = {installed = inp.shipped.sha, at = os.time()}
 				W.writeState(st)
-				NB.last.ours, NB.last.gen = true, inp.shipped.entry and inp.shipped.entry.gen
+				NB.last.ours, NB.last.gen, NB.last.parts = true, inp.shipped.entry and inp.shipped.entry.gen, {}
 				local done = {areas = inp.shipped.entry and inp.shipped.entry.areas or inp.shipped.areas, seconds = seconds, source = "shipped"}
 
 				if plan.save then
@@ -447,13 +480,23 @@ function NB.RealWorld()
 	end
 
 	-- the areas are listed now: a mesh that replaces this one while the file is read is not touched
-	function W.stairs()
+	-- done(ok): the marks of the file are on the areas
+	function W.stairs(done)
 		local data, areas = file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas()
 
 		overFrames("navmeshng_navboot_stairs", function(yield) return NB.PutStairs(data, areas, yield) end, function(_, why)
 			if why then MsgN("[NavMeshNG] the stairs marks of the mesh could not be put back: " .. why) end
+			if done then done(data ~= nil and why == nil) end
 		end)
 	end
+
+	function W.ladders()
+		local NL = NavMeshNG.Require("NavLadder")
+
+		return NL.Wanted() and NL.Refresh() or nil
+	end
+
+	function W.note(sha, parts) NavMeshNG.NavSave.NoteParts(NavMeshNG.NavSave.RealWorld(), sha, parts) end
 
 	-- the shipped mesh rebuilt in memory from its bytes (the copy into maps/ is the writer's: Lua cannot copy bytes there). Over frames (the rebuild of 11 140 areas is 2.7 s in one call).
 	-- cb(ok, why) at the end.

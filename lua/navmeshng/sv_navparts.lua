@@ -1,0 +1,125 @@
+-- WHAT THIS ADDON COMPUTES AND KEEPS, AND WITH WHICH VERSION (owner, 2026-12-27). One entry per part: its own version, and the parts it is made from (needs). An update of a part makes that part again, and the
+-- parts that depend on it; never the parts it is made from: new ladders do not generate a mesh. No data is converted: what is too old is computed again.
+--
+-- TO ADD SOMETHING THAT IS COMPUTED AND KEPT (a file in data/, a record): add it here, write its version beside the data, refuse the data when PT.Old says so, and give PT.OnRenewed what throws it away.
+-- TO CHANGE HOW A PART IS COMPUTED: raise its version here. Nothing else.
+--
+--   version   goes up when the result of the part changes
+--   oldest    the oldest version still kept (nothing said: the version itself, each change computes it again). For the mesh only, which costs minutes
+--   needs     the parts it is made from: a tree or a Y, never a circle (PT.Check, tested)
+--
+--   PT.Old(name, version, list) -> bool        too old to be kept; nil (no version was noted) is older than all
+--   PT.Dependents(name, list) -> {names}       what is made from it, near or far, each once and after what it is made from
+--   PT.Check(list) -> true | false, why        no circle, no unknown name
+--   PT.OnRenewed(name, fn)                     fn() throws away what is kept of the part; one per part
+--   PT.Renewed(name)                           the part was made again: what depends on it is thrown away, in order
+--
+-- Where each version is noted: mesh and ladders in the record of the save (data/navmeshng_navbackup/*.json: gen, parts.ladders), zones and rooms in the head of their file. The in/out map has no OnRenewed: its file
+-- holds a fingerprint of the areas it was made from, so another mesh is seen by itself.
+
+NavMeshNG = NavMeshNG or {}
+
+local PT = NavMeshNG.NavParts or {}
+NavMeshNG.NavParts = PT
+
+PT.LIST = {
+	-- the areas, their links and marks. ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14, the .ain ground nodes are seeds without him too / the edge cases of the obstacle rule and the ladders of a map that were missed or badly placed / narrow doors, treads of 12 u, the side and the length of a link, edges of nudged cells, the toy room of a 3D skybox left out on more maps = 15, the narrow / steep pass baked into the mesh = 16, the floor of the moving pieces one walks on = 17
+	-- Every server that updates pays one generation per map for a new "oldest": raise it to the version only for a real fix of the areas.
+	-- The floors that only a ladder reaches are found from the ladders: ladders that lead to a new floor need a new mesh too.
+	mesh = {version = 17, oldest = 17, needs = {}},
+	-- the nav ladders put on the finished mesh. 1 = never noted; 2 = the side and the place read on the model of the ladder, player clips seen as walls
+	ladders = {version = 2, needs = {"mesh"}},
+	-- the in/out map
+	zones = {version = 5, needs = {"mesh"}},
+	-- rooms, openings, buildings
+	rooms = {version = 3, needs = {"mesh", "ladders"}},
+}
+
+PT.drops = PT.drops or {}
+
+function PT.Old(name, version, list)
+	local part = (list or PT.LIST)[name]
+
+	return (tonumber(version) or 0) < (part.oldest or part.version)
+end
+
+function PT.Check(list)
+	list = list or PT.LIST
+	local state, trail = {}, {}
+
+	local function visit(name)
+		if state[name] == "done" then return true end
+
+		trail[#trail + 1] = name
+
+		if state[name] then return false, "a circle: " .. table.concat(trail, " > ") end
+		if not list[name] then return false, "not in the list: " .. table.concat(trail, " > ") end
+
+		state[name] = "open"
+
+		for _, need in ipairs(list[name].needs) do
+			local ok, why = visit(need)
+
+			if not ok then return false, why end
+		end
+
+		state[name] = "done"
+		trail[#trail] = nil
+
+		return true
+	end
+
+	for _, name in ipairs(table.GetKeys(list)) do
+		local ok, why = visit(name)
+
+		if not ok then return false, why end
+	end
+
+	return true
+end
+
+function PT.Dependents(name, list)
+	list = list or PT.LIST
+	local seen, out = {}, {}
+
+	-- is it made from the part, near or far; what it is made from goes in first
+	local function visit(at)
+		if seen[at] ~= nil then return seen[at] end
+
+		seen[at] = false
+
+		for _, need in ipairs(list[at].needs) do
+			if visit(need) or need == name then seen[at] = true end
+		end
+
+		if seen[at] then out[#out + 1] = at end
+
+		return seen[at]
+	end
+
+	local names = table.GetKeys(list)
+	table.sort(names)
+
+	for _, at in ipairs(names) do visit(at) end
+
+	return out
+end
+
+function PT.OnRenewed(name, fn)
+	PT.drops[name] = fn
+end
+
+function PT.Renewed(name)
+	for _, at in ipairs(PT.Dependents(name)) do
+		local ok, err = true, nil
+
+		if PT.drops[at] then ok, err = pcall(PT.drops[at]) end
+		if not ok then NavMeshNG.ReportHookError("[NavMeshNG] what was kept of " .. at .. " could not be thrown away: " .. tostring(err) .. "\n") end
+	end
+end
+
+hook.Add("NavMeshNG_MeshReady", "navmeshng_navparts", function(info)
+	if info and info.source == "generated" then PT.Renewed("mesh") end
+end)
+
+return PT

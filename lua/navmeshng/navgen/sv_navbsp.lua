@@ -12,6 +12,7 @@
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
+--   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
 --   NavMeshNG.NavBsp.ModelBrushes(read, {models}) / MapBrushes({models})                     the solid brushes of brush entities, as planes (sv_navwalkway.lua)
 --   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
 
@@ -415,6 +416,88 @@ function NB.ModelBrushes(read, opt)
 	return out
 end
 
+-- The static props whose model name holds opt.find: {{model, x, y, z, pitch, yaw, roll}, ...}, or nil and why. They are no entities, and one that is not solid stops no trace: only the file has them.
+-- GAME_LUMP 35: a count, then {id, flags, version, offset in the file, length}; "sprp" holds the names (128 bytes each), the leafs (2 bytes each), then the props, whose first 26 bytes are the same in every version
+function NB.StaticProps(read, opt)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local ofs, len = i32(header, 35 * 16 + 9), i32(header, 35 * 16 + 13)
+	local list = {}
+
+	if len < 4 then return list end
+
+	local cut = "the static props could not be read (or decompressed)"
+	local dir = read(ofs, len)
+
+	if not dir or #dir < len then return nil, cut end
+
+	local s = ""
+
+	for k = 0, i32(dir, 1) - 1 do
+		local o = k * 16 + 5
+
+		if o + 15 <= #dir and i32(dir, o) == 1936749168 and i32(dir, o + 12) > 0 then
+			local at, size = i32(dir, o + 8), i32(dir, o + 12)
+
+			-- a compressed one: the length is that of the plain data, its own header has the length in the file
+			if band(u16(dir, o + 4), 1) ~= 0 then
+				local h = read(at, 17)
+
+				if not h or #h < 17 then return nil, cut end
+
+				size = 17 + u32(h, 9)
+			end
+
+			s = read(at, size)
+
+			if not s or #s < size then return nil, cut end
+
+			s = NB.Lzma(s)
+		end
+	end
+
+	if s == "" then return list end
+	if not s or #s < 4 then return nil, cut end
+
+	local names, o = i32(s, 1), 5
+	local wanted = {}
+
+	if #s < 4 + names * 128 + 4 then return nil, cut end
+
+	for k = 0, names - 1 do
+		local name = string.lower(string.match(sub(s, o + k * 128, o + k * 128 + 127), "^[^%z]*"))
+
+		if string.find(name, opt.find, 1, true) then wanted[k] = name end
+	end
+
+	o = o + names * 128
+	o = o + 4 + i32(s, o) * 2
+
+	if #s < o + 3 then return nil, cut end
+
+	local count = i32(s, o)
+	o = o + 4
+
+	local size = count > 0 and floor((#s - o + 1) / count) or 0
+
+	if count > 0 and size < 26 then return nil, cut end
+
+	for k = 0, count - 1 do
+		local p = o + k * size
+		local name = wanted[u16(s, p + 24)]
+
+		if name then
+			list[#list + 1] = {model = name, x = f32(s, p), y = f32(s, p + 4), z = f32(s, p + 8), pitch = f32(s, p + 12), yaw = f32(s, p + 16), roll = f32(s, p + 20)}
+		end
+
+		if opt.yield and k % 2048 == 0 then opt.yield() end
+	end
+
+	return list
+end
+
 -- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)
 local function withMap(fn, opt)
 	local f = file.Open("maps/" .. game.GetMap() .. ".bsp", "rb", "GAME")
@@ -434,6 +517,10 @@ end
 
 function NB.MapLadders(opt)
 	return withMap(NB.LadderBoxes, opt)
+end
+
+function NB.MapLadderProps(opt)
+	return withMap(NB.StaticProps, {find = "ladder", yield = opt and opt.yield})
 end
 
 function NB.MapBrushes(opt)

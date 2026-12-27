@@ -8,7 +8,7 @@
 --           NavMeshNG_OpeningChanged(opening)   its pane or its door has gone during the game, or a map cleanup has given it back: the record is already changed
 --   NavMeshNG.Rooms.Rebuild(done) -> started   .Progress() -> 0..1 | nil     for other addons (API.md)
 --   NavMeshNG.RoomsServer.Start({force, sync, done}) / Drop() / Busy()
--- S.RULE goes up when a rule of the scan, of the finder or of the records changes: the files made with another one are computed again.
+-- S.RULE, the version of the rooms in sv_navparts.lua, goes up when a rule of the scan, of the finder or of the records changes: the files made with another one are computed again.
 -- The clients get nothing, but a super admin who draws the rooms (cl_rooms.lua) gets the file, and again each time it changes.
 -- Rooms computed while a pane or a door of the map is gone are used but not written, and computed again after the map cleanup that gives it back.
 -- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Areas, S.Read, S.Write, S.Forget, S.Send, S.Progress, S.Later, S.Panes.
@@ -21,7 +21,7 @@ local S = NavMeshNG.RoomsServer or {}
 NavMeshNG.RoomsServer = S
 
 S.DIR = "navmeshng_rooms"
-S.RULE = 3
+S.RULE = NavMeshNG.NavParts.LIST.rooms.version
 S.CHUNK = 30000 -- bytes of a data message: a net message stays under 64 KB
 S.SETTLE = 3 -- seconds after a map cleanup before the level is read: until then some of its entities are not in place
 S.watchers = S.watchers or {} -- [player] = true while he draws the rooms
@@ -332,10 +332,17 @@ function S.Progress(j, done, total, finished, ok)
 	end
 end
 
+local function pathOf(level)
+	return S.DIR .. "/" .. string.gsub(string.lower(level), "[^a-z0-9_%-]", "_") .. ".dat"
+end
+
+-- the mesh or its ladders were made again: the file goes at once, a map change before the rooms are computed does not read the old ones
+NavMeshNG.NavParts.OnRenewed("rooms", function() S.Forget(pathOf(game.GetMap())) end)
+
 local function work(j, yield)
 	local RM = NavMeshNG.RoomMap
 	local level, size = game.GetMap(), S.MapSize() % 4294967296
-	local path = S.DIR .. "/" .. string.gsub(string.lower(level), "[^a-z0-9_%-]", "_") .. ".dat"
+	local path = pathOf(level)
 
 	local function publish(map, bytes, source, damaged)
 		NavMeshNG.Rooms.Set(map, source, level)

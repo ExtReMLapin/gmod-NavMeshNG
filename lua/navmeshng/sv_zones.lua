@@ -5,7 +5,7 @@
 --
 --   hooks   NavMeshNG_ZonesStarted({map, areas})   NavMeshNG_ZonesFinished(ok, why)   NavMeshNG_ZonesReady({map, boxes, source = "computed" | "loaded"})
 --   NavMeshNG.ZonesServer.Start({force, sync}) / Drop() / Busy()     NavMeshNG.Zones.IsIndoor / Lookup (sh_zonemap.lua)
--- S.RULE goes up when the rule of a point changes: the files made with another one are computed again.
+-- S.RULE, the version of the zones in sv_navparts.lua, goes up when the rule of a point changes: the files made with another one are computed again.
 -- Test seams: S.Areas, S.Trace, S.Read, S.Write, S.Send, S.Progress.
 
 NavMeshNG = NavMeshNG or {}
@@ -17,7 +17,7 @@ NavMeshNG.ZonesServer = S
 
 S.DIR = "navmeshng_zones"
 S.MAX_POINTS = 250000
-S.RULE = 5
+S.RULE = NavMeshNG.NavParts.LIST.zones.version
 S.CHUNK = 30000 -- bytes of a data message: a net message stays under 64 KB
 
 local ID = "navmeshng_zones"

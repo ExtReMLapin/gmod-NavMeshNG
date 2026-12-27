@@ -21,6 +21,7 @@
 --   NS.Run(W, plan, ctx) -> result | nil, reason, info     the write, in this order: backup, verify the backup, manifest, Save, read back
 --   NS.PlanRestore(W, name) -> plan | nil, reason
 --   NS.List(W) -> {entries}                    newest first
+--   NS.NoteParts(W, sha, parts) -> n           the versions of the ladders... in the records of the saves of these bytes
 --   NS.Command(ply, kind, args, W) -> lines    "save" | "backups" | "restore" (tests pass a made-up world)
 
 NavMeshNG = NavMeshNG or {}
@@ -129,6 +130,7 @@ function NS.RealWorld()
 	function W.sha256(s) return util.SHA256(s) end
 	function W.mapHash() return NavMeshNG.NavSnap and (NavMeshNG.NavSnap.MapHash({map = game.GetMap()})) or nil end -- the identity of the map (kept for the session)
 	function W.meshOrigin() if NavMeshNG.NavPrep then return NavMeshNG.NavPrep.MeshOrigin() end end -- who made the mesh in memory, the version of our generator
+	function W.meshParts() if NavMeshNG.NavPrep then return NavMeshNG.NavPrep.MeshParts() end end -- the versions of its ladders...
 	function W.json(t) return util.TableToJSON(t, true) end
 	function W.unjson(s) return util.JSONToTable(s) end
 	function W.save() navmesh.Save() end
@@ -350,6 +352,7 @@ function NS.Run(W, plan, ctx)
 
 	-- who made it, asked while the file it was loaded from is still there: only a mesh of our generator is ours at the next starts (NavSnap.SavedHashes)
 	if W.meshOrigin then manifest.source, manifest.gen = W.meshOrigin() end
+	if W.meshParts then manifest.parts = W.meshParts() end
 
 	-- 4. the write
 	local ok, err = pcall(W.save)
@@ -403,6 +406,28 @@ function NS.List(W)
 	end)
 
 	return entries
+end
+
+-- the record of a save: did our generator make that mesh (the first release noted no source)
+function NS.MadeByUs(m)
+	return m.source == "generator" or m.source == nil and m.by == "navboot" and not m.restoredFrom
+end
+
+-- the versions of parts (sv_navparts.lua) written into the records of the saves of these bytes, when our generator made them: what was looked at and needed no change is not looked at again. Returns the records written
+function NS.NoteParts(W, sha, parts)
+	local n = 0
+
+	for _, e in ipairs(NS.List(W)) do
+		local m = e.manifest
+
+		if istable(m.saved) and m.saved.sha256 == sha and NS.MadeByUs(m) then
+			m.parts = table.Merge(istable(m.parts) and m.parts or {}, parts)
+			W.write(NS.ManifestFile(e.name), W.json(m))
+			n = n + 1
+		end
+	end
+
+	return n
 end
 
 function NS.BackupsReport(entries)

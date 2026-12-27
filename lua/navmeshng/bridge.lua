@@ -173,6 +173,13 @@ function B.LadderEnds()
 	return nil
 end
 
+-- somebody reads them
+function B.WantsLandings()
+	local ladder = module("Ladder")
+
+	return ladder ~= nil and ladder.landing ~= nil
+end
+
 function B.LadderLanding(id, pos)
 	local ladder = module("Ladder")
 

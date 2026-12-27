@@ -1128,9 +1128,26 @@ function NP.MeshOrigin()
 
 	if source == "shipped" then source = "generator" end
 	if source ~= "generator" then return source end
-	if replaced and replaced.source == "generator" or NavMeshNG.Bridge.Fallback().builtFor == game.GetMap() then return source, NP.GEN_VERSION end
+	if NP.BuiltNow() then return source, NP.GEN_VERSION end
 
 	return source, made and made.gen
+end
+
+-- the mesh in memory was generated since the map's start (not read from a file)
+function NP.BuiltNow()
+	return replaced and replaced.source == "generator" or NavMeshNG.Bridge.Fallback().builtFor == game.GetMap()
+end
+
+-- the versions of what was put on the mesh in memory after its areas (sv_navparts.lua): {ladders = n}, noted with each save; nil when our generator did not make it
+function NP.MeshParts()
+	if NP.MeshOrigin() ~= "generator" then return nil end
+	if NP.BuiltNow() then return {ladders = NavMeshNG.Require("NavLadder").Wanted() and NavMeshNG.NavParts.LIST.ladders.version or nil} end
+
+	local made = NavMeshNG.NavBoot and NavMeshNG.NavBoot.last
+
+	if not made or made.map ~= game.GetMap() then made = NavMeshNG.NavSnap.Verify() end
+
+	return table.Copy(made.parts or {})
 end
 
 -- O3: the progress bar of the clients (cl_navprogress.lua): the asker when he is a superadmin or the listen host, else every superadmin; at most every NPG.SEND_INTERVAL
@@ -1627,10 +1644,9 @@ end
 -- (it is then built and written again): another .bsp, another generator version, other options, a file cut short or edited. Never maps/.
 
 NP.CACHE_FORMAT = 2 -- 2 (NAVSPEED4): the corners keep the engine's float (nine digits, not one decimal), the climb links and the time of the build are in the file
-NP.GEN_VERSION = 17 -- raise it when the generator's output changes (ng6 lift/riser = 2, O3 = 3, NM-16 edge rows / merge / touch links = 4, NAVREVIEW1-c stair flights marked = 5, step sweep = 6, CROUCH areas = 7, NAVWATER1 deep water not sampled = 8, NAVSOTA1 R2 largest-first cover = 9, NAVSKY1 the 3D skybox left out = 10, NAVWADE1 navmeshng_navgen_water ON by default = 11, NAV-CROUCHGATE headroom 2 = 12, the floor only a ladder reaches = 13, locked doors / brush entities / panes / fixed props are walls without the soldier addon too = 14, the .ain ground nodes are seeds without him too / the edge cases of the obstacle rule and the ladders of a map that were missed or badly placed / narrow doors, treads of 12 u, the side and the length of a link, edges of nudged cells, the toy room of a 3D skybox left out on more maps = 15, the narrow / steep pass baked into the mesh = 16, the floor of the moving pieces one walks on = 17)
--- The oldest version whose SAVED meshes are kept at map start: a mesh of ours of a lower version, or with none noted, is built again once (NavSnap.Judge, "ours_old"). Every server that updates pays one generation
--- per map, so raise it to GEN_VERSION only when the change is worth that (a fix), not at each change of the output.
-NP.GEN_OLDEST = 17
+NP.GEN_VERSION = NavMeshNG.NavParts.LIST.mesh.version -- the versions and their history: sv_navparts.lua
+-- The oldest version whose SAVED meshes are kept at map start: a mesh of ours of a lower version, or with none noted, is built again once (NavSnap.Judge, "ours_old").
+NP.GEN_OLDEST = NavMeshNG.NavParts.LIST.mesh.oldest
 
 NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 

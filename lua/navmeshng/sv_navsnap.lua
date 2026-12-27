@@ -303,7 +303,7 @@ function NS.Judge(inp)
 	if e and e.sha256 == r.sha256 then
 		-- the shipped mesh built again on this server can be byte for byte the shipped one
 		local made = inp.savedMade and inp.savedMade[r.sha256]
-		r.ours, r.gen = true, math.max(e.gen, made and made.gen or 0)
+		r.ours, r.gen, r.parts = true, math.max(e.gen, made and made.gen or 0), made and made.parts
 
 		if not inp.mapHash then
 			return done("stale_map", "regenerate", "the mesh is the one shipped for " .. map .. " but the map's hash could not be computed: it is not trusted")
@@ -326,7 +326,7 @@ function NS.Judge(inp)
 		if s == r.sha256 then
 			local maps = inp.savedMaps and inp.savedMaps[s]
 			local made = inp.savedMade and inp.savedMade[s]
-			r.ours, r.gen = made ~= nil, made and made.gen
+			r.ours, r.gen, r.parts = made ~= nil, made and made.gen, made and made.parts
 
 			-- the map was updated since the save. A save with no map hash (an older version of this addon) and a map that cannot be hashed now are trusted: else the mesh would be built at each load
 			if maps and #maps > 0 and inp.mapHash and not table.HasValue(maps, inp.mapHash) then
@@ -376,12 +376,16 @@ function NS.SavedHashes(map, W)
 				maps[s][#maps[s] + 1] = m.mapHash
 			end
 
-			if m.source == "generator" or m.source == nil and m.by == "navboot" and not m.restoredFrom then
-				made[s] = made[s] or {}
+			if NSV.MadeByUs(m) then
+				made[s] = made[s] or {parts = {}}
 				-- the same bytes can be saved by two versions: the newest counts, else they would be built again at each start
 				local gen = tonumber(m.gen)
 
 				if gen then made[s].gen = math.max(made[s].gen or gen, gen) end
+
+				for name, v in pairs(istable(m.parts) and m.parts or {}) do
+					if isnumber(v) then made[s].parts[name] = math.max(made[s].parts[name] or v, v) end
+				end
 			end
 		end
 	end
