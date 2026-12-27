@@ -181,4 +181,4 @@ end)
 | `glass` | nil, `breakable` or `solid` |
 | `entity` | the `MapCreationID` of the door or the pane; `Entity(opening)` gives the entity |
 
-Doors count as closed when the rooms are cut, whatever they are doing in the game. What the detection gets wrong is in the [README](README.md#rooms-openings-and-buildings).
+Doors count as closed when the rooms are cut, whatever they are doing in the game. What the detection gets wrong is in [DETAILS.md](DETAILS.md#rooms-openings-and-buildings).

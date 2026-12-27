@@ -10,6 +10,7 @@
 		".superpowers/*",
 		"*__pycache__*",
 		"docs/*",
+		"images/*",
 		"tests/*",
 		"tools/*",
 		"*.md",
