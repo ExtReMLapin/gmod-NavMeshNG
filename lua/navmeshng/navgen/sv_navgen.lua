@@ -59,10 +59,10 @@ NG.DEFAULTS = {
 local D = NG.DEFAULTS
 local OFFSET = 32768
 
--- NM-11 (opt.crouch of NG.Sample, navmeshng_navgen_crouch): the top of the CROUCHED body, u over the floor. The soldier's own crouch hull is 36 u (sv_navflags.lua F.HULL) and walks under a
--- 50 u roof; the body is tested from the step height up to here, so a ceiling at 45 u or more is passed with 9 u to spare. The engine's own rule is the same idea (nav_node.cpp
+-- NM-11 (opt.crouch of NG.Sample, navmeshng_navgen_crouch): the top of the CROUCHED body, u over the floor. The soldier's own crouch hull is 36 u (sv_navflags.lua F.HULL), a player's too; the body is
+-- tested from the step height up to here, so with the headroom of 2 u a ceiling at 43 u or more is passed. It was 45: the air ducts of 44 u were shut (owner, 2026-12-27, gm_k9). The engine's own rule is the same idea (nav_node.cpp
 -- CheckCrouch: a 55 u box fits, the 71 u one does not), but its 13 areas on gm_construct have ceilings of 45 to 62 u over the floor (measured, tools/crouch_probe_job.lua).
-NG.CROUCH_HEIGHT = 45
+NG.CROUCH_HEIGHT = 41
 NG.CROUCH_SNAP_DOWN = 4 -- NAV-CROUCHGATE: how far a corner of a CROUCH area is pulled down to a floor under it (u), NG.ToNavMesh
 local floor, abs = math.floor, math.abs
 local band, bor = bit.band, bit.bor
@@ -242,9 +242,45 @@ local function bend(bent, a, b, d)
 	bent[b] = bor(bent[b] or 0, BIT[OPP[d]])
 end
 
+-- a cell the crouched body was put in: a CROUCH cell unless there is room to stand
+local function markLow(W, G, c)
+	local x, y = NG.CellXY(G, c)
+
+	if W.fits(x, y, G.zv[c]) then return end
+
+	-- its kind says where the body is: a rectangle takes one kind only, so its cells share their offset and the area lies where the body goes (NG.NudgeShift), not in the wall beside the duct
+	local ox, oy = G.ox[c], G.oy[c]
+	G.cr[c], G.noMerge[c] = (ox or oy) and (ox or 0) .. "/" .. (oy or 0) or true, true
+	G.crouchCells = G.crouchCells + 1
+end
+
+-- the crouched body beside the centre of the cell ahead (moves = {cell * 8 + direction}), only where no cell beside that one leads on; new cells wait in G for the flood
+local function goLow(W, G, step, moves, later, tick)
+	for i = 1, #moves do
+		if tick and i % 64 == 0 then tick(0, G.count) end
+
+		local c, d = floor(moves[i] / 8), moves[i] % 8
+		local nx, ny, z = G.ix[c] + DX[d], G.iy[c] + DY[d], G.zv[c]
+		local sx, sy = d > 2 and 1 or 0, d > 2 and 0 or 1
+
+		if band(bor(G.dirs[c], G.bent[c] or 0), BIT[d]) == 0 and not find(G, nx, ny, z) and not find(G, nx + sx, ny + sy, z) and not find(G, nx - sx, ny - sy, z) then
+			local x, y = NG.CellXY(G, c)
+			local nc, held = tryNudge(G.low, G, c, d, x, y, z, nx, ny, step)
+
+			if nc then
+				markLow(W, G, nc)
+				G.dirs[c] = bor(G.dirs[c], BIT[d])
+				G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+			elseif held then
+				later[#later + 1] = c * 8 + d
+			end
+		end
+	end
+end
+
 -- the moves of `later` ({cell * 8 + direction}) around a corner; new cells wait in G for the flood
 local function goAround(W, G, step, later, tick)
-	local cell = G.cell
+	local cell, low = G.cell, G.nudge and G.low
 
 	for i = 1, #later do
 		if tick and i % 64 == 0 then tick(0, G.count) end
@@ -259,9 +295,15 @@ local function goAround(W, G, step, later, tick)
 
 			if nc == nil then
 				nc = tryNudge(W, G, c, d, x, y, z, nx, ny, step, true)
+
+				if nc == nil and low then
+					nc = tryNudge(low, G, c, d, x, y, z, nx, ny, step, true)
+					if nc then markLow(W, G, nc) end
+				end
 			else
 				local wx, wy = NG.CellXY(G, nc)
-				if abs(G.zv[nc] - z) > step or not bentSweep(W, x, y, z, wx, wy, G.zv[nc], step) then nc = nil end
+				local body = low and (G.cr[c] or G.cr[nc]) and low or W
+				if abs(G.zv[nc] - z) > step or not bentSweep(body, x, y, z, wx, wy, G.zv[nc], step) then nc = nil end
 			end
 
 			if nc then bend(G.bent, c, nc, d) end
@@ -324,6 +366,7 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 	local rise = G.rise or step
 	local ox, oy, nudge = G.ox, G.oy, G.nudge
 	local lowOn, cr = G.crouchOn, G.cr -- NM-11: a cell the standing body does not fit in but the crouched one does (G.cr[cell] = true)
+	local low, tight = nudge and G.low, {} -- the world of the crouched body, and the moves it may do beside the cell centre
 
 	while head <= G.count do
 		if cap and G.count > cap then
@@ -399,6 +442,10 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 							end
 						end
 					end
+
+					-- the crouched body beside the centre: an air duct 40 u wide leaves it a window of 14 u
+					-- (tried when all the rest is walked, goLow: where a cell centre fits, a second row along the wall is of no use)
+					if nc == nil and low then tight[#tight + 1] = head * 8 + d end
 				else
 					local nmoved = false
 
@@ -437,6 +484,12 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 
 		if tick and head % 128 == 0 then
 			tick(head, G.count)
+		end
+
+		if head > G.count and #tight > 0 then
+			local moves = tight
+			tight = {}
+			goLow(W, G, step, moves, later, tick)
 		end
 
 		if head > G.count and #later > 0 then
@@ -553,6 +606,7 @@ function NG.Sample(W, seeds, opt)
 
 	if opt and opt.crouch and W.fitsLow and W.sweepLow then
 		G.crouchOn, G.noMerge = true, G.noMerge or {}
+		G.low = setmetatable({fits = W.fitsLow, sweep = W.sweepLow}, {__index = W})
 	end
 
 	-- O3: the rise of one stair move (opt.rise; by default one step for every 13 u of cell: the fine grid is unchanged)

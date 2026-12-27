@@ -163,6 +163,113 @@ return ({
 			end
 		},
 		{
+			-- the owner, 2026-12-27, gm_k9: the air ducts are 44 u high and 40 u wide, a player goes through them crouched (36 u) and jumps in them; the mesh asked for 45 u, and for a cell centre in the 14 u
+			-- where the body fits
+			name = "an air duct of 44 u is crossed crouched; so is one 40 u wide that no cell centre falls in, long or as thin as a wall, along x and along y",
+			func = function()
+				local G = NG.Sample(world(crawl(44)), {{13, 65, 0}}, {crouch = true})
+				expect(cellAt(G, 455, 65)).to.exist()
+				expect(G.cr[cellAt(G, 260, 65)]).to.beTrue()
+
+				for _, deep in ipairs({130, 24}) do
+					for _, turned in ipairs({false, true}) do
+						-- a wall from x = 200 with a hole from y = 42 to 82: a body centre fits from 55 to 69, the grid has 52 and 78
+						local walls = turned and ring(0, 0, 130, 520) or ring(0, 0, 520, 130)
+
+						for _, b in ipairs({{200, 0, 200 + deep, 42, -500, 200}, {200, 82, 200 + deep, 130, -500, 200}, {200, 42, 200 + deep, 82, 44, 200}}) do
+							walls[#walls + 1] = turned and {b[2], b[1], b[4], b[3], b[5], b[6]} or b
+						end
+
+						local D = NG.Sample(world(walls), {turned and {52, 26, 0} or {26, 52, 0}}, {crouch = true, nudge = true, cell = 26})
+						local far, low = turned and cellAt(D, 52, 468) or cellAt(D, 468, 52), 0
+
+						for c = 1, D.count do
+							local x, y = NG.CellXY(D, c)
+							local along = turned and y or x
+							if D.cr[c] then low = low + 1 end
+							expect(D.cr[c] ~= nil).to.equal(along > 200 - HALF and along < 200 + deep + HALF)
+						end
+
+						expect(low > 0).to.beTrue()
+						expect(far).to.exist()
+
+						-- one can walk there and back in the links
+						local R = NG.Rectangles(D)
+						local L = NG.Links(D, R)
+						local seen, queue, h = {[R.id[1]] = true}, {R.id[1]}, 1
+
+						while h <= #queue do
+							for b in pairs(L.adj[queue[h]]) do
+								if not seen[b] then seen[b] = true queue[#queue + 1] = b end
+							end
+
+							h = h + 1
+						end
+
+						expect(seen[R.id[far]]).to.beTrue()
+					end
+				end
+			end
+		},
+		{
+			name = "gm_construct: the secret room (the doll, the table, the couch) is joined to the terrain, both ways, by the hole of 48 u in its wall, crouched, and its ladder",
+			func = function()
+				if game.GetMap() ~= "gm_construct" then return end
+
+				local NP, W, far = NavMeshNG.NavPrep, NG.TraceWorld(), 20000
+				local ladders = {}
+
+				for _, l in ipairs((NavMeshNG.Require("NavLadder").Find(W))) do
+					if math.abs(l.bottom[1] + 2950) < 200 and math.abs(l.bottom[2] + 1125) < 325 then ladders[#ladders + 1] = l end
+				end
+
+				expect(#ladders).to.equal(1)
+
+				-- this corner of the map only
+				local plan = NP.PlanMesh(W, {spawns = {}, nodes = {}, seeds = {{-2840, -900, 20}}, ladders = ladders, exclude = {{-far, -far, -far, -3140, far, far}, {-2780, -far, -far, far, far, far},
+					{-3140, -far, -far, -2780, -1420, far}, {-3140, -850, -far, -2780, far, far}}}, {cell = 13, decomp = "best", links = true, edgeReach = true, nudge = true, stepSweep = true, crouch = true,
+					edgeRows = true, mergeFlat = true, touchLinks = true, shiftHold = true, relink = true, ledge = true, dropSlivers = true, pruneHops = 2, memMB = 2000})
+				expect(plan).to.exist()
+
+				local G, L = plan.G, plan.L
+
+				local function areaAt(x, y, z)
+					local best, dist
+
+					for c = 1, G.count do
+						local cx, cy = NG.CellXY(G, c)
+						local d = (cx - x) ^ 2 + (cy - y) ^ 2 + (G.zv[c] - z) ^ 2
+						if plan.keep[plan.R.id[c]] and (not dist or d < dist) then best, dist = plan.R.id[c], d end
+					end
+
+					expect(dist < 400).to.beTrue()
+
+					return best
+				end
+
+				local function reached(a, b)
+					local seen, queue, h = {[a] = true}, {a}, 1
+
+					while h <= #queue do
+						for _, links in ipairs({L.adj[queue[h]] or {}, L.ladder[queue[h]] or {}}) do
+							for n in pairs(links) do
+								if not seen[n] then seen[n] = true queue[#queue + 1] = n end
+							end
+						end
+
+						h = h + 1
+					end
+
+					return seen[b] == true
+				end
+
+				local room, hole, out = areaAt(-2940, -1200, -96), areaAt(-2920, -1036, -16), areaAt(-2920, -950, -22)
+				expect(reached(out, hole)).to.beTrue()
+				expect(reached(hole, room)).to.beTrue()
+				expect(reached(room, out)).to.beTrue()
+			end
+		},
+		{
 			name = "opt.crouch with a world that has no W.fitsLow does nothing (the unit worlds of the other tests, a seam of an older tool)",
 			func = function()
 				local W = world(crawl(55))

@@ -509,7 +509,7 @@ local function kindsOf(G)
 		if cr and cr[c] then k = 1 end
 		if nm and nm[c] then k = k + 2 end
 
-		kind[c] = k
+		kind[c] = cr and cr[c] and cr[c] ~= true and cr[c] or k -- a crouch cell with the body off its centre: with those of the same offset only
 	end
 
 	return kind

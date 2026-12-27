@@ -59,7 +59,7 @@ return ({
 			func = function()
 				if not onConstruct() then return end
 
-				local exact, wide = NG.TraceWorld({headroom = 0}), NG.TraceWorld()
+				local exact, wide = NG.TraceWorld({headroom = 0, crouchHeight = 45}), NG.TraceWorld({crouchHeight = 45}) -- the crouched body of that time
 				local z = exact.floor(-2938, -962, -13)
 
 				expect(z).to.exist()
