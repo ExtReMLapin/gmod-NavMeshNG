@@ -4,6 +4,9 @@
 
 A navmesh generator for Garry's Mod, 100 % Lua. A map with no navmesh gets one by itself, so NextBots and bots can find their way, and the known bugs of the engine's generator are avoided. It also tells other addons what is indoors, and where the buildings and their rooms are.
 
+
+A better way to solve this problem would be a native multithreaded generator but we can't really expect people to install a bin module.
+
 ![The navmesh of gm_construct](images/navmesh.jpg)
 
 ## Features
