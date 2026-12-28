@@ -409,7 +409,7 @@ return ({
 			name = "the ladders have a version of their own: theirs moved, not the one of the mesh (its areas did not change, no map is generated again for this)",
 			func = function()
 				expect(NavMeshNG.NavParts.LIST.ladders.version >= 2).to.beTrue()
-				expect(NP.GEN_OLDEST).to.equal(17)
+				expect(NP.GEN_OLDEST).to.equal(19) -- 19 for the areas (the ducts, the invisible floor), not for the ladders
 			end
 		}
 	}
