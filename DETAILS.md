@@ -116,10 +116,10 @@ navmeshng_navshow 1
 | Convar | Default | |
 |---|---|---|
 | `navmeshng_navshow` | 0 | the switch (cheat convar; on a dedicated server set it from the server console) |
-| `navmeshng_navshow_radius` | 2500 | only areas this close are drawn, in units: one distance, the same up and down as sideways |
-| `navmeshng_navshow_max_draw` | 1500 | most areas drawn at once, nearest first (links: three times this) |
+| `navmeshng_navshow_radius` | 2500 | the blocks of the map (512 to 2048 u) this close are drawn, in units: one distance, the same up and down as sideways |
+| `navmeshng_navshow_max_draw` | 1500 | most areas drawn at once, the nearest blocks first |
 | `navmeshng_navshow_lift` | 4 | the drawing floats this high above the floor |
-| `navmeshng_navshow_fast` | 1 | batch the drawing into a few meshes (about 20 times lighter) |
+| `navmeshng_navshow_fast` | 1 | each block is written once into the graphics card (many times lighter) |
 
 `navmeshng_navshow_refresh` (server console or an admin) sends the mesh again after a generation or a repair. With the switch at 0 nothing runs: no hook, no timer.
 

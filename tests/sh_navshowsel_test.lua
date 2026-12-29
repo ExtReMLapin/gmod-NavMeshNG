@@ -1,13 +1,9 @@
 -- The pure choice of what the navmesh viewer draws (lua/navmeshng/sh_navshowsel.lua; the client file cl_navshow.lua calls it). GLuaTest format, server realm, no screen.
 -- Ported from the choice of the old comparison view (one mesh now, no before/after), with the lessons the owner paid for on a 13 700-area mesh:
---   a. when the cap is hit the links NEAR the player are the ones kept (not the first ones of the list)
---   b. ONE distance for everything (navmeshng_navshow_radius, owner 2026-12-14: no separate height setting): a cube box of half-side radius is tested first (three comparisons, no multiplication), then the
---      squared distance with the real vertical, so an area 350 u above is out with a radius of 300 and in with 2500, and the order of the nearest is the true distance
---   c. the 2D grid chooses exactly what the brute force chooses (random meshes, random eyes, radii, caps)
---   d. the work of a selection on a mesh of about 13 700 areas: the grid READS (counted) less than half of what the brute force reads
+--   a. to d. the mesh is cut into blocks (Blocks, Grow, Near): every area within the ONE distance (three axes, owner 2026-12-14) is in a block that is drawn, the nearest blocks first, up to the cap; the choice reads
+--      blocks, never areas (until 2026-12-29 the areas were sorted again twice a second: 105 ms on 63 000 of them, a stutter)
 --   e. a link is drawn between the closest edges of two areas, never from the centre and never inside an area (LinkEnds)
 --   f. the quantised coordinate of the net message (Q / Unq)
---   Sel.Select(S, Lk, cfg, eye) -> {codes, n, cut, links, nl, linksCut, used, visited}; cfg = {radius, maxDraw, noGrid}
 
 local Sel
 
@@ -61,24 +57,6 @@ local function gridMesh(nx, ny, zs)
 	end
 
 	return S, L
-end
-
-local function set(list)
-	local t = {}
-
-	for _, c in ipairs(list) do t[c] = true end
-
-	return t
-end
-
-local function sameList(a, b)
-	if #a ~= #b then return false end
-
-	for k = 1, #a do
-		if a[k] ~= b[k] then return false end
-	end
-
-	return true
 end
 
 return ({
@@ -174,165 +152,121 @@ return ({
 			end
 		},
 		{
-			name = "a. the cap is hit: the links kept are the nearest to the player, not the first of the list",
-			func = function()
-				local S, Lk = gridMesh(40, 40, {0})
-				local cfg = {radius = 3000, maxDraw = 100}
-				local eye = Vector(20 * CELL, 20 * CELL, 0)
-				local res = Sel.Select(S, Lk, cfg, eye)
-				expect(res.nl).to.equal(300) -- 3 x the cap
-				local picked = set(res.links)
-				local far, near = -1, math.huge
-
-				for k = 1, Lk.n do
-					local i = Lk.i[k]
-					local dx, dy = S.cx[i] - eye.x, S.cy[i] - eye.y
-					local d2 = dx * dx + dy * dy
-
-					if d2 <= 3000 * 3000 then
-						if picked[k] then
-							far = math.max(far, d2)
-						else
-							near = math.min(near, d2)
-						end
-					end
-				end
-
-				expect(far <= near).to.beTrue()
-
-				-- and the link of the area under the player's feet is there
-				local under = (20 * 40 + 20) + 1
-				local found = false
-
-				for k = 1, Lk.n do
-					if Lk.i[k] == under and picked[k] then found = true end
-				end
-
-				expect(found).to.beTrue()
-			end
-		},
-		{
-			name = "b. one radius for the three axes: an area 350 u above is out with a radius of 300 and in with 2500; the order is the real distance (the vertical counts in full)",
-			func = function()
-				local S, L = newSide(), newLinks()
-				local P = addZone(S, 0, 0, 0)
-				local H = addZone(S, 200, 0, 0) -- 200 u aside, same floor
-				local U2 = addZone(S, 0, 0, 250) -- the floor above, 250 u over his head
-				local U = addZone(S, 0, 0, 350)
-				local eye = Vector(0, 0, 0)
-
-				local function drawn(cfg)
-					local t = {}
-					local res = Sel.Select(S, L, cfg, eye)
-
-					for k = 1, res.n do t[res.codes[k]] = true end
-
-					return t
-				end
-
-				local near = drawn({radius = 300, maxDraw = 50})
-				expect(near[P] and near[H] and near[U2]).to.beTrue()
-				expect(near[U]).to.beNil() -- 350 > 300: outside the box, whatever the horizontal distance
-
-				local wide = drawn({radius = 2500, maxDraw = 50})
-				expect(wide[U]).to.beTrue()
-
-				-- the order: with a cap of 2 the area 200 u aside is kept before the one 250 u above (real distances: the vertical is not damped)
-				local two = Sel.Select(S, L, {radius = 2500, maxDraw = 2}, eye)
-				expect(two.codes[1]).to.equal(P)
-				expect(two.codes[2]).to.equal(H)
-			end
-		},
-		{
-			name = "b2. the test is the exact sphere inside the box: a corner of the box is out; links follow the same rule on the start area",
-			func = function()
-				local S, L = newSide(), newLinks()
-				local IN = addZone(S, 800, 0, 400) -- 640 000 + 160 000 = 800 000 <= 1 000 000
-				local CORNER = addZone(S, 800, 0, 700) -- inside the box (|dz| 700 <= 1000) but 640 000 + 490 000 > 1 000 000
-				addLink(L, IN, CORNER)
-				addLink(L, CORNER, IN)
-				local res = Sel.Select(S, L, {radius = 1000, maxDraw = 50}, Vector(0, 0, 0))
-				expect(res.n).to.equal(1)
-				expect(res.codes[1]).to.equal(IN)
-				expect(res.nl).to.equal(1)
-				expect(res.links[1]).to.equal(1) -- the link that starts at IN, not the one that starts at CORNER
-			end
-		},
-		{
-			name = "c. the 2D grid chooses exactly what the brute force chooses (random meshes, eyes, radii, caps)",
+			name = "a. every area within the radius is in a block that is drawn, and no block is there that the radius does not touch (random meshes, eyes, radii); a link is in the block of the area it starts from",
 			func = function()
 				math.randomseed(20261214)
-				local usedGrid = 0
+				local left = 0
 
 				for _ = 1, 6 do
 					local S, L = newSide(), newLinks()
 
-					for _ = 1, 700 do
-						addZone(S, math.random(-9000, 9000), math.random(-9000, 9000), math.random(0, 3) * 280 + math.random(-20, 20))
-					end
-
-					for _ = 1, 1500 do
-						addLink(L, math.random(1, 700), math.random(1, 700))
-					end
+					for _ = 1, 700 do addZone(S, math.random(-9000, 9000), math.random(-9000, 9000), math.random(0, 3) * 280 + math.random(-20, 20)) end
+					for _ = 1, 1500 do addLink(L, math.random(1, 700), math.random(1, 700)) end
 
 					for _ = 1, 8 do
-						local cfg = {radius = math.random(500, 7000), maxDraw = math.random(20, 900)}
+						local cfg = {radius = math.random(500, 7000), maxDraw = 20000}
 						local eye = Vector(math.random(-9000, 9000), math.random(-9000, 9000), math.random(-100, 900))
-						local grid = Sel.Select(S, L, cfg, eye)
-						cfg.noGrid = true
-						local brute = Sel.Select(S, L, cfg, eye)
-						expect(brute.used).to.equal("brute")
-						expect(sameList(grid.codes, brute.codes)).to.beTrue()
-						expect(sameList(grid.links, brute.links)).to.beTrue()
-						expect(grid.cut).to.equal(brute.cut)
-						expect(grid.nl).to.equal(brute.nl)
+						local T = Sel.Blocks(Sel.SizeFor(cfg.radius))
+						expect(Sel.Grow(T, S, L, 1e6)).to.beTrue()
+						local near = Sel.Near(T, eye, cfg)
+						local areas, links = {}, {}
 
-						if grid.used == "grid" then usedGrid = usedGrid + 1 end
+						for k = 1, near.n do
+							for _, i in ipairs(near[k].areas) do expect(areas[i]).to.beNil() areas[i] = true end
+							for _, l in ipairs(near[k].links) do expect(links[l]).to.beNil() links[l] = true end
+						end
+
+						for i = 1, S.n do
+							local d = Vector(S.cx[i], S.cy[i], S.cz[i]):Distance(eye)
+							if d <= cfg.radius then expect(areas[i]).to.beTrue() else left = left + (areas[i] and 0 or 1) end
+							if d > cfg.radius + T.size * 1.8 + 100 then expect(areas[i]).to.beNil() end -- the diagonal of a cube, and an area that sticks out of it
+						end
+
+						for l = 1, L.n do expect(links[l]).to.equal(areas[L.i[l]]) end
+
+						expect(near.areas).to.equal(table.Count(areas))
+						expect(near.links).to.equal(table.Count(links))
+						expect(near.cut).to.beFalse()
 					end
 				end
 
-				expect(usedGrid > 0).to.beTrue()
+				expect(left > 1000).to.beTrue() -- the radius does leave areas out
 			end
 		},
 		{
-			name = "c2. a mesh that grows while it arrives (the net messages): the grid follows, an area added later is found, a new mesh replaces the old one",
+			name = "b. the cap: no more areas than it, whole blocks, the nearest ones; the block under the player's feet is always there",
+			func = function()
+				local S, L = gridMesh(60, 60, {0})
+				local T = Sel.Blocks(512)
+				Sel.Grow(T, S, L, 1e6)
+				local eye = Vector(30 * CELL, 30 * CELL, 0)
+				local near = Sel.Near(T, eye, {radius = 3000, maxDraw = 500})
+				expect(near.cut).to.beTrue()
+				expect(near.areas <= 500 and near.areas > 400).to.beTrue()
+				local far, picked = 0, {}
+
+				for k = 1, near.n do
+					picked[near[k]] = true
+					expect(near[k].d2 >= far).to.beTrue()
+					far = near[k].d2
+				end
+
+				for _, b in ipairs(T.list) do
+					if not picked[b] then expect(Sel.Dist2(b, eye.x, eye.y, eye.z) >= far).to.beTrue() end
+				end
+
+				local one = Sel.Near(T, eye, {radius = 3000, maxDraw = 1})
+				expect(one.n).to.equal(1)
+				expect(one[1].d2).to.equal(0)
+			end
+		},
+		{
+			name = "b2. one radius for the three axes: the floor 1500 u above is out with a radius of 600 and in with 2500",
 			func = function()
 				local S, L = newSide(), newLinks()
+				addZone(S, 0, 0, 0)
+				addZone(S, 0, 0, 1500)
 
-				for k = 1, 50 do addZone(S, k * 100, 0, 0) end
-
-				local cfg = {radius = 2500, maxDraw = 500}
-				local eye = Vector(0, 0, 0)
-				expect(Sel.Select(S, L, cfg, eye).n).to.equal(25)
-				addZone(S, 50, 0, 0)
-				expect(Sel.Select(S, L, cfg, eye).n).to.equal(26)
-				S = newSide() -- a new mesh (the client's reset replaces the tables)
-				addZone(S, 10, 0, 0)
-				expect(Sel.Select(S, L, cfg, eye).n).to.equal(1)
+				for _, c in ipairs({{600, 1}, {2500, 2}}) do
+					local T = Sel.Blocks(Sel.SizeFor(c[1]))
+					Sel.Grow(T, S, L, 100)
+					expect(Sel.Near(T, Vector(0, 0, 0), {radius = c[1], maxDraw = 50}).areas).to.equal(c[2])
+				end
 			end
 		},
 		{
-			name = "d. the grid reads less than half of what the brute force reads on a mesh of 13 700 areas (times printed)",
+			name = "c. a mesh that grows while it arrives: a little at each call, a link waits for its two areas, nothing is put twice, and once all is in a call says so",
 			func = function()
-				local S, L = gridMesh(83, 83, {0, 300})
-				local eye = Vector(41 * CELL, 41 * CELL, 10)
-				local base = {radius = 2500, maxDraw = 1500}
+				local S, L = newSide(), newLinks()
+				local T = Sel.Blocks(512)
+				addZone(S, 0, 0, 0)
+				addLink(L, 1, 2)
+				expect(Sel.Grow(T, S, L, 100)).to.beTrue()
+				expect(T.nA .. " " .. T.nL).to.equal("1 0")
+				expect(Sel.Grow(T, S, L, 100)).to.beFalse()
+				for k = 1, 50 do addZone(S, k * 100, 0, 0) end
+				expect(Sel.Grow(T, S, L, 20)).to.beTrue()
+				expect(T.nA .. " " .. T.nL).to.equal("21 0")
+				expect(Sel.Grow(T, S, L, 100)).to.beTrue()
+				expect(T.nA .. " " .. T.nL).to.equal("51 1")
+				expect(Sel.Grow(T, S, L, 100)).to.beFalse()
+				local near = Sel.Near(T, Vector(0, 0, 0), {radius = 20000, maxDraw = 500})
+				expect(near.areas .. " " .. near.links).to.equal("51 1")
+			end
+		},
+		{
+			name = "d. 60 000 areas and 240 000 links: choosing the blocks sorts a few hundred of them (times printed)",
+			func = function()
+				local S, L = gridMesh(173, 173, {0, 300})
+				local T = Sel.Blocks(Sel.SizeFor(14649))
 				local t0 = SysTime()
-				local gridRes = Sel.Select(S, L, base, eye) -- the first call builds the grid
-				local first = (SysTime() - t0) * 1000
+				Sel.Grow(T, S, L, 1e7)
+				local grow = (SysTime() - t0) * 1000
 				t0 = SysTime()
-				gridRes = Sel.Select(S, L, base, eye)
-				local gridMs = (SysTime() - t0) * 1000
-				base.noGrid = true
-				t0 = SysTime()
-				local bruteRes = Sel.Select(S, L, base, eye)
-				local bruteMs = (SysTime() - t0) * 1000
-				print(string.format("NAVSHOWSEL timing: %d areas, first selection %.1f ms, grid %.2f ms, brute force %.2f ms; read %s against %s", S.n, first, gridMs, bruteMs, tostring(gridRes.visited), tostring(bruteRes.visited)))
-				expect(gridRes.used).to.equal("grid")
-				expect(bruteRes.used).to.equal("brute")
-				expect(bruteRes.visited).to.equal(S.n + L.n)
-				expect(gridRes.visited * 2 < bruteRes.visited).to.beTrue()
-				expect(gridRes.n).to.equal(bruteRes.n)
+				local near = Sel.Near(T, Vector(86 * CELL, 86 * CELL, 10), {radius = 14649, maxDraw = 15985})
+				print(string.format("NAVSHOWSEL timing: %d areas, %d links in %d blocks: %.1f ms once, then %.3f ms a choice (%d blocks)", S.n, L.n, #T.list, grow, (SysTime() - t0) * 1000, near.n))
+				expect(#T.list < 400).to.beTrue()
+				expect(near.areas > 14000 and near.areas <= 15985).to.beTrue()
 			end
 		}
 	}

@@ -624,10 +624,76 @@ return ({
 				end
 
 				C.frame(WAVE, false, false)
-				expect(#C.quads).to.equal(26) -- the 25 squares whose middle is within 2450 u, and the lone one
+				expect(#C.quads).to.equal(snap.n) -- the blocks within 2450 u reach the end of the row
+
+				C.convars.navmeshng_navshow_radius.value = "900"
+				C.now = C.now + 1
+				C.frame(WAVE, false, false)
+				local far = 0
+				for _, q in ipairs(C.quads) do far = math.max(far, q.x) end
+				expect(far >= 900 and far < 900 + 2 * 512).to.beTrue() -- and no further than the block at the edge of the distance
 				C.convars.navmeshng_navshow.value = "0"
 				C.frame(WAVE, false, false)
 				expect(C.count(WAVE)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "l2. the viewer, a player who stands still: each block is written once, then a frame only draws; walking writes the new blocks only; another height of the drawing writes none again",
+			func = function()
+				useMesh(row(60))
+				local msgs = record(function()
+					local t
+					local real = NavMeshNG.SafeTimer
+					NavMeshNG.SafeTimer = function(_, _, reps, fn) t = {reps = reps, fn = fn} end
+					local ok, why = NavMeshNG.NavShow.Send(player1())
+					NavMeshNG.SafeTimer = real
+
+					if not ok then error(why) end
+
+					for _ = 1, t.reps do t.fn() end
+				end)
+
+				local C = newClient({convars = {navmeshng_navshow = 1, navmeshng_navshow_radius = 1000, navmeshng_navshow_max_draw = 1500, navmeshng_navshow_lift = 4, navmeshng_navshow_fast = 1}})
+				local built, drawn, open, lift = 0, 0, false, 0
+				C.env.Mesh = function() return {IsValid = function() return true end, Destroy = function() end, Draw = function() drawn = drawn + 1 end} end
+				C.env.mesh = {Begin = function() expect(open).to.beFalse() open = true built = built + 1 end, End = function() open = false end, Position = function() end, Color = function() end, AdvanceVertex = function() end}
+				C.env.cam = {PushModelMatrix = function(m) lift = m:GetTranslation().z end, PopModelMatrix = function() end}
+				C.env.EyeVector = function() return Vector(1, 0, 0) end
+				C.eye = Vector(50, 50, 0)
+				C.deliver(msgs)
+
+				local function frames(n)
+					built = 0
+
+					for _ = 1, n do
+						C.now = C.now + 0.1
+						drawn = 0
+						C.frame(WAVE, false, false)
+					end
+
+					return built
+				end
+
+				local V = C.env.NavMeshNG.NavShowView
+				local first = frames(30)
+				expect(first > 0 and drawn > 0).to.beTrue()
+				expect(V.fastFailed).to.beFalse()
+				expect(lift).to.equal(4)
+				local real, chosen = C.env.NavMeshNG.NavShowSel.Near, 0
+				C.env.NavMeshNG.NavShowSel.Near = function(...) chosen = chosen + 1 return real(...) end
+				expect(frames(50)).to.equal(0)
+				expect(chosen).to.equal(0)
+				expect(drawn > 0).to.beTrue()
+
+				C.convars.navmeshng_navshow_lift.value = "20"
+				expect(frames(10)).to.equal(0)
+				expect(lift).to.equal(20)
+
+				C.eye = Vector(1100, 50, 0)
+				local walked = frames(20)
+				expect(walked > 0 and walked < first).to.beTrue()
+				expect(chosen).to.equal(1)
 				noErrors(C)
 			end
 		},

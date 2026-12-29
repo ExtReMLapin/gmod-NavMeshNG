@@ -187,6 +187,7 @@ local ROOF = Color(0, 255, 255)
 local ORIGIN, NOANGLE = Vector(0, 0, 0), Angle(0, 0, 0)
 local lineFrom, lineTo = Vector(0, 0, 0), Vector(0, 0, 0)
 local nextSelect, here = 0, nil
+local from, shown = Vector(0, 0, 0), nil -- where the boxes were chosen, with which settings: standing still, they are not chosen again
 
 local function draw3d(_, skybox, skybox3d)
 	if skybox or skybox3d then return end
@@ -196,10 +197,15 @@ local function draw3d(_, skybox, skybox3d)
 	if not IsValid(ply) or not V.MayDraw(ply) then return end
 
 	if not V.selected or RealTime() >= nextSelect then
-		V.selected, nextSelect = V.Select(ply:GetPos()), RealTime() + 0.25
+		local pos, now = ply:GetPos(), range:GetString() .. showIn:GetString() .. "/" .. showOut:GetString()
+		nextSelect = RealTime() + 0.25
 
-		local i = V.BoxAt(ply:GetPos())
-		here = i and bounds and bounds[i]
+		if not V.selected or now ~= shown or pos:DistToSqr(from) > 256 then
+			V.selected, from, shown = V.Select(pos), pos, now
+
+			local i = V.BoxAt(pos)
+			here = i and bounds and bounds[i]
+		end
 	end
 
 	local showFaces, showEdges = faces:GetBool(), edges:GetBool()

@@ -2,8 +2,8 @@
 -- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, a link is a yellow line
 -- from the border of an area toward the facing edge of its neighbour (a two-way link is one full line, a one-way link one part pointing the way; two areas that touch get a small tick on their
 -- shared edge). The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
--- Only what is within navmeshng_navshow_radius of the player is drawn, at most navmeshng_navshow_max_draw areas (the nearest), the same distance up and down as sideways (one setting), so the frame
--- time stays flat on a big mesh; the selection is redone five times a second, not every frame. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
+-- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
+-- chosen again only when the player has moved: standing still costs nothing but the drawing. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
 -- Ported from the 3D view of the old comparison window (one mesh: no before / after, no delta, no legend).
 
 NavMeshNG = NavMeshNG or {}
@@ -20,20 +20,39 @@ local FILL = Color(60, 230, 90, 38)
 local YELLOW = Color(255, 215, 60)
 local LINK_LIFT = 0.5 -- the line of a link lies half a unit over the plane of the areas: clear of the faint fill, and not floating
 
+local MOVED = 64 -- u: the blocks are chosen again when the player is this far from where they were
+local ROWS = 500 -- areas and links put in their blocks at a time, until BUDGET is spent
+local BUDGET = 0.002 -- s a frame: to put what arrives in its blocks, and as much to write the blocks, at least one
+local AGAIN = 1 -- s: a block that still receives areas or links is not written again sooner
+
 V.S = nil -- the areas: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz (flat arrays)
 V.L = nil -- the links: n, i, j
 V.info = nil -- the begin message: counts, and whether the mesh was cut
 V.drawn = {areas = 0, links = 0, cut = false}
 
-local sel = {codes = {}, n = 0, links = {}, nl = 0, at = -1, from = Vector(1e9, 1e9, 1e9)}
 local hooked = false
-V.sel = sel
+local blocks, near, from, cfg, cfgAt = nil, nil, Vector(1e9, 1e9, 1e9), nil, -1
+
+-- the meshes of a block, given back to the graphics card
+local function free(b)
+	for _, m in ipairs(b.meshes or {}) do
+		if m:IsValid() then m:Destroy() end
+	end
+
+	b.meshes, b.rows = nil, nil
+end
+
+local function freeAll()
+	for _, b in ipairs(blocks and blocks.list or {}) do free(b) end
+
+	blocks, near = nil, nil
+end
 
 local function resetData()
+	freeAll()
 	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}}
 	V.L = {n = 0, i = {}, j = {}}
 	V.info = nil
-	sel.n, sel.nl, sel.at = 0, 0, -1
 end
 
 resetData()
@@ -44,7 +63,7 @@ CreateClientConVar("navmeshng_view_radius", "2500", true, false, "my navmesh vie
 CreateClientConVar("navmeshng_view_max_draw", "1500", true, false, "my navmesh view: most areas drawn at once, the nearest first", 50, 20000)
 CreateClientConVar("navmeshng_view_lift", "4", true, false, "my navmesh view: how many units above the floor the drawing floats", 0, 30)
 
--- the settings: read at each selection (five times a second), clamped. Mine while my box is ticked, else the server's (replicated convars)
+-- the settings: read four times a second, clamped. Mine while my box is ticked, else the server's (replicated convars)
 local function num(name, default)
 	local c = GetConVar(name)
 
@@ -70,7 +89,7 @@ end
 -- Drawing
 
 local p1, p2, p3, p4 = Vector(), Vector(), Vector(), Vector()
-local a, b = Vector(), Vector()
+local a, b2 = Vector(), Vector() -- the two ends of a link
 
 local function setP(v, x, y, z)
 	v.x, v.y, v.z = x, y, z
@@ -86,64 +105,14 @@ end
 local function linkEnds(S, i, j, lift)
 	local ax, ay, az, bx, by, bz = Sel.LinkEnds(S, i, j, lift + LINK_LIFT)
 	setP(a, ax, ay, az)
-	setP(b, bx, by, bz)
+	setP(b2, bx, by, bz)
 end
 
--- The batch (navmeshng_navshow_fast 1): the thousands of render.DrawLine / DrawQuad calls of a frame (4 lines an area, a line a link, a quad a fill: 13 ms a frame for 1500 areas and 4500 links)
--- are written ONCE into a few IMeshes when the selection changes (five times a second at most, and not at all while the player stands still), then a frame is a handful of Draw calls. The look is
--- the same: the same lines and quads at the same heights and colours. Anything that goes wrong in the mesh code falls back to the immediate drawing for good (printed once).
+-- One mesh of the graphics card for each block and kind (navmeshng_navshow_fast 1), written once: thousands of render.DrawLine calls a frame become one Draw. The height of the drawing is in the matrix of the
+-- frame, not in the meshes. Anything that goes wrong in the mesh code falls back to the immediate drawing for good (printed once).
 local VC = CreateMaterial("navmeshng_navshow_vc", "UnlitGeneric", {["$basetexture"] = "color/white", ["$vertexcolor"] = 1, ["$vertexalpha"] = 1, ["$translucent"] = 1, ["$nocull"] = 1})
 local MAXV = 24000 -- vertices of one IMesh (the engine's own limit is 32767)
-local fills, lines = {type = MATERIAL_QUADS, per = 4, meshes = {}, used = 0}, {type = MATERIAL_LINES, per = 2, meshes = {}, used = 0}
-local batchSig = nil
-V.batch = {fills = fills, lines = lines}
 V.fastFailed = false
-
--- An IMesh keeps the size of its FIRST build: mesh.Begin on it again with more vertices makes the engine fail to lock its buffer ("CVertexBuffer::Lock failed", an engine error that froze the
--- game). So every rebuild destroys the old meshes and creates new ones.
-local function wFree(w)
-	for k, m in pairs(w.meshes) do
-		if m.IsValid and m:IsValid() then m:Destroy() end
-
-		w.meshes[k] = nil
-	end
-
-	w.used = 0
-end
-
-local function wStart(w, total)
-	wFree(w)
-	w.total, w.i, w.left, w.open = total, 0, 0, false
-end
-
-local function wPrim(w)
-	if w.left == 0 then
-		if w.open then mesh.End() w.open = false end
-
-		local k = math.min(w.total - w.i, math.floor(MAXV / w.per))
-		w.used = w.used + 1
-		local m = w.meshes[w.used]
-
-		if not m then
-			m = Mesh()
-			w.meshes[w.used] = m
-		end
-
-		mesh.Begin(m, w.type, k)
-		w.open = true
-		w.left = k
-	end
-
-	w.left = w.left - 1
-	w.i = w.i + 1
-end
-
-local function wEnd(w)
-	if w.open then
-		mesh.End()
-		w.open = false
-	end
-end
 
 local function vertex(v, c)
 	mesh.Position(v)
@@ -151,130 +120,162 @@ local function vertex(v, c)
 	mesh.AdvanceVertex()
 end
 
-local function destroyBatch()
-	for _, w in ipairs({fills, lines}) do
-		wFree(w)
-		w.total = 0
-	end
+-- `count` primitives of `per` vertices in as many meshes as it takes: put(k) writes number k. An IMesh keeps the size of its FIRST build (more vertices later make the engine fail to lock its buffer, which froze the
+-- game): a block that changes gets new ones
+local function writeMeshes(b, kind, per, count, put)
+	local most = math.floor(MAXV / per)
 
-	batchSig = nil
+	for first = 1, count, most do
+		local last = math.min(first + most - 1, count)
+		local m = Mesh()
+		b.meshes[#b.meshes + 1] = m
+		mesh.Begin(m, kind, last - first + 1)
+
+		for k = first, last do put(k) end
+
+		mesh.End()
+	end
 end
 
-V.DestroyBatch = destroyBatch
+local function writeBlock(b)
+	local S, L = V.S, V.L
+	free(b)
+	b.meshes, b.rows, b.writtenAt = {}, #b.areas + #b.links, RealTime()
 
--- what the batch holds does not depend on the ORDER of the selection: two sums over the indices tell "the same set" (and the lift, which changes the look)
-local function signature(cfg)
-	local s1, s2 = 0, 0
-
-	for k = 1, sel.n do
-		local c = sel.codes[k]
-		s1 = s1 + c
-		s2 = (s2 + (c % 100003) * (c % 100003)) % 4294967296
-	end
-
-	for k = 1, sel.nl do
-		local c = sel.links[k]
-		s1 = s1 + c * 3
-		s2 = (s2 + (c % 100003) * (c % 100003) * 7) % 4294967296
-	end
-
-	return s1 .. ":" .. s2 .. ":" .. sel.n .. ":" .. sel.nl .. ":" .. cfg.lift
-end
-
-local function rebuild(cfg)
-	local S, L, lift = V.S, V.L, cfg.lift
-
-	-- one mesh is open at a time: every fill first, then every line
-	wStart(fills, sel.n)
-	wStart(lines, sel.n * 4 + sel.nl)
-
-	for k = 1, sel.n do
-		corners(S, sel.codes[k], lift)
-		wPrim(fills)
+	writeMeshes(b, MATERIAL_QUADS, 4, #b.areas, function(k)
+		corners(S, b.areas[k], 0)
 		vertex(p1, FILL) vertex(p2, FILL) vertex(p3, FILL) vertex(p4, FILL)
-	end
+	end)
 
-	wEnd(fills)
+	b.fills = #b.meshes
 
-	for k = 1, sel.n do
-		corners(S, sel.codes[k], lift)
-		wPrim(lines) vertex(p1, GREEN) vertex(p2, GREEN)
-		wPrim(lines) vertex(p2, GREEN) vertex(p3, GREEN)
-		wPrim(lines) vertex(p3, GREEN) vertex(p4, GREEN)
-		wPrim(lines) vertex(p4, GREEN) vertex(p1, GREEN)
-	end
+	writeMeshes(b, MATERIAL_LINES, 2, #b.areas * 4, function(k)
+		local side = k % 4
+		if side == 1 then corners(S, b.areas[(k + 3) / 4], 0) end
+		vertex(side == 1 and p1 or side == 2 and p2 or side == 3 and p3 or p4, GREEN)
+		vertex(side == 1 and p2 or side == 2 and p3 or side == 3 and p4 or p1, GREEN)
+	end)
 
-	for k = 1, sel.nl do
-		local idx = sel.links[k]
-		linkEnds(S, L.i[idx], L.j[idx], lift)
-		wPrim(lines) vertex(a, YELLOW) vertex(b, YELLOW)
-	end
-
-	wEnd(lines)
+	writeMeshes(b, MATERIAL_LINES, 2, #b.links, function(k)
+		local l = b.links[k]
+		linkEnds(S, L.i[l], L.j[l], 0)
+		vertex(a, YELLOW) vertex(b2, YELLOW)
+	end)
 end
 
-local function drawBatch(cfg)
-	local sig = signature(cfg)
+-- the near blocks that are not written yet, or that got more since, the nearest first
+local function writeSome()
+	local t0, now = SysTime(), RealTime()
 
-	if sig ~= batchSig then
-		local ok, err = pcall(rebuild, cfg)
+	for k = 1, near.n do
+		local b = near[k]
 
-		if not ok then
-			pcall(mesh.End)
-			V.fastFailed = true
-			print("[navmeshng] navshow batch failed, drawing line by line: " .. tostring(err))
+		if not b.rows or b.rows ~= #b.areas + #b.links and now - b.writtenAt > AGAIN then
+			writeBlock(b)
 
-			return false
+			if SysTime() - t0 > BUDGET then return end
 		end
-
-		batchSig = sig
 	end
-
-	render.SetMaterial(VC)
-
-	for k = 1, fills.used do fills.meshes[k]:Draw() end
-
-	for k = 1, lines.used do lines.meshes[k]:Draw() end
-
-	return true
 end
 
-local function drawImmediate(cfg)
+-- is the whole block behind the camera? (the corner of its box that is furthest ahead)
+local function behind(b, eye, f)
+	return ((f.x > 0 and b.x1 or b.x0) - eye.x) * f.x + ((f.y > 0 and b.y1 or b.y0) - eye.y) * f.y + ((f.z > 0 and b.z1 or b.z0) - eye.z) * f.z < 0
+end
+
+local lifted = Matrix()
+
+local function drawBlocks()
+	writeSome()
+
+	local eye, ahead = EyePos(), EyeVector()
+	lifted:SetTranslation(Vector(0, 0, cfg.lift))
+	render.SetMaterial(VC)
+	cam.PushModelMatrix(lifted)
+
+	-- every fill first, then every line
+	for pass = 1, 2 do
+		for k = 1, near.n do
+			local b = near[k]
+
+			if b.meshes and not behind(b, eye, ahead) then
+				for q = pass == 1 and 1 or b.fills + 1, pass == 1 and b.fills or #b.meshes do b.meshes[q]:Draw() end
+			end
+		end
+	end
+
+	cam.PopModelMatrix()
+end
+
+local function drawImmediate()
 	local S, L, lift = V.S, V.L, cfg.lift
 
 	render.SetColorMaterial()
 	render.CullMode(MATERIAL_CULLMODE_NONE)
 
-	for k = 1, sel.n do
-		corners(S, sel.codes[k], lift)
-		render.DrawQuad(p1, p2, p3, p4, FILL)
+	for k = 1, near.n do
+		for _, i in ipairs(near[k].areas) do
+			corners(S, i, lift)
+			render.DrawQuad(p1, p2, p3, p4, FILL)
+		end
 	end
 
 	render.CullMode(MATERIAL_CULLMODE_CCW)
 
-	for k = 1, sel.n do
-		corners(S, sel.codes[k], lift)
-		render.DrawLine(p1, p2, GREEN, false)
-		render.DrawLine(p2, p3, GREEN, false)
-		render.DrawLine(p3, p4, GREEN, false)
-		render.DrawLine(p4, p1, GREEN, false)
-	end
+	for k = 1, near.n do
+		for _, i in ipairs(near[k].areas) do
+			corners(S, i, lift)
+			render.DrawLine(p1, p2, GREEN, false)
+			render.DrawLine(p2, p3, GREEN, false)
+			render.DrawLine(p3, p4, GREEN, false)
+			render.DrawLine(p4, p1, GREEN, false)
+		end
 
-	for k = 1, sel.nl do
-		local idx = sel.links[k]
-		linkEnds(S, L.i[idx], L.j[idx], lift)
-		render.DrawLine(a, b, YELLOW, false)
+		for _, l in ipairs(near[k].links) do
+			linkEnds(S, L.i[l], L.j[l], lift)
+			render.DrawLine(a, b2, YELLOW, false)
+		end
 	end
 end
 
-function V.Select(eye, cfg)
-	local res = Sel.Select(V.S, V.L, cfg, eye)
+-- which blocks are drawn: chosen again only when the player has moved, a setting has changed or more of the mesh has arrived
+local function choose(eye)
+	local now = RealTime()
+	local changed = false
 
-	sel.codes, sel.n = res.codes, res.n
-	sel.links, sel.nl = res.links, res.nl
-	V.drawn.cut = res.cut or res.linksCut
-	V.drawn.areas = res.n
-	V.drawn.links = res.nl
+	if not cfg or now - cfgAt > 0.25 or now < cfgAt then
+		local new = V.Cfg()
+		changed = not cfg or new.radius ~= cfg.radius or new.maxDraw ~= cfg.maxDraw
+		cfg, cfgAt = new, now
+	end
+
+	local size = Sel.SizeFor(cfg.radius)
+
+	if not blocks or blocks.size ~= size then
+		freeAll()
+		blocks = Sel.Blocks(size)
+	end
+
+	if blocks.nA < V.S.n or blocks.nL < V.L.n then
+		local t0 = SysTime()
+
+		while Sel.Grow(blocks, V.S, V.L, ROWS) do
+			changed = true
+			if SysTime() - t0 > BUDGET then break end
+		end
+	end
+
+	if near and not changed and eye:DistToSqr(from) <= MOVED * MOVED then return end
+
+	near, from = Sel.Near(blocks, eye, cfg), Vector(eye.x, eye.y, eye.z)
+	V.drawn.areas, V.drawn.links, V.drawn.cut = near.areas, near.links, near.cut
+
+	-- the memory of what is far behind; one more block of distance, so that a step back and forth writes nothing again
+	local far = (cfg.radius + size) ^ 2
+
+	for _, b in ipairs(blocks.list) do
+		if b.meshes and b.d2 > far then free(b) end
+	end
 end
 
 local function onDraw(_, skybox)
@@ -292,20 +293,23 @@ local function onDraw(_, skybox)
 
 	if not IsValid(ply) then return end
 
-	local now = RealTime()
-	local eye = ply:GetPos()
-	local cfg = V.Cfg()
+	choose(ply:GetPos())
 
-	-- the selection is redone five times a second, or at once when the player moved a lot
-	if now - sel.at > 0.2 and (sel.at < 0 or eye:DistToSqr(sel.from) > 16 * 16 or now - sel.at > 0.5) then
-		sel.at = now
-		sel.from = eye
-		V.Select(eye, cfg)
+	if cfg.fast and not V.fastFailed then
+		local ok, err = pcall(drawBlocks)
+
+		if ok then return end
+
+		pcall(mesh.End)
+		pcall(cam.PopModelMatrix)
+		freeAll()
+		V.fastFailed = true
+		print("[navmeshng] navshow: the meshes failed, drawing line by line: " .. tostring(err))
+
+		return
 	end
 
-	if cfg.fast and not V.fastFailed and drawBatch(cfg) then return end
-
-	drawImmediate(cfg)
+	drawImmediate()
 end
 
 -- the hook exists only while the switch is on and a mesh has arrived
@@ -315,11 +319,10 @@ local function refreshHook()
 	if want and not hooked then
 		NavMeshNG.Fault.Hook("PostDrawTranslucentRenderables", HOOK, onDraw)
 		hooked = true
-		sel.at = -1
 	elseif not want and hooked then
 		hook.Remove("PostDrawTranslucentRenderables", HOOK)
 		hooked = false
-		destroyBatch()
+		freeAll()
 	end
 end
 
