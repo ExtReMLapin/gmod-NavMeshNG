@@ -1,7 +1,7 @@
 -- Map preparation on a REAL map with no navmesh (N-2, N-3; lua/navmeshng/sv_navprep.lua), run with gmod-mcp lua_job on d1_trainstation_02 (any HL2 campaign map
 -- with a node graph and no .nav works), realm server. 1) the report says what the map has (the node-graph mesh the addon built); 2) `navmeshng_nav_prepare` is refused
--- to a player who is not superadmin; 3) `navmeshng_nav_prepare generate save` on an emptied map builds a mesh with the generator IN MEMORY over several frames (the
--- runner is busy meanwhile and reports progress), writes data/navmeshng_nav/<map>.json and NEVER maps/<map>.nav; 4) the file decodes to the same areas and links;
+-- to a player who is not superadmin; 3) `navmeshng_nav_prepare generate` on an emptied map builds a mesh with the generator IN MEMORY over several frames (the
+-- runner is busy meanwhile and reports progress), and NEVER writes maps/<map>.nav; 4) the pieces of the generated mesh, as the report gives them;
 -- 5) N-3: the generator with the node graph IGNORED (a map with neither .nav nor .ain) makes a mesh a soldier walks 20 m or more across; 6) a cap too small refuses the
 -- map with a reason and builds nothing. The map's own fallback mesh is rebuilt at the end. Errors on the first failed check.
 
@@ -18,8 +18,6 @@ end
 local NF, NP = NavMeshNG.NavFallback, NavMeshNG.NavPrep
 local out = {map = game.GetMap()}
 local spawned = {}
-local savePath = NP.SavePath(game.GetMap())
-local oldPath = savePath:gsub("%.json$", "_old.json")
 local cmd = concommand.GetTable()["navmeshng_nav_prepare"]
 local origOpen = file.Open
 local sliceTop = NP.SLICE
@@ -32,8 +30,6 @@ local function cleanup()
 		end
 	end
 
-	file.Delete(savePath)
-	file.Delete(oldPath)
 end
 
 local function emptyMesh()
@@ -93,11 +89,10 @@ local ok, err = pcall(function()
 	cmd(NULL, "navmeshng_nav_prepare", {"generate", "wipe"})
 	check(not NP.Busy(), "an unknown argument started a generation")
 
-	-- 3. `generate save` from the console: in memory, over several frames, saved to data/navmeshng_nav, never to maps/
-	file.Delete(savePath)
+	-- 3. `generate` from the console: in memory, over several frames, never to maps/
 	local realSlice = NP.SLICE
 	NP.SLICE = 0.0003 -- this map is small: a tiny slice makes the sampling share its frames visibly
-	cmd(NULL, "navmeshng_nav_prepare", {"generate", "save"})
+	cmd(NULL, "navmeshng_nav_prepare", {"generate"})
 	check(NP.Busy(), "the command did not start the generation")
 	local frames0 = FrameNumber()
 	local st = NP.Status()
@@ -114,24 +109,7 @@ local ok, err = pcall(function()
 	check(NP.Facts().builtBy == "own mesh generator", "facts after the build: " .. tostring(NP.Facts().builtBy))
 	check(not file.Exists("maps/" .. game.GetMap() .. ".nav", "GAME"), "a .nav file appeared in maps/")
 
-	-- 4. the file holds the same areas and links
-	check(file.Exists(savePath, "DATA"), "no file " .. savePath)
-	local snap = NP.DecodeSnapshot(util.JSONToTable(file.Read(savePath, "DATA")))
-	check(#snap.areas == navmesh.GetNavAreaCount(), "saved " .. #snap.areas .. " areas, " .. navmesh.GetNavAreaCount() .. " in memory")
-	local links, memLinks = 0, 0
-
-	for _, a in ipairs(snap.areas) do
-		links = links + #a.to
-	end
-
-	for _, a in ipairs(navmesh.GetAllNavAreas()) do
-		memLinks = memLinks + #a:GetAdjacentAreas()
-	end
-
-	check(links == memLinks, "saved " .. links .. " links, " .. memLinks .. " in memory")
-	out.saved = {areas = #snap.areas, links = links, bytes = file.Size(savePath, "DATA")}
-
-	-- connectivity of the generated mesh, as the report gives it
+	-- 4. connectivity of the generated mesh, as the report gives it
 	local facts2 = NP.Facts()
 	out.pieces = facts2.pieces
 

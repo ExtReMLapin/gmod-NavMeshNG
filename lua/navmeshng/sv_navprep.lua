@@ -2,8 +2,7 @@
 --
 -- N-2 (research T3 "Prepare this map" command): `navmeshng_nav_prepare` (superadmin) reports in chat and console what the map has (a .nav file? out of date? a
 --     node graph? how many areas? connected in how many pieces?). With the argument `generate` it builds a mesh IN MEMORY with the generator of
---     lua/navmeshng/navgen (progress printed while it runs, spread over frames) and reports; with `generate save` it also writes the areas to
---     data/navmeshng_nav/<map>.json. NOTHING is ever written to garrysmod/maps (no .nav): saving to the engine's file is a separate step for the owner
+--     lua/navmeshng/navgen (progress printed while it runs, spread over frames) and reports. NOTHING is ever written to garrysmod/maps (no .nav): saving to the engine's file is a separate step for the owner
 -- (navmesh.Save replaces maps/<map>.nav without asking). That separate step now exists: navmeshng_nav_save
 --     (sv_navsave.lua, NAVSAVE-1: a typed command, a backup first, never by itself).
 -- N-3 (the .ain node graph fallback itself is soldier/sv_navfallback.lua: NF.ParseAin, PlanTiles, Build, Ensure): a map with NEITHER a .nav nor an .ain
@@ -14,11 +13,11 @@
 --   NP.NavState(header, bspSize) -> "ok" | "out_of_date" | "unknown"
 --   NP.PieceSummary(sizes) -> {areas, pieces, biggest, fraction}                              from NF.PieceSizes()
 --   NP.Report(facts) -> lines                                                                the text of the command (a pure function)
---   NP.ParseArgs(args) -> {generate, save, fine, unknown}
+--   NP.ParseArgs(args) -> {generate, replace, fine, coarse, fresh, seed, unknown}
 --   NP.PlanMesh(W, spec, opt) -> plan | nil, reason       seeds, sampling, rectangles, links, keep: pure over the world seam W (tests use a made-up one)
 --   NP.Generate(opts) -> result | nil, reason             plan + the areas in memory (navmesh.CreateNavArea), in the caller's frames (opts.tick)
 --   NP.Start(opts, onDone) -> started, reason             the same, spread over frames by a timer that lives only while it runs
---   NP.Snapshot() / EncodeSnapshot / DecodeSnapshot / Save() / SavePath(map)    the areas as plain data, and data/navmeshng_nav/<map>.json
+--   NP.Snapshot() / EncodeSnapshot / DecodeSnapshot / SaveCache / LoadCache       the areas as plain data, and data/navmeshng_nav/<map>_cache.json
 
 NavMeshNG = NavMeshNG or {}
 
@@ -163,13 +162,13 @@ function NP.Report(facts)
 	end
 
 	if areas == 0 and not facts.hasNavFile then
-		lines[#lines + 1] = "- to build a mesh now, in memory only: navmeshng_nav_prepare generate (add `save` to also write data/navmeshng_nav/" .. tostring(facts.map) .. ".json; `fine` for a finer grid)"
+		lines[#lines + 1] = "- to build a mesh now, in memory only: navmeshng_nav_prepare generate (`fine` for a finer grid)"
 	end
 
 	return lines
 end
 
--- navmeshng_nav_prepare [generate [replace] [save] [fine | coarse] [fresh] [seed=mesh|engine|spawns]]   (NAVSPEED4: `fresh` = do not read the mesh cache, build it)
+-- navmeshng_nav_prepare [generate [replace] [fine | coarse] [fresh] [seed=mesh|engine|spawns]]   (NAVSPEED4: `fresh` = do not read the mesh cache, build it)
 -- O3 (the owner, 2026-11-26: "no console command runs OUR generator in the game"): `replace` builds the mesh IN MEMORY in place of the loaded one (the fine 13 u grid unless
 -- `coarse`; seeds: `seed=mesh` = the centres of the areas loaded now, like tools/navgen_build_job.lua, or `seed=spawns` (the default since 2026-12-13) = the spawns, the .ain ground nodes and a lattice (and, NM-15,
 -- the up-facing faces of the map's BSP: navmeshng_navgen_bsp_seeds), what a
@@ -177,7 +176,7 @@ end
 NP.SEEDS = {mesh = "mesh", engine = "mesh", spawns = "spawns"}
 
 function NP.ParseArgs(args)
-	local a = {generate = false, save = false, fine = false, replace = false, coarse = false, fresh = false, seed = nil, unknown = {}}
+	local a = {generate = false, fine = false, replace = false, coarse = false, fresh = false, seed = nil, unknown = {}}
 	local list = {}
 
 	for _, w in ipairs(args or {}) do
@@ -185,7 +184,7 @@ function NP.ParseArgs(args)
 
 		if w == "generate" then
 			a.generate = true
-		elseif w == "save" or w == "fine" or w == "replace" or w == "coarse" or w == "fresh" or w:sub(1, 5) == "seed=" then
+		elseif w == "fine" or w == "replace" or w == "coarse" or w == "fresh" or w:sub(1, 5) == "seed=" then
 			list[#list + 1] = w
 		else
 			a.unknown[#a.unknown + 1] = w
@@ -194,7 +193,7 @@ function NP.ParseArgs(args)
 
 	for _, w in ipairs(list) do
 		if not a.generate then
-			a.unknown[#a.unknown + 1] = w -- `save`, `fine`, `replace`, `coarse` and `seed=` only mean something with `generate`
+			a.unknown[#a.unknown + 1] = w -- `fine`, `replace`, `coarse` and `seed=` only mean something with `generate`
 		elseif w:sub(1, 5) == "seed=" then
 			local s = NP.SEEDS[w:sub(6)]
 
@@ -1439,25 +1438,8 @@ function NP.StartFallback()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
--- Saving: the areas as plain numbers in data/navmeshng_nav/<map>.json. Never maps/.
-
-function NP.SavePath(map)
-	return NP.SAVE_DIR .. "/" .. string.gsub(tostring(map), "[^%w_%-]", "_") .. ".json"
-end
-
--- MEASURED (navcache_job, gm_construct): util.JSONToTable gives back at most 15 000 items of an array (27 252 corners came back as 15 000): the cache keeps its number lists
--- as TEXT ("1,2.5,-3") and NP.CheckCache reads them back. FIX-2: NP.Save (format 2) does the same now (its format 1, the JSON arrays, was cut at 1 250 areas).
--- (moved up: the snapshot file's reader needs it too)
-local function pack(list)
-	local parts = {}
-
-	for i = 1, #list do
-		parts[i] = string.format("%.1f", (tonumber(list[i]) or 0) + 0.0)
-	end
-
-	return table.concat(parts, ",")
-end
-
+-- The areas as plain numbers. MEASURED (navcache_job, gm_construct): util.JSONToTable gives back at most 15 000 items of an array (27 252 corners came back as 15 000): the cache keeps
+-- its number lists as TEXT ("1,2.5,-3") and NP.CheckCache reads them back.
 local function unpackList(s)
 	local list, n = {}, 0
 
@@ -1470,7 +1452,7 @@ local function unpackList(s)
 end
 
 -- areas: {id, c = 12 numbers (the 4 corners x, y, z), to = ids it leads to, side = the side of each link of `to` (0 to 3, NG.Reconnect; optional: files made before it was kept), attr = the attribute bits (O3, optional)}
--- NAVSPEED4: the cache keeps the engine's float32 exactly (nine significant digits), the snapshot file of NP.Save one decimal as before
+-- NAVSPEED4: the cache keeps the engine's float32 exactly (nine significant digits)
 local function packPrecise(list)
 	local parts = {}
 
@@ -1510,19 +1492,8 @@ function NP.EncodeSnapshot(snap, info)
 	return {format = 1, map = info and info.map, bspSize = info and info.bspSize, ids = ids, corners = corners, links = links, sides = anySide and sides or nil, attrs = anyAttr and attrs or nil}
 end
 
--- FIX-2: the file of NP.Save, format 2: the encoded snapshot with its number lists written as text, one string each ("1,2.5,-3"), which util.JSONToTable gives back whole
--- (format 1 kept them as JSON arrays and came back cut at 15 000 items: a mesh of more than 1 250 areas lost its corners). NP.DecodeSnapshot reads both.
-function NP.TextSnapshot(e)
-	return {format = 2, map = e.map, bspSize = e.bspSize, ids = pack(e.ids), corners = pack(e.corners), links = pack(e.links), sides = pack(e.sides or {}), attrs = pack(e.attrs or {})}
-end
-
 function NP.DecodeSnapshot(t)
 	local snap = {map = t.map, bspSize = t.bspSize, areas = {}}
-
-	-- FIX-2: format 2 keeps each number list as one text (util.JSONToTable gives back at most 15 000 items of an array); format 1 (arrays) is still read
-	if isstring(t.corners) then
-		t = {map = t.map, bspSize = t.bspSize, ids = unpackList(t.ids), corners = unpackList(t.corners), links = unpackList(t.links), sides = unpackList(t.sides or ""), attrs = isstring(t.attrs) and #t.attrs > 0 and unpackList(t.attrs) or nil}
-	end
 
 	for i, id in ipairs(t.ids) do
 		local c = {}
@@ -1851,28 +1822,6 @@ function NP.LoadCache(sig)
 	return n
 end
 
--- Writes the areas in memory to data/navmeshng_nav/<map>.json; an earlier file of the map is kept as <map>_old.json. Returns the path and the number of areas.
-function NP.Save()
-	local path = NP.SavePath(game.GetMap())
-	local snap = NP.Snapshot()
-
-	if #snap.areas == 0 then
-		return nil, "no walking areas in memory"
-	end
-
-	file.CreateDir(NP.SAVE_DIR)
-
-	if file.Exists(path, "DATA") then
-		local old = string.gsub(path, "%.json$", "_old.json")
-		file.Delete(old)
-		file.Write(old, file.Read(path, "DATA") or "")
-	end
-
-	file.Write(path, util.TableToJSON(NP.TextSnapshot(NP.EncodeSnapshot(snap, {map = game.GetMap(), bspSize = file.Size("maps/" .. game.GetMap() .. ".bsp", "GAME")}))))
-
-	return path, #snap.areas
-end
-
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The command.
 
@@ -1911,7 +1860,7 @@ local function say(ply, text, chat)
 	end
 end
 
-NP.USAGE = "Usage: navmeshng_nav_prepare [generate [replace] [save] [fine | coarse] [fresh] [seed=mesh|spawns]]  (replace: build OUR mesh in memory in place of the loaded one; fresh: build it even when data/navmeshng_nav holds the same mesh already)"
+NP.USAGE = "Usage: navmeshng_nav_prepare [generate [replace] [fine | coarse] [fresh] [seed=mesh|spawns]]  (replace: build OUR mesh in memory in place of the loaded one; fresh: build it even when data/navmeshng_nav holds the same mesh already)"
 
 -- The body of the command (O3: testable; returns what it did: "denied", "unknown", "reported", "busy", "has_areas", "started", "failed"). ply nil = the server console.
 function NP.RunCommand(ply, args)
@@ -1972,7 +1921,7 @@ function NP.RunCommand(ply, args)
 	end
 
 	local ok, why = NP.Start(opts, function(res, reason)
-		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`: `save` writes data/navmeshng_nav)
+		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`)
 		local NB = NavMeshNG.NavBoot
 		local targets = NP.ProgressTargets(IsValid(ply) and ply or nil, NB ~= nil and NB.ProgressForAll() or false)
 		local text = NavMeshNG.NavProgress.EndText(res and {ok = true, areas = res.areas, saved = "off", map = game.GetMap()} or {ok = false, why = reason})
@@ -2015,10 +1964,6 @@ function NP.RunCommand(ply, args)
 			say(ply, "the ladders of the map were not joined to this mesh (more than " .. NP.LADDERS_MAX .. " areas and the soldier addon's ladders_slice_ms setting is 0: that step alone froze the game 7 s on 39 561 areas)")
 		end
 
-		if a.save then
-			local path, n = NP.Save()
-			say(ply, path and ("saved " .. n .. " areas to data/" .. path) or ("not saved: " .. tostring(n)))
-		end
 	end)
 
 	if not ok then
