@@ -153,14 +153,15 @@ local function same(m)
 end
 
 local function clear(m)
-	if same(m) then m.area:SetAttributes(bit.band(m.area:GetAttributes(), bit.bnot(AVOID))) end
+	if same(m) then NavMeshNG.NavBlocked.SetMarks(m.area, bit.band(m.area:GetAttributes(), bit.bnot(AVOID))) end
 end
 
 local function set(m)
-	if same(m) then m.area:SetAttributes(bit.bor(m.area:GetAttributes(), AVOID)) end
+	if same(m) then NavMeshNG.NavBlocked.SetMarks(m.area, bit.bor(m.area:GetAttributes(), AVOID)) end
 end
 
 function NH.Pass()
+	NavMeshNG.NavBlocked.GiveBack()
 	local S = NH.S
 	local want, n, hit, told = {}, 0, {}, {}
 
@@ -198,6 +199,8 @@ function NH.Pass()
 end
 
 function NH.Whole(fn, ...)
+	NavMeshNG.NavBlocked.GiveBack()
+
 	if next(NH.S.marks) == nil then return NavMeshNG.NavWater.Whole(fn, ...) end
 
 	for _, m in pairs(NH.S.marks) do clear(m) end
@@ -227,6 +230,8 @@ function NH.Watch()
 end
 
 function NH.Pause()
+	NavMeshNG.NavBlocked.GiveBack()
+
 	for _, m in pairs(NH.S.marks) do clear(m) end
 
 	NH.S.marks, NH.S.hit, NH.S.placed, NH.S.key = {}, {}, {}, nil

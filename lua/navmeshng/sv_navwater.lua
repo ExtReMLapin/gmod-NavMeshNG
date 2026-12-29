@@ -149,6 +149,7 @@ end
 
 function NW.Lift()
 	local S = NW.S
+	NavMeshNG.NavBlocked.GiveBack()
 
 	for i = #S.cuts, 1, -1 do
 		local a, b = find(S.cuts[i].from), find(S.cuts[i].to)
@@ -164,7 +165,7 @@ function NW.Lift()
 
 	for _, m in ipairs(S.marks) do
 		local a = find(m)
-		if a then a:SetAttributes(bit.band(a:GetAttributes(), bit.bnot(AVOID))) end
+		if a then NavMeshNG.NavBlocked.SetMarks(a, bit.band(a:GetAttributes(), bit.bnot(AVOID))) end
 	end
 
 	S.cuts, S.ladders, S.marks, S.deep = {}, {}, {}, {}
@@ -306,7 +307,7 @@ function NW.Pass()
 
 	for _, a in pairs(deep) do
 		if not a:HasAttributes(AVOID) then
-			a:SetAttributes(bit.bor(a:GetAttributes(), AVOID))
+			NavMeshNG.NavBlocked.SetMarks(a, bit.bor(a:GetAttributes(), AVOID))
 			table.insert(NW.S.marks, note(a))
 		end
 	end

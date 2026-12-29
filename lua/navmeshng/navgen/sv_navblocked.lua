@@ -21,13 +21,16 @@
 --   NB.IsWall(ent) -> bool                    does it make the area it stands on red
 --   NB.Step() / NB.Busy() / NB.Cancel() / NB.Mark(area)
 --   NB.FuncNav(reason) -> {avoid, prefer, blocker} | nil   NM-14: puts back the marks of the map's func_nav_* brushes on a mesh that replaced the old one (navmeshng_navgen_func_nav)
--- Test seams: NB.State.Test(area) -> bool, NB.State.Mark(area), NB.State.Clock() -> s, NB.State.Count() -> areas in the mesh, NB.State.FuncNavEntities() -> the func_nav_* brushes.
+--   NB.KeepMarks() / LookAtMarks() / GiveBack()   the engine wipes every mark under a func_nav_avoid / prefer: watch for a second; a look; put back what is gone
+--   NB.SetMarks(area, marks)                  for who sets and takes off a mark of the moment (NavHurt, NavWater), after a GiveBack: what they take off is not put back
+-- Test seams: NB.State.Test(area) -> bool, NB.State.Mark(area), NB.State.Clock() -> s, NB.State.Count() -> areas in the mesh, NB.State.FuncNavEntities() -> the func_nav_* brushes, NB.State.CostAreas() -> the areas of
+-- those that give a cost, NB.State.Now() -> game time.
 
 NavMeshNG = NavMeshNG or {}
 
 NavMeshNG.AddCvar("navmeshng_navgen_blocked_slice", "1", "NM-13: the engine's 'blocked' marks (an area whose centre is inside solid) of a navmesh the addon made itself are found over several frames by the same hull test as the engine's (a few hundred areas a frame, navmeshng_navprep_ms_per_frame), which knows that the window of a door is the door; as a map loads, the marks its doors got wrong in the mesh the game read are put right. 0 = the engine's own command nav_update_blocked, up to 10 000 areas (it does them in one frame: 6.6 s for 39 561), nothing above: the floor of a door with a window stays blocked")
 
-NavMeshNG.AddCvar("navmeshng_navgen_func_nav", "1", "NM-14: after our generator (or a snapshot / cache reader) laid a new mesh down, the map's func_nav_avoid, func_nav_prefer and func_nav_blocker brushes mark its areas again (the engine only marks when a brush spawns or gets an input: measured on gm_lakeview, a brush that existed before the replacement left 0 marks on the 13 610 new areas). The engine's own code does it: Enable (avoid, prefer) or BlockNav (blocker) is fired once per brush that did not start disabled. 0 = the new mesh keeps no func_nav_* mark")
+NavMeshNG.AddCvar("navmeshng_navgen_func_nav", "1", "NM-14: after our generator (or a snapshot / cache reader) laid a new mesh down, the map's func_nav_avoid, func_nav_prefer and func_nav_blocker brushes mark its areas again (the engine only marks when a brush spawns or gets an input: measured on gm_lakeview, a brush that existed before the replacement left 0 marks on the 13 610 new areas). The engine's own code does it: Enable (avoid, prefer) or BlockNav (blocker) is fired once per brush that did not start disabled. The engine takes every other mark (crouch, stairs, avoid...) off the areas of a func_nav_avoid or func_nav_prefer each time one of them is made or switched: they are put back at once. 0 = the new mesh keeps no func_nav_* mark, and nothing is put back")
 
 local NB = {}
 NavMeshNG.NavBlocked = NB
@@ -157,6 +160,81 @@ function NB.FuncNav(reason)
 
 	return r
 end
+
+-- The engine REPLACES the marks of the areas under every func_nav_avoid / func_nav_prefer that is on by NAV_MESH_FUNC_COST, 0.2 to 0.4 s after any one of them is made, removed or gets an
+-- input (measured: 905 areas under one brush lost the AVOID of a damage zone, CROUCH, STAIRS...), and gives nothing back when the brush goes. So from that moment, for a second, the areas under
+-- them are looked at in every frame, and the marks that go are put back in the same frame, whoever set them. NavHurt and NavWater still own theirs: they call GiveBack before they read the
+-- marks (they may run between the engine and the look) and write them with SetMarks.
+local COST = NAV_MESH_FUNC_COST
+local COST_BRUSH = {func_nav_avoid = true, func_nav_prefer = true}
+local COST_ID = "navmeshng_navblocked_cost"
+NB.KEEP = 1 -- s of game time
+local under, till = {}, 0
+
+NB.State.Now = CurTime
+
+NB.State.CostAreas = function()
+	local list = {}
+
+	for class in pairs(COST_BRUSH) do
+		for _, e in ipairs(ents.FindByClass(class)) do table.Add(list, NB.State.AreasIn(e:WorldSpaceAABB())) end
+	end
+
+	return list
+end
+
+function NB.GiveBack()
+	local told = {}
+
+	for _, u in pairs(under) do
+		if IsValid(u.area) then
+			local now = u.area:GetAttributes()
+
+			if now == COST and u.marks ~= COST and u.marks ~= 0 then
+				now = bit.bor(u.marks, COST)
+				u.area:SetAttributes(now)
+				told[#told + 1] = u.area
+			end
+
+			u.marks = now
+		end
+	end
+
+	if #told > 0 and NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(told) end
+end
+
+function NB.SetMarks(area, marks)
+	local u = under[area:GetID()]
+	area:SetAttributes(marks)
+	if u then u.marks = marks end
+end
+
+function NB.LookAtMarks()
+	NB.GiveBack()
+
+	if NB.State.Now() > till then
+		under = {}
+		timer.Remove(COST_ID)
+	end
+end
+
+function NB.KeepMarks()
+	NB.GiveBack()
+	under, till = {}, NB.State.Now() + NB.KEEP
+
+	for _, a in ipairs(NB.State.CostAreas()) do under[a:GetID()] = {area = a, marks = a:GetAttributes()} end
+
+	NavMeshNG.SafeTimer(COST_ID, 0, 0, NB.LookAtMarks)
+end
+
+local function cost(e)
+	return COST_BRUSH[e:GetClass()] and (NavMeshNG.Cvar("navmeshng_navgen_func_nav") or 0) > 0
+end
+
+hook.Add("AcceptInput", COST_ID, function(e) if cost(e) then NB.KeepMarks() end end)
+hook.Add("EntityRemoved", COST_ID, function(e) if cost(e) then NB.KeepMarks() end end)
+-- its box is known in the next frame only
+hook.Add("OnEntityCreated", COST_ID, function(e) if cost(e) then timer.Simple(0, NB.KeepMarks) end end)
 
 function NB.Mark(area)
 	NB.State.Mark(area)
