@@ -21,7 +21,6 @@ local spawned = {}
 local cmd = concommand.GetTable()["navmeshng_nav_prepare"]
 local origOpen = file.Open
 local sliceTop = NavMeshNG.SliceSeconds
-local savedGen = GetConVar("navmeshng_fallback_generate"):GetString() -- archived: put back whatever happens
 
 local function cleanup()
 	for _, e in ipairs(spawned) do
@@ -215,7 +214,7 @@ local ok, err = pcall(function()
 	check(navmesh.GetNavAreaCount() == 0, "a refused map left areas")
 	out.cap = capWhy
 
-	-- 7. N-3 end to end through the seam: navmeshng_fallback_generate 1 and a map that answers "no node graph" (file.Open refuses the .ain): NF.Ensure starts the
+	-- 7. N-3 end to end through the seam: a map that answers "no node graph" (file.Open refuses the .ain): NF.Ensure starts the
 	-- generation by itself, a soldier spawned meanwhile gets no "cannot walk" warning, and the mesh is there when it ends
 	file.Delete("navmeshng_navfallback/" .. game.GetMap() .. ".json") -- a map with neither has no cache of the node-graph plan either (the final Ensure makes it again)
 	emptyMesh()
@@ -231,7 +230,6 @@ local ok, err = pcall(function()
 		return realOpen(path, mode, where)
 	end
 
-	GetConVar("navmeshng_fallback_generate"):SetString("1")
 	local built, whyNot = NF.Ensure({nocache = true})
 	local busy = NP.Busy()
 	local warned = A.CheckNavmesh()
@@ -249,7 +247,6 @@ end)
 -- the map's own mesh back
 file.Open = origOpen
 NavMeshNG.SliceSeconds = sliceTop
-GetConVar("navmeshng_fallback_generate"):SetString(savedGen)
 cleanup()
 navmesh.Reset()
 NF.builtFor = nil

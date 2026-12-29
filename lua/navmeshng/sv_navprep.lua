@@ -6,7 +6,7 @@
 -- (navmesh.Save replaces maps/<map>.nav without asking). That separate step now exists: navmeshng_nav_save
 --     (sv_navsave.lua, NAVSAVE-1: a typed command, a backup first, never by itself).
 -- N-3 (the .ain node graph fallback itself is soldier/sv_navfallback.lua: NF.ParseAin, PlanTiles, Build, Ensure): a map with NEITHER a .nav nor an .ain
---     gets a coarse mesh from the same generator when navmeshng_fallback_generate is 1 (default 0): NF.Ensure starts it, in the background, over several frames.
+--     gets a coarse mesh from the same generator: NF.Ensure asks for it (NP.StartFallback), in the background, over several frames.
 --     The generator is only USED here (seeds without an engine mesh: NG.BuildSeeds, NG.Sample, NG.Rectangles, NG.Links, NG.Keep, NG.ToNavMesh).
 --
 --   NP.ParseNavHeader(reader) -> {version, subVersion, bspSize, analyzed} | nil, reason      the .nav file's header
@@ -30,14 +30,13 @@ NP.SAVE_DIR = "navmeshng_nav"
 NP.LADDERS_MAX = 10000 -- O3: above this many areas the ladders are not joined to a built mesh at the end (one call: 7 s on 39 561 areas); NAVREVIEW1-b: only when gsol_ladders_slice_ms is 0, otherwise the joins run in slices
 NP.PIECES_MAX = 20000 -- O3: above this many areas the report does not count the connected pieces (a walk over every link in one frame: 11 s on gm_boreas)
 
-NavMeshNG.AddCvar("navmeshng_fallback_generate", "0", "1: on a map with neither a navmesh nor a node graph (.ain), build a coarse mesh in memory with the addon's generator (a few seconds to a minute, spread over frames; never written to maps/); 0: soldiers cannot walk there (N-3)")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cell", "13", "Side in units of the grid of the mesh built on a map with none: 13 (the default since 2026-12-13: the most and the best areas; when the map is too big for it, the 26 u grid is used instead, once) or 26 (the body's width: a quarter of the memory and time)")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cap", "0", "Most grid cells a mesh of the addon's generator may use; 0 (the default) = what the memory cap allows (10 GB on a 64-bit game, 1.5 GB on a 32-bit one; 220 bytes a cell at the peak: about 7 million cells for 1500 MB). The cells are estimated BEFORE the build: a bigger map is refused at once with the numbers instead of eating the memory")
-NavMeshNG.AddCvar("navmeshng_navprep_ms_per_frame", "8", "O3: milliseconds of work per frame of a generation of the addon's navmesh generator (navmeshng_nav_prepare generate, navmeshng_fallback_generate): every phase (sampling, rectangles, links, areas) hands the frame back after this, so the game does not freeze (1 to 100; more = faster but jerkier)")
+NavMeshNG.AddCvar("navmeshng_navprep_ms_per_frame", "8", "O3: milliseconds of work per frame of a generation of the addon's navmesh generator (navmeshng_nav_prepare generate, the mesh of a map with none): every phase (sampling, rectangles, links, areas) hands the frame back after this, so the game does not freeze (1 to 100; more = faster but jerkier)")
 NavMeshNG.AddCvar("navmeshng_navprep_idle_ms_per_frame", "30", "NAVSPEED3: milliseconds of work per frame of a generation (and of the passes that follow it) while NO human player is connected (a dedicated server alone, a server with only bots): nobody feels a long frame there, and 30 ms instead of 8 made the same generation 7 to 15 % faster on a real-time server ( 6.1). With a human connected the 8 ms of navmeshng_navprep_ms_per_frame stay. The larger of the two numbers is used. 0 = off, always navmeshng_navprep_ms_per_frame (0 to 100; 0 turns it off)")
 NavMeshNG.AddCvar("navmeshng_navprep_keep_awake", "1", "1 (default) = while the addon builds or works on the mesh, a dedicated server with no player is kept awake (sv_hibernate_think 1, put back to 0 after): a hibernating server runs no Lua at all, so the build would stop until somebody joins. 0 = never touch sv_hibernate_think")
 NavMeshNG.AddCvar("navmeshng_nav_cache_generate", "1", "NAVSPEED4: 1 (default) = `navmeshng_nav_prepare generate replace` (and the Navigation window's Generate) reads the mesh it made earlier for this map from data/navmeshng_nav/<map>_cache.json instead of building it again when the file's signature fits (the same map file, generator version, grid, decomposition and every option that changes the areas): 6 s for 14 594 areas against 61 s (gm_lakeview; most of the 6 s is the engine taking the old areas away), the mesh is the same (corners, attributes, links), the hiding spots and the blocked marks are computed again as after a build; after a build the file is written (about 2.4 MB, in data/, never in maps/). Any other option, another map file or a new generator version builds it. Add the word `fresh` to build it once without the cache. 0 = never read and never written")
-NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (navmeshng_fallback_generate, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
+NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (for a map with none, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
 NavMeshNG.AddCvar("navmeshng_navgen_attributes", "1", "O3 E8 (ON by default since 2026-12-13, owner: options are on unless there is a reason): 1 = the mesh our generator builds marks its areas STAIRS (steps, not a ramp), CLIFF (an edge over a drop of 300 u), NO_JUMP (a ceiling under 90 u) and PRECISE (a corridor the body barely fits), as the engine's generator does; they act on the soldier only with the soldier addon's nav_stairs, nav_cliff and nav_attributes settings. 0 = no attribute")
 NavMeshNG.AddCvar("navmeshng_navgen_stairs_flights", "1", "NAVREVIEW1-c: 1 = with navmeshng_navgen_attributes, the treads of every staircase of the generated mesh (our generator cuts a flight into one flat area per step, so the per-area rule never marked one: gm_construct, 8 real flights, 0 marked) get STAIRS, found by the staircase reader (all risers of the flight 6 u or more, a climb of 12 u or more; a hillside of 2 to 5 u steps is not a staircase); 0 = only the per-area rule")
 
@@ -1351,7 +1350,7 @@ function NP.Start(opts, onDone)
 	return true
 end
 
--- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph, when navmeshng_fallback_generate is 1. Once per map.
+-- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph. Once per map.
 function NP.StartFallback()
 	if running or NP.attempted == game.GetMap() then
 		return false
@@ -1567,7 +1566,7 @@ NP.GEN_VERSION = NavMeshNG.NavParts.LIST.mesh.version -- the versions and their 
 -- The oldest version whose SAVED meshes are kept at map start: a mesh of ours of a lower version, or with none noted, is built again once (NavSnap.Judge, "ours_old").
 NP.GEN_OLDEST = NavMeshNG.NavParts.LIST.mesh.oldest
 
-NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
+NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 
 function NP.CachePath(map)
 	return NP.SAVE_DIR .. "/" .. string.gsub(tostring(map), "[^%w_%-]", "_") .. "_cache.json"

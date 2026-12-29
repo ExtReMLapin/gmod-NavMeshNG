@@ -71,7 +71,7 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
 | `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
 
-63 in all; the others are fine tuning, with their help text in the game.
+62 in all; the others are fine tuning, with their help text in the game.
 
 ## Commands
 

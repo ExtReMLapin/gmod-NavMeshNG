@@ -178,7 +178,6 @@ return ({
 			name = "N-2: the module is there, with its switches off and its limits stated",
 			func = function()
 				expect(NP).to.exist()
-				expect(NavMeshNG.Cvar("navmeshng_fallback_generate")).to.equal(0)
 				expect(NP.COARSE_CELL).to.equal(26)
 				expect(NP.SAVE_DIR).to.equal("navmeshng_nav")
 			end
@@ -572,35 +571,6 @@ return ({
 				local plan = NP.PlanMesh(room(520), {bounds = {x0 = -200, y0 = -200, x1 = 720, y1 = 720, top = 500}, spacing = 200}, {})
 				expect(plan).to.exist()
 				expect(plan.G.count).to.equal(361)
-			end
-		},
-		{
-			name = "N-3 the seam: a map with no navmesh and no node graph starts the coarse generation only with navmeshng_fallback_generate 1",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				local started = 0
-				local realExists = file.Exists
-				stub(NF, "HasMesh", function() return false end)
-				stub(file, "Exists", function(path, where)
-					if tostring(path):find("%.nav$") then return false end
-
-					return realExists(path, where)
-				end)
-				stub(file, "Open", function() return nil end)
-				stub(NP, "StartFallback", function() started = started + 1 return true end)
-				setCvar("navmeshng_navfallback", 1)
-
-				setCvar("navmeshng_fallback_generate", 0)
-				local built, why = NF.Ensure({nocache = true})
-				expect(built).to.beFalse()
-				expect(why).to.contain("no node graph")
-				expect(started).to.equal(0)
-
-				setCvar("navmeshng_fallback_generate", 1)
-				built, why = NF.Ensure({nocache = true})
-				expect(built).to.beFalse()
-				expect(why).to.contain("no node graph")
-				expect(started).to.equal(1)
 			end
 		},
 		{
