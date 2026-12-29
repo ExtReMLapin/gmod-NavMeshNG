@@ -41,6 +41,37 @@ Where the walls and the floors are is asked millions of times, and a trace costs
 
 Players see one progress bar at the top of the screen while it builds, and one chat line at the end. When a mesh we made is built again only because the generator has a new version, an orange tag on the bar says so, with the old and the new version. Under the bar, a super admin reads where to turn the automatic generation off. The only menu is [a panel for super admins](#the-panel).
 
+## The flags of an area
+
+Every `NAV_MESH_` flag of Garry's Mod, and what this addon does with it. **yes**: worked out by this addon. **kept**: the choice of a person; a mark that is on the mesh we replace goes on the new area at the same place (`navmeshng_navgen_carry`). **game**: put by the game itself; on a new mesh this addon only asks the game to put it again. **no**: never set. `navmeshng_navgen_attributes 0` turns off `PRECISE`, `NO_JUMP`, `STAIRS` and `CLIFF`.
+
+| Flag | Value | What it means | Set here? | When, or why not |
+|---|---|---|---|---|
+| `NAV_MESH_INVALID` | 0 | by its name, no valid area | no | not a mark: the value of an area that has none |
+| `NAV_MESH_CROUCH` | 1 | one has to crouch there | yes | the crouched body fits, the standing one (72 u) does not; `navmeshng_navgen_crouch 0`: no such area |
+| `NAV_MESH_JUMP` | 2 | one has to jump there | no | a help for the engine's own generator while it works; here a jump is a link between two areas |
+| `NAV_MESH_PRECISE` | 4 | walk straight, do not step aside for an obstacle | yes | a strip at most 3 cells (39 u) wide with a wall along 80 % of both long sides; also kept from a mesh that is not ours |
+| `NAV_MESH_NO_JUMP` | 8 | do not jump there | yes | less than 90 u under the ceiling (a body and a step); also kept from a mesh that is not ours |
+| `NAV_MESH_STOP` | 16 | stop when entering | kept | the choice of a mapper |
+| `NAV_MESH_RUN` | 32 | run there | kept | the choice of a mapper |
+| `NAV_MESH_WALK` | 64 | walk there | kept | the choice of a mapper |
+| `NAV_MESH_AVOID` | 128 | go round it when there is another way | yes | under water that moves, while it is deep (`navmeshng_navwater`), and in a damage zone, while it is on (`navmeshng_navhurt`): in memory only, never in a saved mesh. That of a mapper is kept |
+| `NAV_MESH_TRANSIENT` | 256 | may become blocked: look before going in | kept | the choice of a mapper; nothing is marked yet for what can open or break |
+| `NAV_MESH_DONT_HIDE` | 512 | no hiding spot there | kept | the choice of a mapper |
+| `NAV_MESH_STAND` | 1024 | who hides there stays standing | kept | the choice of a mapper |
+| `NAV_MESH_NO_HOSTAGES` | 2048 | not for hostages | kept | the choice of a mapper |
+| `NAV_MESH_STAIRS` | 4096 | stairs: walk up, do not jump | yes | a rise of more than 18 u made of steps (a ramp is not one), and the steps of a flight cut into one area each (`navmeshng_navgen_stairs_flights`). The engine puts its own marks when it loads a file: those of our saved mesh are put back |
+| `NAV_MESH_NO_MERGE` | 8192 | do not join it with the areas beside | no | for the engine's own generator; ours joins the floor before the areas exist |
+| `NAV_MESH_OBSTACLE_TOP` | 16384 | the top of an obstacle one climbs on | no | for the engine's own generator; here the top of an obstacle is a floor like any other |
+| `NAV_MESH_CLIFF` | 32768 | beside a deep drop | yes | 32 u past an edge, a fall of 300 u or more, or nothing at all, with no wall and no railing that holds a body back |
+| `NAV_MESH_BLOCKED_LUA` | 65536 | somebody called `CNavArea:MarkAsBlocked()` | no | left to other addons. An area whose middle is in a wall is blocked by the same call, but this flag is taken off again: `IsBlocked()` stays true without it |
+| `NAV_MESH_BLOCKED_PROPDOOR` | 268435456 | under a locked `prop_door_rotating` | game | a new mesh, or the start of the map: each locked one is locked again, and the game marks its floor. A door that is only closed has no mark |
+| `NAV_MESH_FUNC_COST` | 536870912 | in a `func_nav_avoid` or a `func_nav_prefer` | game | a new mesh: each brush that did not start disabled is enabled again (`navmeshng_navgen_func_nav`) |
+| `NAV_MESH_HAS_ELEVATOR` | 1073741824 | in the way of a lift | no | nothing is done for lifts yet |
+| `NAV_MESH_NAV_BLOCKER` | 2147483648 | in a `func_nav_blocker` that blocks | game | a new mesh: each brush that did not start disabled blocks again (`navmeshng_navgen_func_nav`). In Lua this global is negative: test it with `bit.band(...) ~= 0` |
+
+The cache of a generated mesh keeps only what describes the floor: not the marks of a mapper, nor the last five flags. `IsBlocked()` is the question to ask for a blocked area, not a flag. `tests/sv_navflags_test.lua` checks that each flag of the game has its line.
+
 ## What happens at map start
 
 One question, asked in the first frame of the map: **is `garrysmod/maps/<map>.nav` one of our meshes, made on this version of the map, by a version of the generator that is still good?**

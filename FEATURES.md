@@ -49,6 +49,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | marks of the moment (locked door, flooded floor, danger) | never in a saved mesh |
 | a map cleanup | the marks of the water, of the dangers and of the doors are right again |
 | the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
+| the flags of an area (`NAV_MESH_...`) | each one of the game: what it means, whether it is set here and when: [the table](DETAILS.md#the-flags-of-an-area) |
 | other addons | indoors / outdoors, buildings and rooms, hooks ([API.md](API.md)) |
 | a generation that a super admin stops | it stays stopped until the next map or until a person asks again: another addon that wants a mesh does not start it again |
 
