@@ -5,18 +5,20 @@
 -- How. For a rectangle and its neighbours (those the body walks to and from, of the same kind, NG.CellKinds), the lines of their sides cut their union in a few boxes. Every full box of that small
 -- grid is taken first in turn, the rest is filled with the largest boxes left; the cut with the smallest cost (width + height of each rectangle, plus NG.BORDER_AREA cells per rectangle: a search of a path
 -- goes over the areas one by one) replaces the old one when it is cheaper. What was changed is looked at again, NG.BORDER_PASSES times at most.
+-- A side that is walked along a part of it only (a step here, too high there) would send a bot against the high part: a cut that makes more of them is refused (mixed).
 -- The rules of a rectangle are those of NG.LargestRectangles: a full box of cells, every inner move accepted both ways, one kind, one plane (planeTol / planeTolAbove), the size cap.
 
 local NG = NavMeshNG.NavGen
 local D = NG.DEFAULTS
-local find = NG.Find
+local find, key = NG.Find, NG.Key
 local band = bit.band
 local abs, floor, min, max = math.abs, math.floor, math.min, math.max
 
 NG.BORDER_AREA = 4 -- what one more rectangle costs, in cells of border
 NG.BORDER_NEAR = 6 -- the neighbours cut again with a rectangle: those with the longest shared side
 NG.BORDER_PASSES = 6
-NG.BORDER_FIRST = 48 -- the boxes tried as the first one of a new cut (the largest ones)
+NG.BORDER_FIRST = 16 -- the boxes tried as the first one of a new cut (the largest ones)
+NG.BORDER_TRIES = 4 -- cuts of one cluster tried when the first is refused (mixed)
 
 function NG.BorderLength(R)
 	local s = 0
@@ -28,6 +30,7 @@ end
 
 local X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS -- the cover being worked on; CELLS[r] = its cells row by row, false when it is not a full box
 local GG, KIND, CAPN, TOL, TOLUP
+local REACH = 64 -- u: a cell of the next column this far up or down is beside the side of a rectangle (more is another floor)
 
 -- the neighbours of rectangle a that the body walks to and from, the longest shared side first
 local function neighbours(a, most)
@@ -76,6 +79,57 @@ local function neighbours(a, most)
 	end
 
 	return list
+end
+
+-- how much of the sides of a rectangle is shut although another part of the same side, towards the same rectangle, is walked: in cells, each way counted. `cells` = its cells row by row, w wide.
+local acc, ref, seen = {}, {}, {}
+
+local function mixed(a, cells, w)
+	local ix, iy, zv, dirs, col, nxt = GG.ix, GG.iy, GG.zv, GG.dirs, GG.col, GG.nxt
+	local h = #cells / w
+	local total = 0
+
+	local function side(first, step, count, dx, dy, go, back)
+		local ns = 0
+
+		for i = 0, count - 1 do
+			local c = cells[first + i * step]
+			local q = col[key(ix[c] + dx, iy[c] + dy)]
+
+			while q do
+				local b = ID[q]
+
+				if b ~= nil and b ~= a and abs(zv[q] - zv[c]) <= REACH then
+					if acc[b] == nil then
+						ns = ns + 1
+						seen[ns] = b
+						acc[b], ref[b], acc[-b], ref[-b] = 0, 0, 0, 0
+					end
+
+					if band(dirs[c], go) ~= 0 then acc[b] = acc[b] + 1 else ref[b] = ref[b] + 1 end
+					if band(dirs[q], back) ~= 0 then acc[-b] = acc[-b] + 1 else ref[-b] = ref[-b] + 1 end
+				end
+
+				q = nxt[q]
+			end
+		end
+
+		for i = 1, ns do
+			local b = seen[i]
+
+			if acc[b] > 0 then total = total + ref[b] end
+			if acc[-b] > 0 then total = total + ref[-b] end
+
+			acc[b], acc[-b] = nil, nil
+		end
+	end
+
+	side(1, 1, w, 0, -1, 8, 4)
+	side((h - 1) * w + 1, 1, w, 0, 1, 4, 8)
+	side(1, w, h, -1, 0, 2, 1)
+	side(w, w, h, 1, 0, 1, 2)
+
+	return total
 end
 
 -- the small grid of the cluster: the sorted lines, the owner of each box
@@ -244,8 +298,10 @@ end
 
 local taken, best = {}, {}
 
--- the cheapest cut of the cluster, in best[1..n]; nil when none is cheaper than `cost`
-local function recut(members, cost, areaCost)
+local nBox, nFull = 0, 0
+
+-- the small grid of the cluster and its full boxes, the largest first
+local function gridOf(members)
 	nlx, nly = lines(lx, members, X0, X1), lines(ly, members, Y0, Y1)
 
 	local full = 0
@@ -298,7 +354,12 @@ local function recut(members, cost, areaCost)
 	for i = n + 1, #order do order[i] = nil end
 
 	table.sort(order, bigger)
+	nBox, nFull = n, full
+end
 
+-- the cheapest cut of the cluster, in best[1..n]; nil when none is cheaper than `cost`
+local function recut(cost, areaCost)
+	local n, full = nBox, nFull
 	local found
 
 	for first = 1, min(n, NG.BORDER_FIRST) do
@@ -381,7 +442,7 @@ function NG.ShortenBorders(G, R, opt)
 	end
 
 	local before = NG.BorderLength(R)
-	local cuts, looked = 0, 0
+	local cuts, looked, refused = 0, 0, 0
 
 	for pass = 1, passes do
 		local changed = false
@@ -419,34 +480,79 @@ function NG.ShortenBorders(G, R, opt)
 					cost = cost + X1[r] - X0[r] + Y1[r] - Y0[r] + 2 + areaCost
 				end
 
-				local nt = #members > 1 and recut(members, cost, areaCost)
+				local made, nt
 
-				if nt then
-					-- the new rectangles first (their cells are read through the old ones), then the old numbers are used again
-					local made = {}
+				if #members > 1 then
+					local was = 0
 
-					for t = 1, nt do
-						local k = best[t]
-						local ax, ay, zx, zy = lx[bx0[k]], ly[by0[k]], lx[bx1[k] + 1] - 1, ly[by1[k] + 1] - 1
-						local cells, m = {}, 0
+					for m = 1, #members do was = was + mixed(members[m], CELLS[members[m]], X1[members[m]] - X0[members[m]] + 1) end
 
-						for j = by0[k], by1[k] do
-							for y = ly[j], ly[j + 1] - 1 do
-								for i = bx0[k], bx1[k] do
-									local r = own[(j - 1) * nlx + i]
-									local old, base = CELLS[r], (y - Y0[r]) * (X1[r] - X0[r] + 1) - X0[r] + 1
+					gridOf(members)
 
-									for x = lx[i], lx[i + 1] - 1 do
-										m = m + 1
-										cells[m] = old[base + x]
+					for _ = 1, NG.BORDER_TRIES do
+						nt = recut(cost, areaCost)
+
+						if nt == nil then break end
+
+						-- the new rectangles, their cells read through the old ones
+						made = {}
+
+						for t = 1, nt do
+							local k = best[t]
+							local ax, ay, zx, zy = lx[bx0[k]], ly[by0[k]], lx[bx1[k] + 1] - 1, ly[by1[k] + 1] - 1
+							local cells, m = {}, 0
+
+							for j = by0[k], by1[k] do
+								for y = ly[j], ly[j + 1] - 1 do
+									for i = bx0[k], bx1[k] do
+										local r = own[(j - 1) * nlx + i]
+										local old, base = CELLS[r], (y - Y0[r]) * (X1[r] - X0[r] + 1) - X0[r] + 1
+
+										for x = lx[i], lx[i + 1] - 1 do
+											m = m + 1
+											cells[m] = old[base + x]
+										end
 									end
 								end
 							end
+
+							made[t] = {ax, ay, zx, zy, bZf[k], zx > ax and bGx[k] or 0, zy > ay and bGy[k] or 0, bMean[k], cells, k}
 						end
 
-						made[t] = {ax, ay, zx, zy, bZf[k], zx > ax and bGx[k] or 0, zy > ay and bGy[k] or 0, bMean[k], cells}
-					end
+						-- the old numbers are used again, new ones after the last
+						for t = 1, nt do
+							local r = members[t] or count + t - #members
+							local cells = made[t][9]
 
+							for i = 1, #cells do ID[cells[i]] = r end
+						end
+
+						local is, worst, most = 0, 1, -1
+
+						for t = 1, nt do
+							local x = mixed(members[t] or count + t - #members, made[t][9], made[t][3] - made[t][1] + 1)
+
+							is = is + x
+
+							if x > most then worst, most = t, x end
+						end
+
+						if is <= was then break end
+
+						-- refused: the cells go back, the box with the most of it is not taken again
+						for m = 1, #members do
+							local cells = CELLS[members[m]]
+
+							for i = 1, #cells do ID[cells[i]] = members[m] end
+						end
+
+						bOK[made[worst][10]] = false
+						made, nt = nil, nil
+						refused = refused + 1
+					end
+				end
+
+				if nt then
 					for m = 1, #members do CELLS[members[m]] = false end
 
 					for t = 1, nt do
@@ -461,8 +567,6 @@ function NG.ShortenBorders(G, R, opt)
 
 						X0[r], Y0[r], X1[r], Y1[r], ZF[r], GX[r], GY[r], MZ[r], CELLS[r] = q[1], q[2], q[3], q[4], q[5], q[6], q[7], q[8], q[9]
 						members[t] = r
-
-						for i = 1, #q[9] do ID[q[9][i]] = r end
 					end
 
 					for t = nt + 1, #members do X0[members[t]] = nil end -- gone
@@ -503,7 +607,7 @@ function NG.ShortenBorders(G, R, opt)
 	GG, KIND, X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	cellAt, zAt = {}, {}
 
-	return M, {before = before, after = NG.BorderLength(M), areaCost = areaCost, cuts = cuts, looked = looked}
+	return M, {before = before, after = NG.BorderLength(M), areaCost = areaCost, cuts = cuts, looked = looked, refused = refused}
 end
 
 return NG

@@ -290,6 +290,34 @@ return ({
 			end
 		},
 		{
+			name = "borders: two landings side by side, one within a step of the floor before them and one too high, do not become one rectangle: the bot would walk against the high one",
+			func = function()
+				-- the floor at 0 (y < 130); behind it a landing at 15 (x >= 130, a step) and one at 24 (x < 130, too high from the floor, a step from the other landing)
+				local W = world(ring(0, 0, 260, 260), function(x, y) return y < 130 and 0 or x < 130 and 24 or 15 end)
+				local G = NG.Sample(W, {{65, 65, 0}, {195, 195, 15}, {65, 195, 24}})
+				local R = handCut(G, function(ix, iy) return (iy < 10 and "low" or ix < 10 and "high" or "step") .. (iy >= 10 and iy or 0) end)
+
+				expect(G.count).to.equal(361)
+
+				local M = NG.ShortenBorders(G, R)
+
+				check(G, M)
+				expect(NG.BorderLength(M)).to.beLessThan(NG.BorderLength(R))
+
+				local kind = {}
+
+				for c = 1, G.count do
+					if G.iy[c] == 10 then -- the row beside the floor
+						local k = G.ix[c] < 10
+
+						if kind[M.id[c]] == nil then kind[M.id[c]] = k end
+
+						expect(kind[M.id[c]]).to.equal(k)
+					end
+				end
+			end
+		},
+		{
 			name = "borders: the plan of the product has the pass (navmeshng_navgen_borders, on), and its floor is cut with shorter borders",
 			func = function()
 				local NP = NavMeshNG.Require("NavPrep")
