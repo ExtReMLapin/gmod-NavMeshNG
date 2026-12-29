@@ -1827,6 +1827,16 @@ end
 
 NG.LeaveBy = leaveBy
 
+local function oneWayTable(L, name, count)
+	if L[name] == nil then L[name] = {} end
+
+	for r = 1, count do
+		if L[name][r] == nil then L[name][r] = {} end
+	end
+
+	return L[name]
+end
+
 -- the side by which a link leaves area a: the one written with it; for two areas that touch, the axis of their shared edge and which of the two comes first; nil when neither says
 function NG.LeaveSide(R, L, a, b)
 	local d = L.leave and L.leave[a] and L.leave[a][b]
@@ -1854,14 +1864,10 @@ end
 -- Returns the number of drop links (pairs of rectangles). Engine calls only through W; the rest is arithmetic on the flat arrays.
 function NG.DropLinks(W, G, R, L, opt)
 	local dropMin, dropMax = (opt and opt.dropMin) or 40, (opt and opt.dropMax) or 200
-	local drop, n = L.drop or {}, 0 -- ng5: NG.JumpLinks may have started the table (its short falls)
+	local drop, n = oneWayTable(L, "drop", R.count), 0 -- ng5: NG.JumpLinks may have started the table (its short falls)
 	local id, dirs, ix, iy, zv, cell = R.id, G.dirs, G.ix, G.iy, G.zv, G.cell
 	local floorFn, fitsFn, sweepFn = W.floor, W.fits, W.sweep
 	local hintA = dropMin + 20 -- the window of one probe is [hint - 64, hint + 20]: z - 60 covers 40..124 lower, z - dropMax + 64 covers 116..200
-
-	for r = 1, R.count do
-		drop[r] = drop[r] or {}
-	end
 
 	local yield = opt and opt.yield -- O3
 
@@ -1905,8 +1911,6 @@ function NG.DropLinks(W, G, R, L, opt)
 			end
 		end
 	end
-
-	L.drop = drop
 
 	return n
 end
@@ -2232,16 +2236,6 @@ function NG.LinkKind(L, a, b)
 	if L.adj[a] and L.adj[a][b] then return "walk" end
 
 	return nil
-end
-
-local function oneWayTable(L, name, count)
-	if L[name] == nil then L[name] = {} end
-
-	for r = 1, count do
-		if L[name][r] == nil then L[name][r] = {} end
-	end
-
-	return L[name]
 end
 
 -- ng5 item 3 JUMP LINKS (sv_jump.lua: J.MAX_HEIGHT 58 less J.MARGIN 4 = 54 u of climb, J.REACH 150 u of flat gap; the engine mesh has "two-way links of 32 u" and one_way_jumpable 4, the Lua

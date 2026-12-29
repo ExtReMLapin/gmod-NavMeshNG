@@ -61,23 +61,20 @@ local function surface(a, x, y)
 	return NG.SurfaceZ(a.x0, a.y0, a.x1, a.y1, a.zNW, a.zNE, a.zSE, a.zSW, x, y)
 end
 
--- the floor heights along (x0, y0) -> (x1, y1), every NG.STAIR_INC u, each read under the area's surface (W.floor looks 20 u up and 64 u down)
+-- the floor heights along (x0, y0) -> (x1, y1), every NG.STAIR_INC u, each read under the area's surface (W.floor looks 20 u up and 64 u down); nil when one is missing
 local function profile(W, a, x0, y0, x1, y1)
 	local len = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2)
 	local n = math.max(1, math.floor(len / NG.STAIR_INC))
-	local zs = {}
+	local zs, whole = {}, true
 
 	for i = 0, n do
 		local t = i / n
 		local x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
-		zs[i + 1] = W.floor(x, y, surface(a, x, y) + 10) or false
+		zs[i + 1] = W.floor(x, y, surface(a, x, y) + 10)
+		whole = whole and zs[i + 1] ~= nil
 	end
 
-	for i = 1, #zs do
-		if zs[i] == false then zs[i] = nil end
-	end
-
-	return zs, n + 1
+	return whole and zs or nil
 end
 
 local function isStairs(W, a, step)
@@ -92,23 +89,17 @@ local function isStairs(W, a, step)
 	local yes, no = 0, 0
 
 	for k = 0, 2 do
-		local zsLine, count
+		local zsLine
 
 		if alongX then
 			local y = k == 0 and a.y0 + inset or k == 1 and (a.y0 + a.y1) / 2 or a.y1 - inset
-			zsLine, count = profile(W, a, a.x0 + 1, y, a.x1 - 1, y)
+			zsLine = profile(W, a, a.x0 + 1, y, a.x1 - 1, y)
 		else
 			local x = k == 0 and a.x0 + inset or k == 1 and (a.x0 + a.x1) / 2 or a.x1 - inset
-			zsLine, count = profile(W, a, x, a.y0 + 1, x, a.y1 - 1)
+			zsLine = profile(W, a, x, a.y0 + 1, x, a.y1 - 1)
 		end
 
-		local holes = false
-
-		for i = 1, count do
-			if zsLine[i] == nil then holes = true break end
-		end
-
-		local v = holes and "no" or NG.StairsProfile(zsLine, step)
+		local v = zsLine and NG.StairsProfile(zsLine, step) or "no"
 
 		if v == "no" then no = no + 1 end
 		if v == "yes" then yes = yes + 1 end
