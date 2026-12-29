@@ -233,6 +233,8 @@ function NS.Load(read, opt)
 	-- the items: 1 .. nb the brushes, .. nz the zones, .. ni the triangles
 	local FIRST, COUNT, NX, NY, NZ, ND, BEVEL, SKY = B.first, B.count, B.nx, B.ny, B.nz, B.nd, B.bevel, B.sky
 	local X0, Y0, Z0, X1, Y1, Z1, noLine = {}, {}, {}, {}, {}, {}, {}
+	local CLIP = {} -- the brushes that only keep somebody out: whether their top is a floor is for the engine's side to say (NG.TraceWorld)
+	local isClip = NavMeshNG.Require("NavGen").IsClip
 	local ODD = {} -- the brushes that lack an axial plane: a body their planes hold is asked, the engine tries them only from some leafs of the map. A line meets no bevel: it is answered
 	local nb = B.n
 	local g = {x = huge, y = huge}
@@ -240,6 +242,7 @@ function NS.Load(read, opt)
 
 	for i = 1, nb do
 		local x0, y0, z0, x1, y1, z1 = boxOf(B, i)
+		CLIP[i] = isClip(B.contents[i])
 
 		if not (x1 > x0 and y1 > y0 and z1 > z0) then
 			local sides = {}
@@ -560,6 +563,7 @@ function NS.Load(read, opt)
 						local d1, d2 = single(single(flat + single(c * start)) - ND[at]), single(single(flat + single(c * single(bottom))) - ND[at])
 						z, nz1 = single(start + single(single(single(d1 - STOP) * single(1 / single(d1 - d2))) * way)), c
 						roof = SKY[at]
+						if CLIP[i] then ask = max(ask, z) end
 					end
 				end
 			end

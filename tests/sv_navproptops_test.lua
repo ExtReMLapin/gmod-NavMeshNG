@@ -266,6 +266,29 @@ return {
 			end
 		},
 		{
+			name = "PropBoxes with all: the models that stop nobody come too, each box tells whether it is solid; MapDrawnBoxes adds the brushes and models one sees and walks through, not the hidden ones",
+			func = function()
+				stub(NB, "StaticProps", function() return {prop({}), prop({solid = 0, x = 500})} end)
+				local b = NB.PropBoxes(function() end, {all = true, box = function() return {-50, -50, 0}, {50, 50, 30} end})
+				expect(#b).to.equal(2)
+				expect(b[1].solid).to.beTrue()
+				expect(b[2].solid).to.beFalse()
+				expect(math.abs(b[2][1] - 450) < 0.01).to.beTrue()
+
+				local function thing(class, solid, hidden)
+					return {GetClass = function() return class end, IsSolid = function() return solid end, GetNoDraw = function() return hidden end, WorldSpaceAABB = function() return Vector(-1, -2, -3), Vector(4, 5, 6) end}
+				end
+
+				stub(NB, "WithMap", function() return {} end)
+				stub(ents, "GetAll", function() return {thing("func_illusionary", false, false), thing("func_brush", true, false), thing("prop_dynamic", false, true), thing("trigger_multiple", false, false)} end)
+				b = NB.MapDrawnBoxes()
+				expect(#b).to.equal(1)
+				expect(b[1][3]).to.equal(-3)
+				expect(b[1].solid).to.beFalse()
+				expect(isfunction(NP.CollectSpec({bspSeeds = true}).drawnSource)).to.beTrue()
+			end
+		},
+		{
 			name = "NavPrep.CollectSpec: the props follow navmeshng_navgen_bsp_seeds, as the floors of the map do",
 			func = function()
 				expect(isfunction(NP.CollectSpec({bspSeeds = true}).propSource)).to.beTrue()

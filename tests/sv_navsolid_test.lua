@@ -232,6 +232,16 @@ return ({
 			end
 		},
 		{
+			name = "a line that stops on a clip is asked: whether its top is a floor depends on what is under it (ep2_outland_10a); under a real floor it is no matter, and it stops a body as any wall",
+			func = function()
+				local S = NS.Load(bsp({{0, 0, 0, 200, 200, 100}, {300, 0, 0, 400, 200, 100, contents = CONTENTS_MONSTERCLIP}, {500, 0, 0, 600, 200, 50, contents = CONTENTS_MONSTERCLIP}, {500, 0, 60, 600, 200, 100}}))
+				expect((S.Down(100, 100, 150, 50))).to.equal(NS.FREE)
+				expect((S.Down(350, 100, 150, 50))).to.equal(NS.ASK)
+				expect((S.Down(550, 100, 150, 10))).to.equal(NS.FREE)
+				expect((S.Rest(350, 100, 50, HALF, HZ))).to.equal(NS.BLOCKED)
+			end
+		},
+		{
 			name = "a doubt under the first floor is no doubt: the line stops before it",
 			func = function()
 				local S = NS.Load(bsp({GROUND, {-100, -100, 40, 0, 100, 48}}))

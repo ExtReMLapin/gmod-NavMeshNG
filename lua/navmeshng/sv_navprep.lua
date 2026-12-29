@@ -259,7 +259,7 @@ function NP.PlanMesh(W, spec, opt)
 		for i = 1, #seeds do all[i] = seeds[i] end
 
 		for _, l in ipairs(spec.ladders) do
-			for _, p in ipairs({l.bottom, l.top}) do all[#all + 1] = {p[1], p[2], p[3], false, true} end
+			for _, p in ipairs({l.bottom, l.top}) do all[#all + 1] = {p[1], p[2], p[3], false, true, ladder = true} end
 		end
 
 		seeds = all
@@ -342,6 +342,8 @@ function NP.PlanMesh(W, spec, opt)
 	if G == nil then -- MEM-1: the memory cap stopped the flood (the estimate was low)
 		return nil, NM.Advice(gopt.cellCap, NM.EstimateMB(gopt.cellCap), memMB) .. " (" .. tostring(capWhy) .. ")"
 	end
+
+	NG.DropSlabs(W, G, {seeds = seeds, boxes = spec.drawnSource, yield = tick and function() tick(G.count, G.count, "sampling") end})
 
 	if G.sampleWorld then W = G.sampleWorld end -- NAVWATER1 / NAVSKY1: the passes after the flood (wall rows, edge reach, ledge walk, drops) see deep water and the 3D skybox as the flood did
 
@@ -465,7 +467,7 @@ function NP.PlanMesh(W, spec, opt)
 	end
 
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
-		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
+		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
 			quality = quality, borders = borders, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
 		diag = diag, cap = cap}
 end
@@ -683,6 +685,8 @@ function NP.CollectSpec(opts)
 
 			return pts, st
 		end
+
+		spec.drawnSource = NB and function(yield) return NB.MapDrawnBoxes({yield = yield}) end -- what tells a real floor from a slab nobody sees (NG.DropSlabs)
 
 		spec.propSource = NB and function(yield)
 			local boxes, st = NB.MapPropBoxes({yield = yield and function() yield(0, 1) end})

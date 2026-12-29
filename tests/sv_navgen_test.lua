@@ -591,6 +591,65 @@ return ({
 			end
 		},
 		{
+			-- gm_chinatown3, -2529 1182 (owner, 2026-12-29): the ladder was found and never put on the mesh: the middle of the cell of its top is beside the wall, over nothing
+			name = "a ladder up a wall 4 u thick: its top is in the mesh, joined by the ladder on one side and by a drop on the other; no other seed looks for a floor beside the middle of its cell",
+			func = function()
+				local walls = ring(0, 0, 280, 260)
+				walls[5] = {136, -20, 140, 280, 0, 128}
+				local W = world(walls, nil, nil, function(x) return x >= 136 and x <= 140 and {128} or {0} end)
+				local spec = {seeds = {{60, 130, 0}, {220, 130, 0}, {138, 200, 128}}, surface = 60000, ladders = {{bottom = {110, 130, 0}, top = {138, 130, 128}}}}
+				local opt = {cell = 13, cap = 100000, nudge = true, links = true, edgeReach = true, decomp = "best"}
+				local function plan()
+					local p, why = NavMeshNG.NavPrep.PlanMesh(W, spec, opt)
+					expect(why).to.beNil()
+					local top, street, yard = {}
+
+					for c = 1, p.G.count do
+						local r, x = p.R.id[c], NG.CellXY(p.G, c)
+						if p.G.zv[c] == 128 then top[r] = true elseif x < 136 then street = r else yard = r end
+					end
+
+					return p, top, street, yard
+				end
+
+				local p, top, street, yard = plan()
+				local t = next(top)
+				expect(t).to.exist()
+				expect(next(top, t)).to.beNil() -- one area along the wall
+				expect(p.keep[t]).to.beTrue()
+				expect(p.L.ladder[street][t]).to.beTrue()
+				expect(p.L.drop[t][yard]).to.beTrue()
+				local x0, y0, x1, y1 = NG.Bounds(p.G, p.R, p.L, t)
+				expect(x0 <= 138 and x1 >= 138 and y0 <= 130 and y1 >= 130).to.beTrue()
+
+				-- on the map the middle of that cell is over the ladder's own brush, which is not drawn: no floor to start from; the place where the climber arrives is one
+				local drawn, bare = W.floor, 136
+				W.floor = function(x, y, zHint) if zHint > 100 and x >= 129 and x < 136 and y >= 120 and y <= 140 then return 128 end return drawn(x, y, zHint) end
+				W.hidden = function(x, y, z) return z == 128 and x < bare end
+				spec.ladders[1].top[1] = 136.3 -- the cell of 130
+				p, top = plan()
+				t = next(top)
+				expect(t).to.exist()
+				expect(p.keep[t]).to.beTrue()
+
+				local onWall = 0
+
+				for c = 1, p.G.count do
+					if p.G.zv[c] == 128 and (NG.CellXY(p.G, c)) >= 136 then onWall = onWall + 1 end
+				end
+
+				expect(onWall >= 15).to.beTrue() -- all along the wall: 260 u
+
+				bare = 141 -- nothing drawn at all: no floor
+				p, top = plan()
+				expect(next(top)).to.beNil()
+
+				W.floor, W.hidden, spec.ladders = drawn, nil, nil
+				p, top = plan()
+				expect(next(top)).to.beNil()
+			end
+		},
+		{
 			-- A4 I2: the covered test used the seed's HINT, the cell is created at the REAL floor found under it
 			name = "A4 I2: a seed whose z hint is far from the floor (50 u above it) lands on a cell that exists: no duplicate cell, counted as covered",
 			func = function()
@@ -1223,6 +1282,61 @@ return ({
 				expect(W.fitsTraces).to.equal(1)
 				expect(W.sweepTraces).to.equal(3)
 				expect(W.traces).to.equal(6)
+			end
+		},
+		{
+			-- ep2_outland_10a, 5074 -6160 and 907 -4617 (owner, 2026-12-29): a block that only keeps the NPCs out of the grass had its top covered with areas, 110 u and 430 u over the ground
+			name = "NG.TraceWorld: the top of a clip is a floor only near a real one under it (a ramp over steps, a lid over rubble): over NG.CLIP_OVER it is a wall one sees nothing of, no floor; a nodraw that is solid stays one",
+			func = function()
+				local CLIP, real, top, contents = bit.bor(CONTENTS_MONSTERCLIP, CONTENTS_DETAIL), 0, 100, 0
+				local plain = util.TraceLine
+				util.TraceLine = function(t)
+					local out, best = t.output or {}, nil
+					out.StartSolid, out.Hit, out.HitSky, out.HitNoDraw, out.Contents = false, false, false, false, 0
+
+					for _, f in ipairs({{top, contents, true}, {real, CONTENTS_SOLID, false}}) do
+						if bit.band(t.mask, f[2]) ~= 0 and t.start.z > f[1] and t.endpos.z <= f[1] and (not best or f[1] > best) then
+							best = f[1]
+							out.Hit, out.HitPos, out.HitNormal, out.Contents, out.HitNoDraw = true, Vector(t.start.x, t.start.y, best), Vector(0, 0, 1), f[2], f[3]
+						end
+					end
+
+					return out
+				end
+
+				local ok, err = pcall(function()
+					for _, entities in ipairs({0, 2}) do
+						local W = NG.TraceWorld({entities = entities})
+
+						for _, kind in ipairs({CLIP, bit.bor(CLIP, CONTENTS_PLAYERCLIP)}) do
+							contents, real = kind, 0
+							expect(W.floor(0, 0, 100)).to.beNil()
+							local z, walkable = W.below(0, 0, 300)
+							expect(z).to.equal(100)
+							expect(walkable).to.beFalse()
+
+							for _, gap in ipairs({0.5, 16, 38}) do
+								real = 100 - gap
+								expect(W.floor(0, 0, 100)).to.equal(100)
+								z, walkable = W.below(0, 0, 300)
+								expect(z).to.equal(100)
+								expect(walkable).to.beTrue()
+								expect(W.hidden(0, 0, 100)).to.beFalse() -- the floor under it is drawn
+							end
+
+							real = 100 - 54
+							expect(W.floor(0, 0, 100)).to.beNil()
+						end
+
+						contents, real = CONTENTS_SOLID, 0
+						expect(W.floor(0, 0, 100)).to.equal(100)
+						expect(select(2, W.below(0, 0, 300))).to.beTrue()
+						expect(W.hidden(0, 0, 100)).to.beTrue()
+					end
+				end)
+
+				util.TraceLine = plain
+				if not ok then error(err, 0) end
 			end
 		},
 		{

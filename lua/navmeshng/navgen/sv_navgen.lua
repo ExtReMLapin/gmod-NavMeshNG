@@ -639,6 +639,21 @@ function NG.Sample(W, seeds, opt)
 		else
 			local x, y = ix * cell, iy * cell
 			local z = W.floor(x, y, sd[3])
+			local ox, oy
+
+			-- the end of a ladder is a place where a body stands (NL.Find). When the middle of its cell is not on that floor, the cell holds the body at that very place: the top of a wall 4 u thick is beside the
+			-- middle of the cell, which is over the ladder's own brush or over nothing (gm_chinatown3, -2529 1182)
+			if sd.ladder and G.nudge and not (z ~= nil and abs(z - sd[3]) <= step and (W.fits(x, y, z) or G.crouchOn and W.fitsLow(x, y, z)) and not (W.hidden and onHidden(W, sd, x, y, z))) then
+				ox, oy = sd[1] - x, sd[2] - y
+				x, y = sd[1], sd[2]
+				z = W.floor(x, y, sd[3])
+			end
+
+			local function placed(c)
+				if ox then G.ox[c], G.oy[c] = ox, oy end
+
+				return c
+			end
 
 			if z ~= nil and find(G, ix, iy, z) ~= nil then
 				-- A4 I2: the hint was far from the floor; the cell of that floor exists (the first test used the hint): covered, never a second cell
@@ -654,7 +669,7 @@ function NG.Sample(W, seeds, opt)
 			elseif z ~= nil and W.fits(x, y, z) then
 				G.seedsUsed = G.seedsUsed + 1
 
-				if not flood(W, G, step, addCell(G, ix, iy, z), tick, skipFlat, cap) then
+				if not flood(W, G, step, placed(addCell(G, ix, iy, z)), tick, skipFlat, cap) then
 					return nil, "cell cap passed: more than " .. cap .. " cells (" .. G.count .. " sampled when it stopped)"
 				end
 			elseif z ~= nil and G.nudge and NG.NudgeSeed(W, G, ix, iy, sd[3]) then
@@ -668,7 +683,7 @@ function NG.Sample(W, seeds, opt)
 				-- NM-11: the seed stands where only the crouched body fits (a seed of the loaded mesh in a CROUCH area)
 				G.seedsUsed = G.seedsUsed + 1
 
-				local c = addCell(G, ix, iy, z)
+				local c = placed(addCell(G, ix, iy, z))
 
 				G.cr[c], G.noMerge[c] = true, true
 				G.crouchCells = G.crouchCells + 1
@@ -3353,6 +3368,15 @@ end
 -- THE REAL WORLD: the three seam functions over util.TraceLine / util.TraceHull with the world-only mask the engine's generator uses. The body hull is
 -- tested from the step height up to its standing height, as tools/analyse.lua does, so the two measure the same thing. Scratch vectors and
 -- trace tables are reused (no allocation per call).
+NG.CLIP_OVER = 40 -- u: a clip (what the map does not show and only stops NPCs or players) is a floor when a real one is this near under its top: the ramps over steps and the lids over rubble are 0 to 38 u over it, the walls 54 u and more (14 maps measured)
+local CLIPS = bit.bor(CONTENTS_PLAYERCLIP, CONTENTS_MONSTERCLIP)
+local THINGS = bit.bor(CONTENTS_SOLID, CONTENTS_WINDOW, CONTENTS_GRATE)
+
+-- does what a trace met only keep somebody out
+function NG.IsClip(contents)
+	return band(contents, CLIPS) ~= 0 and band(contents, THINGS) == 0
+end
+
 function NG.TraceWorld(opt)
 	local half, step, height, slope, room, lowTop = NG.BodyOf(opt) -- slope: nav_slope_limit, a floor steeper than this is not walkable
 	local mask = MASK_NPCSOLID_BRUSHONLY
@@ -3387,6 +3411,23 @@ function NG.TraceWorld(opt)
 	-- the ladders: somebody may unlock the hatch over one (rp_downtown_v2; owner, 2026-12-29). The caller shuts them again
 	function W.OpenDoors(on) seam.doors = on end
 
+	-- the top of a wall that keeps the NPCs out of a place is no floor (ep2_outland_10a: areas 110 u and 430 u over the grass): is the floor the line has just met one of them
+	local under, bare = Vector(0, 0, 0), {}
+	local bareT = {start = from, endpos = under, mask = band(lineT.mask, bit.bnot(CLIPS)), filter = lineT.filter, output = bare}
+
+	local function onWall()
+		if not NG.IsClip(out.Contents) then return false end
+
+		local x, y, z = out.HitPos:Unpack()
+		from:SetUnpacked(x, y, z)
+		under:SetUnpacked(x, y, z - NG.CLIP_OVER)
+		util.TraceLine(bareT)
+		W.traces = W.traces + 1
+		W.floorTraces = W.floorTraces + 1
+
+		return not bare.Hit
+	end
+
 	function W.floor(x, y, zHint)
 		from:SetUnpacked(x, y, zHint + 20)
 		to:SetUnpacked(x, y, zHint - 64)
@@ -3394,7 +3435,7 @@ function NG.TraceWorld(opt)
 		W.traces = W.traces + 1
 		W.floorTraces = W.floorTraces + 1
 
-		if out.StartSolid or not out.Hit or out.HitNormal.z < slope then
+		if out.StartSolid or not out.Hit or out.HitNormal.z < slope or onWall() then
 			return nil
 		end
 
@@ -3417,7 +3458,7 @@ function NG.TraceWorld(opt)
 			return nil, "none"
 		end
 
-		return out.HitPos.z, out.HitNormal.z >= slope and not out.HitSky
+		return out.HitPos.z, out.HitNormal.z >= slope and not out.HitSky and not onWall()
 	end
 
 	-- is the floor point (x, y, z) on a face the map does not draw (nodraw, or the sky)? The second answer: it is the sky
@@ -3428,7 +3469,16 @@ function NG.TraceWorld(opt)
 		W.traces = W.traces + 1
 		W.floorTraces = W.floorTraces + 1
 
-		return out.Hit and (out.HitNoDraw == true or out.HitSky == true), out.Hit and out.HitSky == true
+		local met = out
+
+		-- under a clip, the floor it lies on tells
+		if out.Hit and NG.IsClip(out.Contents) then
+			if onWall() then return true, false end
+
+			met = bare
+		end
+
+		return met.Hit and (met.HitNoDraw == true or met.HitSky == true), met.Hit and met.HitSky == true
 	end
 
 	function W.fits(x, y, z)
@@ -4051,5 +4101,6 @@ NavMeshNG.Include("navmeshng/navgen/sv_navgen_attrs.lua") -- O3 E8: NG.ATTR, NG.
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_quality.lua") -- NM-16: NG.MarkNoMerge, NG.EdgeRows, NG.MergeFlat, NG.TouchLinks
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_largest.lua") -- NAVSOTA1 R2: NG.LargestRectangles (decomp = "largest")
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_borders.lua") -- NG.ShortenBorders, NG.BorderLength
+NavMeshNG.Include("navmeshng/navgen/sv_navgen_slabs.lua") -- NG.DropSlabs
 
 return NG

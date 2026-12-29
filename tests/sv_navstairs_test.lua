@@ -122,6 +122,31 @@ return ({
 			end
 		},
 		{
+			name = "StairIndices: a floor the mesh lays a little aslant (8 u over 193: gm_chinatown3, owner, 2026-12-29) is a flat one, no step; the steep area next to it is; so is a tread that leans, between two others",
+			func = function()
+				local floor = T(1, 0, -193, 104, 0, 196, {[2] = true})
+				floor.zSE, floor.zSW = 188, 188
+				local down = T(2, 0, 0, 93, 91, 176, {[1] = true, [3] = true}, 4096)
+				down.zSE, down.zSW = 120, 120
+				local areas = {floor, down, T(3, 0, 91, 93, 200, 112, {[2] = true})}
+				local got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
+				expect(table.concat(got, " ")).to.equal("2")
+
+				-- one corner 6 u up, at the foot of a flight (ep2_outland_10, 2445 -1008 -127)
+				floor.zNW, floor.zNE, floor.zSE, floor.zSW = 176, 176, 176, 182
+				areas = {floor, T(2, 0, 0, 40, 30, 190, {[1] = true, [3] = true}, 4096), T(3, 0, 30, 40, 60, 200, {[2] = true, [4] = true}), T(4, 0, 60, 40, 90, 210, {[3] = true, [5] = true}), T(5, 0, 90, 40, 200, 220, {[4] = true})}
+				got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
+				table.sort(got)
+				expect(table.concat(got, " ")).to.equal("2 3 4")
+
+				areas = ends(flight(3, 10), 10)
+				areas[2].zSE, areas[2].zSW = 13, 13 -- 3 u over a tread of 25: the next one is 7 u higher
+				got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
+				table.sort(got)
+				expect(table.concat(got, " ")).to.equal("1 2 3")
+			end
+		},
+		{
 			name = "NAVREVIEW1-c StairIndices: no flights, no index",
 			func = function()
 				expect(#NS.StairIndices({})).to.equal(0)

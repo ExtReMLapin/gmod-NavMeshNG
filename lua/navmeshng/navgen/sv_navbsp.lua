@@ -476,7 +476,7 @@ function NB.WorldBrushes(read, opt)
 
 	if not set then return nil, whyNot end
 
-	local first, count, nx, ny, nz, nd, bevel, sky, id = {}, {}, {}, {}, {}, {}, {}, {}, {}
+	local first, count, nx, ny, nz, nd, bevel, sky, id, contents = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 	local n, np = 0, 0
 
 	for k = 0, floor(#brushes / 12) - 1 do
@@ -485,7 +485,7 @@ function NB.WorldBrushes(read, opt)
 		if set[k] and band(i32(brushes, o + 8), opt.mask) ~= 0 then
 			local from, num = i32(brushes, o), i32(brushes, o + 4)
 			n = n + 1
-			first[n], count[n], id[n] = np + 1, num, k
+			first[n], count[n], id[n], contents[n] = np + 1, num, k, i32(brushes, o + 8)
 
 			for s = from, from + num - 1 do
 				local p = u16(sides, s * 8 + 1) * 20 + 1
@@ -499,7 +499,7 @@ function NB.WorldBrushes(read, opt)
 		if yield and k % 512 == 0 then yield() end
 	end
 
-	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky, id = id}
+	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky, id = id, contents = contents}
 end
 
 -- The tree of the map: {nx, ny, nz, nd = {} (the plane of node n, from 0), child = {} ([2 n] = what is in front of it, [2 n + 1] = behind), root, open = {}, first = {}, count = {}, brush = {}}, or nil and why.
@@ -677,7 +677,7 @@ function NB.PropBoxes(read, opt)
 	local boxes, models = {}, {}
 
 	for _, p in ipairs(props) do
-		if p.solid ~= 0 then
+		if p.solid ~= 0 or opt and opt.all then
 			local m = models[p.model]
 
 			if not m then
@@ -688,7 +688,9 @@ function NB.PropBoxes(read, opt)
 			end
 
 			if m.lo then
-				boxes[#boxes + 1] = NB.PropBox(m.lo, m.hi, Vector(p.x, p.y, p.z), Angle(p.pitch, p.yaw, p.roll), p.scale or 1)
+				local b = NB.PropBox(m.lo, m.hi, Vector(p.x, p.y, p.z), Angle(p.pitch, p.yaw, p.roll), p.scale or 1)
+				if b and opt and opt.all then b.solid = p.solid ~= 0 end
+				boxes[#boxes + 1] = b
 			end
 		end
 	end
@@ -707,6 +709,22 @@ end
 
 function NB.MapPropBoxes(opt)
 	return NB.WithMap(NB.PropBoxes, opt)
+end
+
+-- what is drawn over a floor and is in no face of the world: the static props, each box with solid = does it stop a body, and the brushes and models one walks through (NG.DropSlabs). A map whose props cannot be read: the entities alone
+function NB.MapDrawnBoxes(opt)
+	local boxes = NB.WithMap(NB.PropBoxes, {all = true, yield = opt and opt.yield}) or {}
+
+	for _, e in ipairs(ents.GetAll()) do
+		local c = e:GetClass()
+
+		if (c:sub(1, 5) == "func_" or c:sub(1, 5) == "prop_") and not e:IsSolid() and not e:GetNoDraw() then
+			local lo, hi = e:WorldSpaceAABB()
+			boxes[#boxes + 1] = {lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, solid = false}
+		end
+	end
+
+	return boxes
 end
 
 -- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)

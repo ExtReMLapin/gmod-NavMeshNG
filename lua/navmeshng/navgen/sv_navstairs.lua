@@ -258,7 +258,8 @@ local function hasWorldRisers(areas, f, floor)
 	return pairsSeen > 0 and withRiser >= NS.RISER_SHARE * pairsSeen
 end
 
--- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
+-- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). Flat = it climbs less than one riser over the depth of a tread: the mesh may lay
+-- a floor a little aslant (gm_chinatown3, 8 u over 193). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
 local function flatSteps(areas, riserMin, riserMax, tread)
 	local up, down = {}, {}
 
@@ -275,7 +276,9 @@ local function flatSteps(areas, riserMin, riserMax, tread)
 
 	return function(i)
 		local A = areas[i]
-		local flat = max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
+		local alongX = abs(A.zNE + A.zSE - A.zNW - A.zSW) / 2 / (A.x1 - A.x0)
+		local alongY = abs(A.zSW + A.zSE - A.zNW - A.zNE) / 2 / (A.y1 - A.y0)
+		local flat = max(alongX, alongY) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
 
 		return not flat or (up[i] and down[i]) == true
 	end
