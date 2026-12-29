@@ -67,18 +67,7 @@ end
 
 -- the file, packed and in pieces; nil bytes = "there are no rooms"
 function S.Send(ply, bytes)
-	local data = bytes and util.Compress(bytes)
-	local count = data and math.ceil(#data / S.CHUNK) or 0
-
-	for i = 1, math.max(1, count) do
-		local piece = data and string.sub(data, (i - 1) * S.CHUNK + 1, i * S.CHUNK) or ""
-		net.Start("navmeshng_rooms_data")
-		net.WriteUInt(i - 1, 16)
-		net.WriteUInt(count, 16)
-		net.WriteUInt(#piece, 16)
-		net.WriteData(piece, #piece)
-		net.Send(ply)
-	end
+	NavMeshNG.SendPieces("navmeshng_rooms_data", bytes and util.Compress(bytes), S.CHUNK, ply)
 end
 
 S.NavLadders = function()

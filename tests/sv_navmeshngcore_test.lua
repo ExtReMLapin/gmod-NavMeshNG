@@ -116,6 +116,26 @@ return ({
 			end
 		},
 		{
+			name = "a file in pieces: PieceReader gives back the bytes once all are there; no piece = there is none; one lost or out of order gives nothing",
+			func = function()
+				local read = NavMeshNG.PieceReader()
+				expect((read(0, 3, "ab"))).to.beFalse()
+				expect((read(1, 3, "cd"))).to.beFalse()
+				local done, bytes = read(2, 3, "e")
+				expect(done).to.beTrue()
+				expect(bytes).to.equal("abcde")
+
+				expect((read(1, 2, "x"))).to.beFalse() -- no beginning
+				expect((read(0, 3, "ab"))).to.beFalse()
+				expect((read(2, 3, "e"))).to.beFalse() -- the middle one lost
+				expect((read(1, 3, "cd"))).to.beFalse() -- and nothing of it is kept
+
+				done, bytes = read(0, 0, "")
+				expect(done).to.beTrue()
+				expect(bytes).to.beNil()
+			end
+		},
+		{
 			name = "AddCvar mirrors to the soldier addon when it is there (NavMeshNG.Cvar reads it, NavMeshNG.ADOPTED names it) without putting it in the soldier's own registry; ForgetCvar takes it out of both",
 			func = function()
 				local name = "navmeshng_navsep_probe"

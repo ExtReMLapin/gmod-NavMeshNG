@@ -26,7 +26,7 @@ local function record(fn)
 
 	local real = {}
 
-	for _, k in ipairs({"Start", "WriteUInt", "WriteInt", "WriteBool", "WriteString", "Send"}) do real[k] = net[k] end
+	for _, k in ipairs({"Start", "WriteUInt", "WriteInt", "WriteBool", "WriteString", "WriteData", "Send", "Broadcast"}) do real[k] = net[k] end
 
 	net.Start = function(name) cur = {name = name, ops = {}} return true end
 	net.WriteUInt = function(v, bits)
@@ -41,7 +41,9 @@ local function record(fn)
 	end
 	net.WriteBool = function(v) op("Bool", v and true or false) end
 	net.WriteString = function(v) op("String", v) end
+	net.WriteData = function(v, n) if n > 0 then op("Data", string.sub(v, 1, n), n) end end -- no byte, nothing on the wire
 	net.Send = function(to) cur.to = to msgs[#msgs + 1] = cur cur = nil end
+	net.Broadcast = function() net.Send("all") end
 
 	local ok, err = pcall(fn)
 
@@ -156,7 +158,9 @@ local function newClient(opts)
 		ReadInt = function(bits) return take("Int", bits) end,
 		ReadBool = function() return take("Bool") end,
 		ReadString = function() return take("String") end,
+		ReadData = function(n) return take("Data", n) end,
 		Start = function(name) C.asked[#C.asked + 1] = name end,
+		WriteBool = function() end,
 		SendToServer = function() end
 	}
 
@@ -824,6 +828,37 @@ return ({
 					expect(#C.quads > 0).to.beTrue()
 					noErrors(C)
 				end
+			end
+		},
+		{
+			name = "l4. the in/out map and the rooms: what the server sends in pieces arrives whole on the client, and \"none\" drops it",
+			func = function()
+				local ZS, RS = NavMeshNG.ZonesServer, NavMeshNG.RoomsServer
+				replace(ZS, "CHUNK", 16)
+				replace(RS, "CHUNK", 16)
+				local zones = NavMeshNG.ZoneMap.Encode({boxes = {{layer = 0, x1 = 0, y1 = 0, x2 = 0, y2 = 0, state = 2, ceil = 3}}, sampleCount = 1, skipped = 0, cells = 1}, {bspSize = 1, nodeCount = 1, complete = true})
+				local w = {n = 1, g = 16, x0 = 8, y0 = 8, m = 0, doors = {}, ladders = {}, panes = {}, f = {0}, c = {200}, ix = {0}, iy = {0}, fill = {false}, sky = {}}
+				local map = NavMeshNG.RoomMap.Build(w, {count = 1, label = {1}, openings = {}, buildings = {{1}}, links = {}})
+				local rooms = NavMeshNG.RoomMap.Encode(map, {bspSize = 1, rule = 1})
+				local C = newClient({super = true, convars = {navmeshng_rooms_show = 1}})
+				local N = C.env.NavMeshNG
+				N.RoomsView.Sync()
+
+				local msgs = record(function() ZS.Send(nil, zones) end)
+				expect(#msgs > 1).to.beTrue()
+				C.deliver(msgs)
+				expect(#N.ZonesView.map.boxes).to.equal(1)
+				C.deliver(record(function() ZS.Send(nil, nil) end))
+				expect(N.ZonesView.map).to.beNil()
+
+				msgs = record(function() RS.Send(player1(), rooms) end)
+				expect(#msgs > 1).to.beTrue()
+				C.deliver(msgs)
+				expect(N.Rooms.Ready()).to.beTrue()
+				expect(N.Rooms.Info().key).to.equal(map.key)
+				C.deliver(record(function() RS.Send(player1(), nil) end))
+				expect(N.Rooms.Ready()).to.beFalse()
+				noErrors(C)
 			end
 		},
 		{

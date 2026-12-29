@@ -393,6 +393,62 @@ function C.Console(ply, text, prefix)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
+-- A file sent in net messages (the in/out map, the rooms): each is its number from 0, how many there are, its length and its bytes
+--   NavMeshNG.SendPieces(name, bytes, size, ply)   size bytes a message at most; nil bytes = "there is none" (a count of 0); nil ply = everyone
+--   NavMeshNG.ReceivePieces(name, fn)              client: fn(index, count, data) at each message
+--   NavMeshNG.PieceReader() -> read(index, count, data) -> false while some are missing (or one was lost), else true and the bytes (nil: there is none)
+
+function G.SendPieces(name, bytes, size, ply)
+	local count = bytes and math.ceil(#bytes / size) or 0
+
+	for i = 1, math.max(1, count) do
+		local piece = bytes and string.sub(bytes, (i - 1) * size + 1, i * size) or ""
+		net.Start(name)
+		net.WriteUInt(i - 1, 16)
+		net.WriteUInt(count, 16)
+		net.WriteUInt(#piece, 16)
+		net.WriteData(piece, #piece)
+
+		if ply then net.Send(ply) else net.Broadcast() end
+	end
+end
+
+function G.ReceivePieces(name, fn)
+	net.Receive(name, function()
+		local index, count, length = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
+
+		fn(index, count, length > 0 and net.ReadData(length) or "")
+	end)
+end
+
+function G.PieceReader()
+	local pieces, expected
+
+	return function(index, count, data)
+		if count == 0 then
+			pieces = nil
+
+			return true
+		end
+
+		if index == 0 then
+			pieces, expected = {data}, count
+		elseif pieces and expected == count and index == #pieces then
+			pieces[#pieces + 1] = data
+		else
+			pieces = nil
+		end
+
+		if not pieces or #pieces < expected then return false end
+
+		local bytes = table.concat(pieces)
+		pieces = nil
+
+		return true, bytes
+	end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The map-start work. The engine runs the hooks of InitPostEntity like hook.Call: in the table's order, and a hook that RETURNS a value ends the run, so the work of this addon must not
 -- depend on the other addons' hooks (seen: the navmesh repair 8 s after the load never started by itself).
 --   NavMeshNG.MapReady.Add(id, fn)   the hook (a function that answers NOTHING), and a fallback: GRACE s after the file was loaded, fn runs when the hook did not. Once only.

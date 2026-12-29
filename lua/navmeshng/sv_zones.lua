@@ -188,18 +188,7 @@ end
 
 -- the file in pieces; nil bytes = "there is no map any more"
 function S.Send(target, bytes)
-	local count = bytes and math.ceil(#bytes / S.CHUNK) or 0
-
-	for i = 1, math.max(1, count) do
-		local piece = bytes and string.sub(bytes, (i - 1) * S.CHUNK + 1, i * S.CHUNK) or ""
-		net.Start("navmeshng_zones_data")
-		net.WriteUInt(i - 1, 16)
-		net.WriteUInt(count, 16)
-		net.WriteUInt(#piece, 16)
-		net.WriteData(piece, #piece)
-
-		if target then net.Send(target) else net.Broadcast() end
-	end
+	NavMeshNG.SendPieces("navmeshng_zones_data", bytes, S.CHUNK, target)
 end
 
 local asked = setmetatable({}, {__mode = "k"})
