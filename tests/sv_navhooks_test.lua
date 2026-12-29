@@ -3,10 +3,11 @@
 --   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
 --   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}
+--   NavMeshNG_AreasChanged(areas)            {CNavArea...}: links or marks of these areas changed while the map runs
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed (for who subscribes late)
 
 local ID = "navmeshng_test_navhooks"
-local NAMES = {"NavMeshNG_GenerationStarted", "NavMeshNG_GenerationFinished", "NavMeshNG_MeshRestored", "NavMeshNG_MeshReady"}
+local NAMES = {"NavMeshNG_GenerationStarted", "NavMeshNG_GenerationFinished", "NavMeshNG_MeshRestored", "NavMeshNG_MeshReady", "NavMeshNG_AreasChanged"}
 local seen, saved = {}, {}
 local NB, NP
 
@@ -80,6 +81,27 @@ return ({
 				NavMeshNG.EmitReady("loaded", true, 3)
 				expect(reported).to.contain("boom of a listener")
 				expect(NavMeshNG.ReadyInfo().areas).to.equal(3)
+			end
+		},
+		{
+			name = "what changes in the mesh while the map runs, by the water and by the dangers, is told in one list, each area once, the areas that are gone left out; nothing changed: no hook",
+			func = function()
+				local function area(id, valid) return {id = id, IsValid = function() return valid ~= false end, GetID = function() return id end} end
+				local a, b, gone = area(1), area(2), area(3, false)
+
+				for _, module in ipairs({"NavWater", "NavHurt"}) do
+					seen = {}
+					NavMeshNG[module].State.Changed({a, b, a, gone})
+					expect(names()).to.equal("AreasChanged")
+					expect(#seen[1].a).to.equal(2)
+					expect(seen[1].a[1]).to.equal(a)
+					expect(seen[1].a[2]).to.equal(b)
+				end
+
+				seen = {}
+				NavMeshNG.EmitChanged({})
+				NavMeshNG.EmitChanged({gone})
+				expect(#seen).to.equal(0)
 			end
 		},
 		{

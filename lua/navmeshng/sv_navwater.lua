@@ -39,6 +39,7 @@ function State.Areas() return navmesh.GetAllNavAreas() end
 
 function State.Changed(areas)
 	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
+	NavMeshNG.EmitChanged(areas)
 end
 
 -- the entities of water that moves

@@ -36,6 +36,7 @@ function State.Busy() return NavMeshNG.NavWater.State.Busy() end
 
 function State.Changed(areas)
 	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
+	NavMeshNG.EmitChanged(areas)
 end
 
 function State.Triggers() return ents.FindByClass("trigger_hurt") end
