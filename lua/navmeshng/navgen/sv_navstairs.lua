@@ -164,11 +164,12 @@ end
 -- Sand dunes and hills are cut into flat areas too (measured on gm_construct, the owner's screenshot: a 10-area "flight" with risers of 6 to 9 u was a dune), so flat treads with a small
 -- riser prove nothing by themselves. With opt.areas (the list given to Detect) and opt.floor(x, y, zHint) -> z | nil (the real floor, e.g. W.floor of the generator) a flight must also have
 -- a RISER in the world: between the centres of two linked treads of the flight the floor, read every NS.FLOOR_INC (2) u, jumps by NS.RISER_JUMP (3) u or more between two samples (a 45 degree
--- ramp rises 2 u over 2 u); at least NS.RISER_SHARE (0.6) of the linked pairs must show one. No floor read at all (nil answers) proves nothing: the flight is dropped.
+-- ramp rises 2 u over 2 u) and its jumps make at least NS.CLIMB_SHARE (0.5) of the climb (a slope with a rim is none); at least NS.RISER_SHARE (0.6) of the linked pairs must show one. No floor read at all (nil answers) proves nothing: the flight is dropped.
 -- With opt.areas a flat area is picked only when it is a step (flatSteps; owner, 2026-12-29).
 NS.FLOOR_INC = 2
 NS.RISER_JUMP = 3
 NS.RISER_SHARE = 0.6
+NS.CLIMB_SHARE = 0.5
 
 local function hasWorldRisers(areas, f, floor)
 	local inFlight = {}
@@ -189,19 +190,22 @@ local function hasWorldRisers(areas, f, floor)
 				local zB = (B.zNW + B.zNE + B.zSE + B.zSW) / 4
 				local hint = math.max(zA, zB) + 4
 				local n = math.max(1, math.floor(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / NS.FLOOR_INC))
-				local prev, jumped = nil, false
+				local first, prev, jumped, climbed = nil, nil, false, 0
 
 				for k = 0, n do
 					local t = k / n
 					local z = floor(ax + (bx - ax) * t, ay + (by - ay) * t, hint)
 
-					if z and prev and math.abs(z - prev) >= NS.RISER_JUMP then
-						jumped = true
+					if z and prev and math.abs(z - prev) >= NS.RISER_JUMP then jumped, climbed = true, climbed + z - prev end
 
-						break
-					end
+					first, prev = first or z, z or prev
+				end
 
-					prev = z or prev
+				-- what goes up and down again is no climb
+				if jumped then
+					local rise = prev - first
+
+					jumped = climbed * (rise < 0 and -1 or 1) >= NS.CLIMB_SHARE * math.abs(rise)
 				end
 
 				pairsSeen = pairsSeen + 1

@@ -101,6 +101,20 @@ return ({
 			end
 		},
 		{
+			name = "BUG: StairIndices with the real floor: a smooth slope with a rim between its flat areas is no staircase, the steps must make half of the climb",
+			func = function()
+				local areas = ends(flight(5, 10), 10)
+				local flights = NS.Detect(areas, {})
+				-- 10 u of climb each 25 u, `rim` of them at once
+				local function picked(rim) return #NS.StairIndices(flights, {areas = areas, floor = function(_, y) return math.floor(y / 25) * rim + y * (10 - rim) / 25 end}) end
+
+				expect(picked(3)).to.equal(0)
+				expect(picked(6)).to.equal(5)
+				-- a sleeper of 8 u across the slope: up and down again
+				expect(#NS.StairIndices(flights, {areas = areas, floor = function(_, y) return y * 10 / 25 + (y % 25 < 8 and 8 or 0) end})).to.equal(0)
+			end
+		},
+		{
 			name = "StairIndices: a flat area is a step when one goes up from it and down from it within the depth of a step; not a room with a flight at each end, the floor at the foot, the corner between two flights nor the landing at the top (gm_k9, gm_late, d1_trainstation_03, 2026-12-29)",
 			func = function()
 				local up = T(2, 0, 0, 40, 40, 0, {[1] = true, [3] = true}, 4096) -- one area over five steps

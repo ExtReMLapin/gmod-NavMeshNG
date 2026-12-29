@@ -158,6 +158,30 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a smooth slope with a rim is no STAIRS: the steps must make at least half of the climb (gm_white_forest_valley: the roof at -4088 -4289 326, the railway at -6200 275 -210)",
+			func = function()
+				-- the roof: a beam of 3 u, 94 u of sheet metal at 1.1 u for 2 u, the ridge of 6 u and the start of the other side
+				local function roof(x) return x < 6 and 201 or x < 10 and 204 or x < 180 and 203.6 + (x - 10) * 0.553 or x < 188 and 303.6 + (x - 180) * 0.553 or 308 - (x - 188) * 0.553 end
+				-- the railway: sleepers and rails up and down again on a slope of 39 u
+				local function rails(x) return x * 0.186 + (x >= 60 and x < 110 and 8 or 0) + ((x >= 70 and x < 74 or x >= 96 and x < 100) and 5 or 0) end
+				local function marked(f, x1)
+					local a = {x0 = 0, y0 = 0, x1 = x1, y1 = 104, zNW = f(1), zNE = f(x1 - 1), zSE = f(x1 - 1), zSW = f(1)}
+
+					return bit.band(NG.AreaAttributes(world(f), a, {}), NG.ATTR.STAIRS) ~= 0
+				end
+
+				expect(marked(roof, 198)).to.beFalse()
+				expect(marked(function(x) return roof(198 - x) end, 198)).to.beFalse() -- the other side, down
+				expect(marked(rails, 210)).to.beFalse()
+				-- worn steps: 6 u of riser, 4 u of slope on each tread, up and down
+				local function worn(x) return math.floor(x / 14) * 6 + x * 4 / 14 end
+				expect(marked(worn, 140)).to.beTrue()
+				expect(marked(function(x) return worn(140 - x) end, 140)).to.beTrue()
+				-- the same with more slope than steps
+				expect(marked(function(x) return math.floor(x / 14) * 4 + x * 6 / 14 end, 140)).to.beFalse()
+			end
+		},
+		{
 			name = "AreaAttributes: an edge over a 400 u drop is CLIFF; behind a wall, or over a 100 u drop, it is not",
 			func = function()
 				local roof = function(x) return x <= 130 and 0 or -400 end

@@ -3,7 +3,8 @@
 -- PostProcessCliffAreas 4905-4950; NextBotPathFollow.cpp 914: PRECISE turns the avoidance side-step off; 1226: no climb-jump on STAIRS; read only, never copied),
 -- re-done on the generator's world seam (W.floor, W.below, W.clear, W.headroom) so the tests run them on synthetic worlds:
 --   STAIRS   a rise of more than a step along the slope of the area made of STEPS: floor heights read every 2 u along three lines show a jump of 3 u or more between two
---            samples (steeper than any walkable ramp, whose rise over 2 u is at most 2 u at the slope limit) and none above the step height; a ramp has no jump.
+--            samples (steeper than any walkable ramp, whose rise over 2 u is at most 2 u at the slope limit) and none above the step height; a ramp has no jump. The jumps
+--            make at least half of the rise (NG.STAIR_SHARE): a smooth roof with a rim and a ridge is no stairs.
 --   CLIFF    an edge of the area over a drop of NG.CLIFF_DROP (300 u, the engine's CliffHeight) or more, or over nothing at all: a point 32 u past the edge, reached
 --            by a clear line at knee height (a wall in between is not a cliff) and by a body (nor is a railing), with no floor within 300 u below.
 --   NO_JUMP  a ceiling so low that even a jump of one step hits it: less than 72 + 18 u of headroom at the centre and the middle of two edges.
@@ -20,13 +21,14 @@ NG.CLIFF_DROP = 300
 NG.CLIFF_OUT = 32 -- how far past the edge the drop is looked for
 NG.STAIR_INC = 2 -- the floor is read every this many u along a stair test line
 NG.STAIR_MIN = 3 -- a jump of this much between two samples is a step (a 45 degree ramp rises 2 u over 2 u)
+NG.STAIR_SHARE = 0.5 -- the steps make at least this share of the climb: a roof with a rim and a ridge, a railway up a hill are slopes (gm_white_forest_valley)
 NG.NOJUMP_HEADROOM = 72 + 18
 
 local band, bor = bit.band, bit.bor
 local cellOf = NG.CellOf
 
--- zs: floor heights along a line, NG.STAIR_INC apart. "yes": a rise of more than `step` made of steps; "no": a hole, a jump above the step, or a smooth rise of more
--- than a step (a ramp); "maybe": the rise is under the step (nothing to say).
+-- zs: floor heights along a line, NG.STAIR_INC apart. "yes": a rise of more than `step` made of steps; "no": a hole, a jump above the step, or a rise of more
+-- than a step that is smooth (a ramp) for more than half (what goes up and down again, a rail, is no step); "maybe": the rise is under the step (nothing to say).
 function NG.StairsProfile(zs, step, minStep)
 	step = step or 18
 	minStep = minStep or NG.STAIR_MIN
@@ -43,18 +45,21 @@ function NG.StairsProfile(zs, step, minStep)
 
 	if keys ~= n or n < 2 then return "no" end
 
-	if math.abs(zs[n] - zs[1]) <= step then return "maybe" end
+	local rise = zs[n] - zs[1]
 
-	local steps = 0
+	if math.abs(rise) <= step then return "maybe" end
+
+	local steps, climbed = 0, 0
 
 	for i = 2, n do
-		local dz = math.abs(zs[i] - zs[i - 1])
+		local d = zs[i] - zs[i - 1]
+		local dz = math.abs(d)
 
 		if dz > step then return "no" end
-		if dz >= minStep then steps = steps + 1 end
+		if dz >= minStep then steps, climbed = steps + 1, climbed + d end
 	end
 
-	return steps >= 2 and "yes" or "no"
+	return steps >= 2 and climbed / rise >= NG.STAIR_SHARE and "yes" or "no"
 end
 
 local function surface(a, x, y)
