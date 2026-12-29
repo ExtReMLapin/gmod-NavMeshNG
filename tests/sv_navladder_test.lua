@@ -574,6 +574,30 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a thing in front of the wall (an invisible brush 2 u thick) does not shorten the nav ladder: it is made again further out (d1_canals_05, 3468 6410: 2 u high instead of 102)",
+			func = function()
+				local create, made = navmesh.CreateNavLadder, 0
+
+				-- the engine moves an end to the first height where the line in front of it is free: none within 2 u of the wall
+				navmesh.CreateNavLadder = function(top, bottom, width, normal, height)
+					made = made + 1
+					return create(top.x < 12002 and bottom + Vector(0, 0, 2) or top, bottom, width, normal, height)
+				end
+
+				local before = #navmesh.GetAllNavAreas()
+				local ok, lad = pcall(NL.Create, Vector(12000, 12000, 9100), Vector(12000, 12000, 9000), 32, Vector(1, 0, 0))
+				navmesh.CreateNavLadder = create
+
+				expect(ok).to.beTrue()
+				local long, x = lad:GetLength(), lad:GetTop().x
+				lad:Remove()
+				expect(math.Round(long)).to.equal(100)
+				expect(x).to.equal(12002) -- no further than needed
+				expect(made).to.equal(3)
+				expect(#navmesh.GetAllNavAreas()).to.equal(before)
+			end
+		},
+		{
 			name = "the engine joins a new ladder to the nearest area however far it is: NL.Create gives a ladder joined to nothing",
 			func = function()
 				local lad = NL.Create(Vector(12000, 12000, 9100), Vector(12000, 12000, 9000), 32, Vector(1, 0, 0))

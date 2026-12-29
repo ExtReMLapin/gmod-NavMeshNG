@@ -20,7 +20,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 
 | Case | What is done | Seen on |
 |---|---|---|
-| ladders: wrong side, too high to reach, several floors, under a locked hatch, over a dumpster | one nav ladder from each floor to the next, joined at both ends | `rp_downtown_v2`, `d1_trainstation_02` |
+| ladders: wrong side, too high to reach, several floors, under a locked hatch, over a dumpster | one nav ladder from each floor to the next, joined at both ends, at its full height even behind an invisible brush | `rp_downtown_v2`, `d1_trainstation_02` |
 | low passages | in the mesh, marked "crouch" | |
 | stairs | marked; a smooth slope is not one, even with a rim and a ridge (a roof) or rails across it: the steps make at least half of the climb | `gm_chinatown3`, `gm_white_forest_valley` |
 | drops and gaps | links to jump over or fall, one way when nobody comes back | `gm_construct` |

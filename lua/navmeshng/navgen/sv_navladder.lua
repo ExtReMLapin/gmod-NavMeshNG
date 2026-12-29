@@ -846,12 +846,14 @@ local function createAlone(top, bottom, width, normal)
 end
 
 -- The engine moves each end to the first height where 32 u are free in front of the ladder. On the very face of a ladder brush none is (the line starts in the brush): the nav ladder had no height at all
--- (measured on gm_construct: 0 u of 80; whole at 0.03 u from the face). A ladder that is cut is made again 1 u out of the wall.
+-- (measured on gm_construct: 0 u of 80; whole at 0.03 u from the face). A ladder that is cut is made again 1 u out of the wall, then 2 and 4 (d1_canals_05: an invisible brush 2 u thick on it).
 function NL.Create(top, bottom, width, normal)
 	local lad = createAlone(top, bottom, width, normal)
 
-	if lad and lad:GetLength() < top:Distance(bottom) - 1 then
-		local out = createAlone(top + normal, bottom + normal, width, normal)
+	for _, d in ipairs({1, 2, 4}) do
+		if not lad or lad:GetLength() >= top:Distance(bottom) - 1 then break end
+
+		local out = createAlone(top + normal * d, bottom + normal * d, width, normal)
 
 		if out and out:GetLength() > lad:GetLength() then lad, out = out, lad end
 		if out then out:Remove() end
