@@ -108,5 +108,7 @@ net.Receive("navmeshng_navprep_progress", function()
 
 	local raw = {phase = net.ReadString(), pct = net.ReadUInt(7), state = net.ReadUInt(2), newVersion = net.ReadBool()}
 
+	if raw.newVersion then raw.from, raw.to = net.ReadUInt(16), net.ReadUInt(16) end
+
 	V.Receive(NPG.Decode(raw))
 end)

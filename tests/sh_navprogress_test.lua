@@ -137,6 +137,16 @@ return ({
 				p:Finish(false)
 				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.beNil() -- failed: the red title alone
 				expect(NPG.Decode({phase = "sampling", pct = 1, state = 0, newVersion = 1}).newVersion).to.beFalse()
+
+				-- with the versions (owner, 2026-12-29): from the one of the mesh to ours; none noted in the mesh: ours alone
+				p = NPG.New({sampling = 1})
+				p.newVersion, p.from, p.to = true, 20, 22
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.equal("New generator version: V20 -> V22")
+				p.from = nil
+				expect(NPG.Encode(p).from).to.equal(0)
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.equal("New generator version: V22")
+				p.newVersion = false
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.beNil()
 			end
 		},
 		{

@@ -286,15 +286,17 @@ return ({
 			name = "Run: the generation is told when it only happens because our generator has a new version, and in no other case; a rebuild by hand after it is not one",
 			func = function()
 				for verdict, want in pairs({ours_old = true, stale_map = false, none = false, foreign = false}) do
-					local W = fakeWorld({generateNow = true, generateResult = {areas = 5}, verdict = {verdict = verdict, action = "regenerate", reason = "r"}})
-					local told, real = {}, W.generate
-					W.generate = function(done, save, fresh, newVersion) told[#told + 1] = newVersion == true return real(done, save, fresh, newVersion) end
+					local W = fakeWorld({generateNow = true, generateResult = {areas = 5}, verdict = {verdict = verdict, action = "regenerate", reason = "r", gen = 9}})
+					local told, from, real = {}, {}, W.generate
+					W.generate = function(done, save, fresh, newVersion, fromGen) told[#told + 1] = newVersion == true from[#told] = fromGen or 0 return real(done, save, fresh, newVersion) end
 					NB.ranFor = nil
 					expect(NB.Run(W).act).to.equal("generate")
 					expect(#told).to.equal(1)
 					expect(verdict .. tostring(told[1])).to.equal(verdict .. tostring(want))
 					expect((NB.Rebuild(W))).to.beTrue()
 					expect(told[2]).to.beFalse()
+					expect(verdict .. from[1]).to.equal(verdict .. (want and 9 or 0)) -- the version of the mesh that was there, for the tag
+					expect(from[2]).to.equal(0)
 				end
 
 				NB.ranFor = nil

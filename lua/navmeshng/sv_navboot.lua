@@ -257,7 +257,7 @@ function NB.PutStairs(data, areas, yield)
 end
 
 local function generate(W, plan, fresh)
-	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save, fresh, plan.newVersion)
+	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save, fresh, plan.newVersion, plan.fromGen)
 end
 
 -- a generation asked for at any time (navmesh.BeginGeneration, sv_navdetour.lua): a fresh mesh, not the cached one, saved and announced as at boot
@@ -336,7 +336,8 @@ function NB.Run(W)
 	if plan.act == "off" or plan.act == "done" or plan.act == "busy" then return plan end
 
 	NB.ranFor = inp.map
-	plan.newVersion = inp.verdict == "ours_old" -- the players read it beside the bar (NPG.Tag)
+	plan.newVersion = inp.verdict == "ours_old" -- the players read it beside the bar (NPG.Tag), with the version of that mesh
+	plan.fromGen = plan.newVersion and inp.gen or nil
 	-- ours, gen: who made the loaded mesh (NP.MeshOrigin). NavRepair leaves ours alone, the carry takes no ladder of it; NavSliver runs on every mesh, ours too
 	NB.last = {map = inp.map, verdict = inp.verdict, plan = plan, at = os.time(), ours = inp.ours, gen = inp.gen, parts = table.Copy(inp.parts or {})}
 
@@ -534,11 +535,11 @@ function NB.RealWorld()
 	end
 
 	-- the product's generation: the fine grid (navmeshng_fallback_generate_cell), the cache of the mesh when its signature fits, the 26 u grid once when the cap refuses the fine one
-	function W.generate(done, save, fresh, newVersion)
+	function W.generate(done, save, fresh, newVersion, fromGen)
 		local NP = NavMeshNG.NavPrep
 
 		local function opts(cell)
-			local o = {cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, replace = true, everyone = NB.ProgressForAll(), newVersion = newVersion}
+			local o = {cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, replace = true, everyone = NB.ProgressForAll(), newVersion = newVersion, fromGen = fromGen}
 			local use = NP.CacheAllowed({generate = true, replace = true, seed = "spawns"}, o)
 			o.cacheRead, o.cacheWrite = use and not fresh, use
 			o.fitGrid = save and NB.KeepOriginal or nil -- the generation may write maps/<map>.nav on its way: the mesh is saved there at the end
