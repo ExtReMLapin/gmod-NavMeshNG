@@ -58,8 +58,6 @@ local function f32(s, i)
 	return sign * (1 + m / 8388608) * 2 ^ (e - 127)
 end
 
-NB.F32, NB.U32, NB.I32 = f32, u32, i32
-
 -- x in single precision, as the engine keeps every number
 local function single(x)
 	local big = x * (2 ^ 29 + 1)

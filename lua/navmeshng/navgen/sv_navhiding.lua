@@ -14,8 +14,7 @@
 --   HD.Compute(area) -> {{pos, flags}, ...}      the spots the engine rule gives for one area (no write)
 --   HD.Apply(areas, opts) -> {areas, spots, in_cover, exposed, skipped}
 --        opts.yield: function(done, total) called every opts.every (default 50) areas (a job's job:step; the frame budget of a generation)
---        opts.skip_if_present: an area that already has a spot of kind 1 or 8 is left alone (default true: never double the engine's spots on a mesh it analysed)
---        opts.blocks: NavMeshNG.NavBlocks table of the same areas (NAVSOTA1): the strips between two block-mates are not read (same spots)
+--        an area that already has a spot of kind 1 or 8 is left alone (never double the engine's spots on a mesh it analysed)
 --
 -- CNavArea has AddHidingSpot but no way to remove or clear a spot, so Apply twice doubles them: the skip rule above is what makes a second call harmless.
 --
@@ -23,7 +22,7 @@
 -- frames (the budget `navmeshng_navprep_ms_per_frame`):
 --   HD.Wanted() -> bool                          the convar
 --   HD.Start(areas, opts, onDone) -> true | false, why   the sliced run: a timer that exists only while it runs (opts.clock, opts.every, opts.reason, opts.to: tests and the command)
---   HD.Step()                                    one frame of it (the hook; tests call it by hand)       HD.Busy() / HD.Status() / HD.Cancel()
+--   HD.Step()                                    one frame of it (the hook; tests call it by hand)       HD.Busy() / HD.Cancel()
 --   HD.Schedule(reason, opts) -> true | false, why   start it over the mesh in memory (every path that lays down a mesh that is not the engine's calls this; inside the
 --                                                generation job NP.Generate runs HD.Apply itself in the same coroutine and the same progress bar, phase "hiding")
 --   HD.Summary(result, total) -> one line (<= 200 bytes, a chat line)
@@ -149,17 +148,11 @@ end
 
 function HD.Apply(areas, opts)
 	opts = opts or {}
-	local skipPresent = opts.skip_if_present ~= false
 	local every = opts.every or 50
-	local r = {areas = 0, spots = 0, in_cover = 0, exposed = 0, skipped = 0, scanned = 0, blockSkipped = 0}
-	-- NAVSOTA1 (R4): opts.blocks = the table of NavMeshNG.NavBlocks built over THESE areas. A strip with block-mates on two opposite sides has a neighbour that meets its whole side on
-	-- each: no corner has two sides with 20 u of free edge, so the rule below gives it no spot. It is skipped without the four engine reads of HD.Compute (same spots, tested)
-	local blockSkip = opts.blocks and opts.blocks.skipId
+	local r = {areas = 0, spots = 0, in_cover = 0, exposed = 0, skipped = 0, scanned = 0}
 
 	for i, a in ipairs(areas) do
-		if blockSkip and blockSkip[a:GetID()] then
-			r.blockSkipped = r.blockSkipped + 1
-		elseif skipPresent and #a:GetHidingSpots(9) > 0 then
+		if #a:GetHidingSpots(9) > 0 then
 			r.skipped = r.skipped + 1
 		else
 			local list = HD.Compute(a)
@@ -198,12 +191,6 @@ local running -- {co, areas, count, clock, sliceEnd, frames, worstMs, t0, onDone
 
 function HD.Busy()
 	return running ~= nil
-end
-
-function HD.Status()
-	if not running then return nil end
-
-	return {reason = running.reason, done = running.done, total = #running.areas, frames = running.frames, pct = math.floor(running.progress:Pct() * 100)}
 end
 
 -- one line for the chat / console: the numbers of a result (HD.Apply's table plus ms, worstMs, frames when the run measured them); total = the areas of the mesh
@@ -253,14 +240,12 @@ function HD.Start(areas, opts, onDone)
 	local NPG = NavMeshNG.NavProgress
 	local clock = opts.clock or SysTime
 	local every = opts.every or HD.EVERY
-	local job = {areas = areas, count = navmesh.GetNavAreaCount(), clock = clock, frames = 0, worstMs = 0, done = 0, onDone = onDone, reason = opts.reason or "?", sendAt = 0, to = opts.to, sliceEnd = 0}
+	local job = {areas = areas, count = navmesh.GetNavAreaCount(), clock = clock, frames = 0, worstMs = 0, onDone = onDone, reason = opts.reason or "?", sendAt = 0, to = opts.to, sliceEnd = 0}
 	job.progress = NPG.New({hiding = 1})
 	job.t0 = clock()
 
 	job.co = coroutine.create(function()
-		-- NAVSOTA1 (R4): the sidecar table of blocks (opts.blocks of HD.Apply) is on the branch navmeshng-ui; no table here
 		return HD.Apply(areas, {every = every, yield = function(done, total)
-			job.done = done
 			local now = clock()
 			job.progress:Update("hiding", done, total, now)
 

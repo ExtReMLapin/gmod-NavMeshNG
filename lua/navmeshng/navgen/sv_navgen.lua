@@ -23,7 +23,6 @@
 --   NavMeshNG.NavGen.CellOrder(G)              -> cells in a numeric order that does not depend on the sampling order: column key, then floor height
 --   NavMeshNG.NavGen.Find(G, ix, iy, z)        -> the cell of the column (ix, iy) whose floor is within one layer of z, or nil
 --   NavMeshNG.NavGen.Rectangles(G, opt)        -> R {count, x0[], y0[], x1[], y1[] (cell indices, inclusive), z[] (mean), zf[] (first cell), gx[], gy[] (height change per cell), id[cell]}
---   NavMeshNG.NavGen.Footprint(G, R, i)        -> x0, y0, x1, y1 in world units: the rectangle dilated by half a body
 --   NavMeshNG.NavGen.Links(G, R)               -> L {adj[a][b] = true}
 --   NavMeshNG.NavGen.Key(ix, iy)               -> the number that names a column
 --   NavMeshNG.NavGen.BuildSeeds / GridSeeds / PointSeeds / PropSeeds  seeds without an engine mesh (spawns, ground nodes, a lattice of floor probes, the tops of the static props; W.below is their seam function)
@@ -558,8 +557,6 @@ local function boxAt(boxes, x, y, z)
 
 	return nil
 end
-
-NG.BoxAt = boxAt
 
 -- does the seed sd lie on a floor the map does not draw, that it says nothing of? The sky that closes the map from below is no place even for a ground node: a graph made by a machine has nodes on it
 local function onHidden(W, sd, x, y, z)
@@ -1258,14 +1255,6 @@ function NG.GreedyRectangles(G, opt)
 	end
 
 	return R
-end
-
--- The rectangle dilated by half a body: the floor the soldier can really stand on, which is what the "narrower than the body" probe judges.
-function NG.Footprint(G, R, i, opt)
-	local half = ((opt and opt.body) or D.body) / 2
-	local cell = G.cell
-
-	return R.x0[i] * cell - half, R.y0[i] * cell - half, R.x1[i] * cell + half, R.y1[i] * cell + half
 end
 
 -- How far (in cells: 0 or 0.5) each side of rectangle i reaches beyond its outer cell centres: a side fully shared with neighbouring rectangles goes out half a
@@ -2381,7 +2370,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 end
 
 -- ng5 item 3 LADDER LINKS: the map's ladders (sv_navladder.lua: NL.Find) as links between the rectangle at the foot and
--- the one at the top, both ways (down only when it begins too high to be climbed: drop), kind "ladder" (L.ladder[a][b]); NG.Connectivity and NG.Keep count them, NG.ToNavMesh connects them in the engine only with opt.ladders (the engine's own
+-- the one at the top, both ways (down only when it begins too high to be climbed: drop), kind "ladder" (L.ladder[a][b]); NG.Connectivity and NG.Keep count them, NG.ToNavMesh does not connect them (the engine's own
 -- ladder object is what a path climbs: NL.Make makes it). ladders = {{bottom = {x, y, z}, top = {x, y, z}}, ...}: floor points (the foot of the ladder, the landing at its
 -- top). A point is snapped to the nearest cell within two cells (a ladder lies on a wall, its foot is not on a cell centre) and 30 u of height. Returns the number of directed links
 -- and {placed, missing (an end with no cell), same (both ends in one rectangle)}.
@@ -3784,15 +3773,6 @@ function NG.ToNavMesh(G, R, L, opt)
 				if T then
 					for b in pairs(T[a]) do
 						if areas[b] then connect(a, b) end
-					end
-				end
-			end
-
-			-- ladder links (NG.LadderLinks) only on request: the engine climbs a ladder through its own nav ladder object, an area link would walk the soldier into the wall
-			if opt and opt.ladders and L.ladder then
-				for b in pairs(L.ladder[a]) do
-					if areas[b] then
-						areas[a]:ConnectTo(areas[b])
 					end
 				end
 			end
