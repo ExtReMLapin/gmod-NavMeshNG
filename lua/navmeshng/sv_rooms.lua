@@ -70,17 +70,7 @@ function S.Send(ply, bytes)
 	NavMeshNG.SendPieces("navmeshng_rooms_data", bytes and util.Compress(bytes), S.CHUNK, ply)
 end
 
-S.NavLadders = function()
-	local seen, out = {}, {}
-
-	for _, area in ipairs(navmesh.GetAllNavAreas()) do
-		for _, l in ipairs(area:GetLadders()) do
-			if not seen[l:GetID()] then seen[l:GetID()], out[#out + 1] = true, l end
-		end
-	end
-
-	return out
-end
+S.NavLadders = function() return NavMeshNG.Require("NavLadder").Placed() end
 
 -- The rooms know the line the climber follows, not the side the ladder is on: the nav ladder of the mesh knows it. Only the drawing needs it, so it is not in the file.
 -- -> {{id (of the opening), foot, head, normal (to the climber), width}, ...}, without the ladders the mesh has not

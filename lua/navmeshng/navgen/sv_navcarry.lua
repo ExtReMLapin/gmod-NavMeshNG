@@ -146,15 +146,10 @@ end
 
 -- the ladders that exist now
 local function existing()
-	local list, seen = {}, {}
+	local list = {}
 
-	for _, a in ipairs(navmesh.GetAllNavAreas()) do
-		for _, l in ipairs(a:GetLadders() or {}) do
-			if not seen[l:GetID()] then
-				seen[l:GetID()] = true
-				list[#list + 1] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal(), width = l:GetWidth()}
-			end
-		end
+	for i, l in ipairs(NavMeshNG.Require("NavLadder").Placed()) do
+		list[i] = {top = l:GetTop(), bottom = l:GetBottom(), normal = l:GetNormal(), width = l:GetWidth()}
 	end
 
 	return list
