@@ -579,6 +579,12 @@ local ok, err = pcall(function()
 
 		if M then
 			r.areas, r.links, r.ladders, r.spots = #M.areas, M.links, #M.ladders, M.spots
+
+			-- the areas in one number, to compare two games (a dedicated server and a client)
+			local t = {}
+			for k, a in ipairs(M.areas) do t[k] = name(a) .. " " .. a.attr .. " " .. #a.to end
+			table.sort(t)
+			r.crc = util.CRC(table.concat(t, "\n"))
 			if first then out.compare[i - 1] = compare(first, M) else first = M end
 		end
 	end
