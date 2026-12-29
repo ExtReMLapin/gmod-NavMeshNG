@@ -1,0 +1,653 @@
+-- NAVSOLID (2026-12-29): THE MAP PROVIDER. The generator asks its world (W, NG.TraceWorld) millions of times whether a body fits, whether it passes and where the floor is; most of the price of a trace is the
+-- call into the engine, not the geometry. Here the map file is read once (sv_navbsp.lua: the brushes, the displacements, the static props) into flat arrays, and those questions are answered in Lua.
+-- THE RULE: IN DOUBT, ASK THE ENGINE. A contact by a hair, a displacement that is touched, a prop, an obstacle entity, a place out of the map, a long move: the trace of W is asked, so the mesh is the same.
+-- What is answered here follows the engine: a body or a line is stopped by a brush when it is inside all its planes (pushed out by the half size of the body), and stops 1/32 u before it.
+--
+--   NS.Load(read, opt) -> S | nil, why     read(offset, length) -> string, as in sv_navbsp.lua; opt = {mask, zones, yield}. zones = {{x0, y0, z0, x1, y1, z1, planes = {{nx, ny, nz, d}, ...}, line = false}, ...}:
+--        a body or a line that touches one is left to the engine (line = false: lines go through it)
+--   NS.Map(opt) -> S | nil, why            the loaded map with its static props and, with opt.entities, what stops a body there (the filters of NG.TraceWorld)
+--   NS.World(W, S, opt) -> W2              W, with floor, fits, fitsLow, sweep and sweepLow answered from S when they can be; opt as NG.TraceWorld; W.counts[name] = {calls, asked}
+--   S.Rest / S.Move / S.Down               the three questions (below); S.stats = {brushes, triangles, zones, items, mb, seconds}
+
+local NS = {}
+NavMeshNG.NavSolid = NS
+
+NS.SIZE = 52 -- u: the side of a bucket
+NS.REACH = 31 -- u: a bucket lists what is within this of it: half a body and half its move
+NS.HAIR = 0.01 -- u: closer to a face than this, the engine's single precision decides
+NS.LINE_HAIR = 0.05 -- u: the same for a line: the engine finds the brushes of a line by the halves of the map it crosses
+NS.EDGE = 16384 -- u: the map cannot be larger
+NS.MEM_SHARE = 8 -- of the memory the generator may use (NavMem.CapMB), the map gets one part in this many
+
+local FREE, BLOCKED, ASK = 1, 0, 2
+NS.FREE, NS.BLOCKED, NS.ASK = FREE, BLOCKED, ASK
+
+local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops, and how far after one it leaves a brush (not one of six straight sides): the two are told apart from PAD before to HAIR after
+local PAD = STOP + NS.HAIR
+local STEEP = 0.1 -- a triangle that looks up less than this is left to the engine: its height is not precise, or it is seen from behind
+local FLAT = 0.001 -- a side whose axis is that of the face says nothing more than the face
+local floor, ceil, abs, max, min, sqrt, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.sqrt, math.huge
+local band, rshift, tobit = bit.band, bit.rshift, bit.tobit
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- Reading
+
+-- the triangles of the displacements that stop something: their corners in vx, vy, vz, and for each the three numbers of its corners; hull, ray: does it stop a body, a line
+local function triangles(read, opt)
+	local NB = NavMeshNG.Require("NavBsp")
+	local bsp, why = NB.Parse(read, opt)
+
+	if not bsp then return nil, why end
+
+	local T = {n = 0, nv = 0, vx = {}, vy = {}, vz = {}, a = {}, b = {}, c = {}, hull = {}, ray = {}}
+	local tags = NB.Lump(read, 48)
+
+	if not tags then return nil, "the displacement triangles could not be read (or decompressed)" end
+
+	local byte = string.byte
+
+	for _, f in ipairs(bsp.faces) do
+		local d = f.disp >= 0 and bsp.disp[f.disp]
+
+		if d and band(d.contents, opt.mask) ~= 0 then
+			local n, x, y, z = NB.DispGrid(bsp, f)
+
+			if not n or (d.tstart + 2 * (n - 1) ^ 2) * 2 > #tags then return nil, "a displacement is not understood" end
+
+			-- the top bit says that this field holds flags: no hull 4, no ray 8
+			local flags = d.flags >= 2147483648 and d.flags or 0
+			local hull, ray = band(flags, 4) == 0, band(flags, 8) == 0
+			local base, tag = T.nv, d.tstart
+
+			for k = 0, n * n - 1 do
+				T.nv = T.nv + 1
+				T.vx[T.nv], T.vy[T.nv], T.vz[T.nv] = x[k], y[k], z[k]
+			end
+
+			local function add(a, b, c)
+				-- 32: the mapper's tool removed this triangle
+				if band(byte(tags, tag * 2 + 1), 32) == 0 then
+					local i = T.n + 1
+					T.n, T.a[i], T.b[i], T.c[i], T.hull[i], T.ray[i] = i, base + a + 1, base + b + 1, base + c + 1, hull, ray
+				end
+
+				tag = tag + 1
+			end
+
+			-- two triangles a square, cut along one diagonal then the other, as a draughtboard
+			for i = 0, n - 2 do
+				for j = 0, n - 2 do
+					local k = i * n + j
+
+					if k % 2 == 1 then
+						add(k, k + n, k + 1)
+						add(k + 1, k + n, k + n + 1)
+					else
+						add(k, k + n, k + n + 1)
+						add(k, k + n + 1, k + 1)
+					end
+				end
+			end
+
+			if opt.yield then opt.yield() end
+		end
+	end
+
+	return T
+end
+
+-- the box of a convex: its axial planes, which the compiler gives every brush (its own, or bevels)
+local function boxOf(B, i)
+	local x0, y0, z0, x1, y1, z1 = -huge, -huge, -huge, huge, huge, huge
+
+	for p = B.first[i], B.first[i] + B.count[i] - 1 do
+		local a, b, c, d = B.nx[p], B.ny[p], B.nz[p], B.nd[p]
+
+		if a == 1 then x1 = min(x1, d) elseif a == -1 then x0 = max(x0, -d)
+		elseif b == 1 then y1 = min(y1, d) elseif b == -1 then y0 = max(y0, -d)
+		elseif c == 1 then z1 = min(z1, d) elseif c == -1 then z0 = max(z0, -d) end
+	end
+
+	return x0, y0, z0, x1, y1, z1
+end
+
+-- buckets: FIRST[k] .. FIRST[k + 1] - 1 = where the items of bucket k are in ITEM. each(fn) calls fn(item, x0, y0, x1, y1) for every item; margin = how far from a bucket an item is still listed
+local function buckets(each, g, margin, yield)
+	local FIRST, ITEM, total = {}, {}, 0
+	local SIZE, NX, NY = NS.SIZE, g.nx, g.ny
+
+	for k = 1, NX * NY + 1 do FIRST[k] = 0 end
+
+	local function cells(fn)
+		each(function(i, x0, y0, x1, y1)
+			local a, b = max(floor((x0 - margin - g.x) / SIZE), 0), min(floor((x1 + margin - g.x) / SIZE), NX - 1)
+			local c, d = max(floor((y0 - margin - g.y) / SIZE), 0), min(floor((y1 + margin - g.y) / SIZE), NY - 1)
+
+			for ix = a, b do
+				for k = ix * NY + c + 1, ix * NY + d + 1 do fn(k, i) end
+			end
+
+			if yield and i % 256 == 0 then yield() end
+		end)
+	end
+
+	cells(function(k) FIRST[k] = FIRST[k] + 1 total = total + 1 end)
+
+	if total > g.most then return nil, total end
+
+	for i = 1, total do
+		ITEM[i] = 0
+		if yield and i % 65536 == 0 then yield() end
+	end
+
+	local at = 1
+
+	for k = 1, NX * NY + 1 do
+		at = at + FIRST[k]
+		FIRST[k] = at
+	end
+
+	cells(function(k, i)
+		FIRST[k] = FIRST[k] - 1
+		ITEM[FIRST[k]] = i
+	end)
+
+	return FIRST, ITEM, total
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+
+function NS.Load(read, opt)
+	opt = opt or {}
+	local t0 = SysTime()
+	local yield = opt.yield
+	local NB = NavMeshNG.Require("NavBsp")
+	local o = {mask = opt.mask or MASK_NPCSOLID_BRUSHONLY, yield = yield}
+	local B, why = NB.WorldBrushes(read, o)
+
+	if not B then return nil, why end
+	if B.n == 0 then return nil, "the map has no solid brush" end
+
+	local T, whyNot = triangles(read, o)
+
+	if not T then return nil, whyNot end
+
+	local V, noTree = NB.WorldTree(read, o)
+
+	if not V then return nil, noTree end
+
+	-- the items: 1 .. nb the brushes, .. nz the zones, .. ni the triangles
+	local FIRST, COUNT, NX, NY, NZ, ND, BEVEL = B.first, B.count, B.nx, B.ny, B.nz, B.nd, B.bevel
+	local X0, Y0, Z0, X1, Y1, Z1, noLine = {}, {}, {}, {}, {}, {}, {}
+	local nb = B.n
+	local g = {x = huge, y = huge}
+	local gx1, gy1 = -huge, -huge
+
+	for i = 1, nb do
+		local x0, y0, z0, x1, y1, z1 = boxOf(B, i)
+
+		if x1 - x0 > 4 * NS.EDGE or y1 - y0 > 4 * NS.EDGE or z1 - z0 > 4 * NS.EDGE then return nil, "a brush has no box" end
+
+		X0[i], Y0[i], Z0[i], X1[i], Y1[i], Z1[i] = x0, y0, z0, x1, y1, z1
+		g.x, g.y, gx1, gy1 = min(g.x, x0), min(g.y, y0), max(gx1, x1), max(gy1, y1)
+	end
+
+	local ni = nb
+
+	for _, z in ipairs(opt.zones or {}) do
+		ni = ni + 1
+		X0[ni], Y0[ni], Z0[ni], X1[ni], Y1[ni], Z1[ni] = z[1], z[2], z[3], z[4], z[5], z[6]
+		FIRST[ni], COUNT[ni] = #NX + 1, z.planes and #z.planes or 0
+		noLine[ni] = z.line == false
+
+		for _, p in ipairs(z.planes or {}) do
+			local q = #NX + 1
+			NX[q], NY[q], NZ[q], ND[q], BEVEL[q] = p[1], p[2], p[3], p[4], false
+		end
+	end
+
+	local nz = ni
+
+	for t = 1, T.n do
+		local a, b, c = T.a[t], T.b[t], T.c[t]
+		ni = ni + 1
+		X0[ni], X1[ni] = min(T.vx[a], T.vx[b], T.vx[c]), max(T.vx[a], T.vx[b], T.vx[c])
+		Y0[ni], Y1[ni] = min(T.vy[a], T.vy[b], T.vy[c]), max(T.vy[a], T.vy[b], T.vy[c])
+		Z0[ni], Z1[ni] = min(T.vz[a], T.vz[b], T.vz[c]), max(T.vz[a], T.vz[b], T.vz[c])
+		if yield and t % 4096 == 0 then yield() end
+	end
+
+	local TA, TB, TC, THULL, TRAY, VX, VY, VZ = T.a, T.b, T.c, T.hull, T.ray, T.vx, T.vy, T.vz
+	local SIZE, REACH = NS.SIZE, NS.REACH
+	g.x, g.y = floor(max(g.x, -NS.EDGE) / SIZE) * SIZE, floor(max(g.y, -NS.EDGE) / SIZE) * SIZE
+	g.nx, g.ny = ceil((min(gx1, NS.EDGE) - g.x) / SIZE), ceil((min(gy1, NS.EDGE) - g.y) / SIZE)
+
+	-- the memory: 8 bytes a number, and an array that grows is copied to one twice its size
+	local share = (opt.memMB or NavMeshNG.NavMem and NavMeshNG.NavMem.CapMB() / NS.MEM_SHARE or 1024) * 1048576
+	local held = (ni * 6 + nz * 2 + #NX * 5 + T.n * 5 + T.nv * 3 + g.nx * g.ny * 2 + #V.nx * 6) * 8
+	g.most = floor((share - held) / 32)
+
+	local function each(fn)
+		for i = 1, ni do fn(i, X0[i], Y0[i], X1[i], Y1[i]) end
+	end
+
+	local function eachLine(fn)
+		for i = 1, ni do
+			if not noLine[i] then fn(i, X0[i], Y0[i], X1[i], Y1[i]) end
+		end
+	end
+
+	local BF, BI, nbody = buckets(each, g, REACH, yield) -- what a body may meet
+	local LF, LI, nline = nil, nil, 0
+	if BF then LF, LI, nline = buckets(eachLine, g, 1, yield) end -- what a line may meet: five times less
+
+	if not LF then return nil, string.format("the map is too large to be read in memory (%d MB at most here)", share / 1048576) end
+
+	local S = {stats = {brushes = nb, zones = nz - nb, triangles = T.n, items = nbody + nline, mb = (held + (nbody + nline) * 8) / 1048576, seconds = SysTime() - t0}}
+	local GX, GY, CX, CY = g.x, g.y, g.nx, g.ny
+	local HAIR, LINE_HAIR = NS.HAIR, NS.LINE_HAIR
+
+	-- The box (centre x, y, z, half sides h, h, hz) and the triangle t: FREE when an axis keeps them apart (the engine's test: the box, the face, and each side against each axis), ASK otherwise. A move
+	-- (dx, dy, dz) is taken as the box that holds it all along each axis: it asks more often, never less. The boxes of the two are known to meet
+	local function apart(t, x, y, z, h, hz, dx, dy, dz)
+		local a, b, c = TA[t], TB[t], TC[t]
+		local ax, ay, az, bx, by, bz, cx, cy, cz = VX[a] - x, VY[a] - y, VZ[a] - z, VX[b] - x, VY[b] - y, VZ[b] - z, VX[c] - x, VY[c] - y, VZ[c] - z
+		h, hz = h + 0.05, hz + 0.05
+		local ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+		local nx, ny, nz1 = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+
+		-- in front of the face only, and below beyond the side only, not beyond the third corner: the engine's sweep does not take a body behind a face (under a hillside) for one apart from it
+		if nx * ax + ny * ay + nz1 * az > (abs(nx) + abs(ny)) * h + abs(nz1) * hz + abs(nx * dx + ny * dy + nz1 * dz) then return true end
+
+		for _ = 1, 3 do
+			-- the side a -> b (u) and the corner c, against x, y, z
+			local p, q = ay * uz - az * uy, cy * uz - cz * uy
+			local r = abs(uz) * h + abs(uy) * hz + abs(dy * uz - dz * uy)
+			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			p, q = az * ux - ax * uz, cz * ux - cx * uz
+			r = abs(uz) * h + abs(ux) * hz + abs(dz * ux - dx * uz)
+			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			p, q = ax * uy - ay * ux, cx * uy - cy * ux
+			r = (abs(uy) + abs(ux)) * h + abs(dx * uy - dy * ux)
+			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			ax, ay, az, bx, by, bz, cx, cy, cz = bx, by, bz, cx, cy, cz, ax, ay, az
+			ux, uy, uz = bx - ax, by - ay, bz - az
+		end
+
+		return false
+	end
+
+	local PX, PY, PZ, PD, CHILD, ROOT = V.nx, V.ny, V.nz, V.nd, V.child, V.root
+
+	-- Is the point in the open air of the map? The void around it holds no brush, and the engine lets no body stand there: FREE is only said in the open air
+	local function open(x, y, z)
+		local n = ROOT
+
+		while n >= 0 do
+			-- the bit of the sign, not an "if": the compiler of LuaJIT gives a trace to each way through the tree
+			n = CHILD[n * 2 + rshift(tobit((PX[n] * x + PY[n] * y + PZ[n] * z - PD[n]) * 1024), 31)]
+		end
+
+		return n == -2
+	end
+
+	-- does the box stand free at (x, y, z)
+	function S.Rest(x, y, z, h, hz)
+		local ix, iy = floor((x - GX) / SIZE), floor((y - GY) / SIZE)
+
+		if ix < 0 or iy < 0 or ix >= CX or iy >= CY or h > REACH then return ASK end
+
+		local k = ix * CY + iy + 1
+		local ask = false
+
+		for q = BF[k], BF[k + 1] - 1 do
+			local i = BI[q]
+
+			if z - hz > Z1[i] + HAIR or z + hz < Z0[i] - HAIR or x - h > X1[i] + HAIR or x + h < X0[i] - HAIR or y - h > Y1[i] + HAIR or y + h < Y0[i] - HAIR then
+				-- far from it
+			elseif i > nz then
+				if not ask and THULL[i - nz] and not apart(i - nz, x, y, z, h, hz, 0, 0, 0) then ask = true end
+			else
+				local miss, doubt = false, i > nb
+
+				for p = FIRST[i], FIRST[i] + COUNT[i] - 1 do
+					local a, b, c = NX[p], NY[p], NZ[p]
+					local d = a * x + b * y + c * z - ND[p] - (abs(a) + abs(b)) * h - abs(c) * hz
+
+					if d > HAIR then miss = true break end
+					if d > -HAIR and d ~= 0 then doubt = true end -- 0: whole numbers, exact in the engine too, and a touch
+				end
+
+				if not miss then
+					if not doubt then return BLOCKED end
+
+					ask = true
+				end
+			end
+		end
+
+		return (ask or not open(x, y, z)) and ASK or FREE
+	end
+
+	-- does the box go from a to b
+	function S.Move(ax, ay, az, bx, by, bz, h, hz)
+		local mx, my, mz, dx, dy, dz = (ax + bx) / 2, (ay + by) / 2, (az + bz) / 2, (bx - ax) / 2, (by - ay) / 2, (bz - az) / 2
+		local rx, ry, rz = h + abs(dx) + HAIR, h + abs(dy) + HAIR, hz + abs(dz) + HAIR
+		local ix, iy = floor((mx - GX) / SIZE), floor((my - GY) / SIZE)
+
+		if ix < 0 or iy < 0 or ix >= CX or iy >= CY or rx > REACH or ry > REACH then return ASK end
+
+		local k = ix * CY + iy + 1
+		local ask = false
+
+		for q = BF[k], BF[k + 1] - 1 do
+			local i = BI[q]
+
+			if mz - rz > Z1[i] or mz + rz < Z0[i] or mx - rx > X1[i] or mx + rx < X0[i] or my - ry > Y1[i] or my + ry < Y0[i] then
+				-- far from it
+			elseif i > nz then
+				if not ask and THULL[i - nz] and not apart(i - nz, mx, my, mz, h, hz, dx, dy, dz) then ask = true end
+			else
+				-- when it enters and when it leaves the brush, as parts of the way: the soonest and the latest
+				local enter0, enter1, leave0, leave1, out, doubt, miss = 0, 0, 1, 1, false, i > nb, false
+
+				for p = FIRST[i], FIRST[i] + COUNT[i] - 1 do
+					local a, b, c = NX[p], NY[p], NZ[p]
+					local r = ND[p] + (abs(a) + abs(b)) * h + abs(c) * hz
+					local d1, d2 = a * ax + b * ay + c * az - r, a * bx + b * by + c * bz - r
+
+					if d1 > HAIR and d2 > HAIR then miss = true break end
+
+					if d1 < HAIR and d1 > -HAIR and d1 ~= 0 or d1 > 0 and d2 < HAIR and d2 > -HAIR and d2 ~= 0 then doubt = true end
+
+					if d1 > 0 then
+						out = true
+						if d2 <= 0 then enter0, enter1 = max(enter0, (d1 - PAD) / (d1 - d2)), max(enter1, (d1 + HAIR) / (d1 - d2)) end
+					elseif d2 > 0 then
+						leave0, leave1 = min(leave0, (d1 + HAIR) / (d1 - d2)), min(leave1, (d1 - PAD) / (d1 - d2))
+					end
+				end
+
+				if not miss and (not out or enter0 <= leave1) then
+					if not doubt and (not out or enter1 < leave0) then return BLOCKED end
+
+					ask = true
+				end
+			end
+		end
+
+		return (ask or not open(mx, my, mz)) and ASK or FREE
+	end
+
+	-- what a line straight down from (x, y, top) to bottom meets first: FREE, its height and the z of its normal; FREE and nil: nothing; BLOCKED: it starts in a brush; ASK
+	function S.Down(x, y, top, bottom)
+		local ix, iy = floor((x - GX) / SIZE), floor((y - GY) / SIZE)
+
+		if ix < 0 or iy < 0 or ix >= CX or iy >= CY then return ASK end
+
+		local k = ix * CY + iy + 1
+		local best, up = -huge, 0
+		local ask = -huge -- the height from which the engine must be asked: what is under the first floor does not count
+
+		for q = LF[k], LF[k + 1] - 1 do
+			local i = LI[q]
+			local z, nz1 = -huge, 0
+
+			if bottom > Z1[i] + LINE_HAIR or top < Z0[i] - LINE_HAIR or x > X1[i] + LINE_HAIR or x < X0[i] - LINE_HAIR or y > Y1[i] + LINE_HAIR or y < Y0[i] - LINE_HAIR then
+				-- far from it
+			elseif i > nz then
+				local t = i - nz
+
+				if TRAY[t] then
+					local a, b, c = TA[t], TB[t], TC[t]
+					local x0, y0, z0, x1, y1, x2, y2 = VX[a], VY[a], VZ[a], VX[b], VY[b], VX[c], VY[c]
+					local ux, uy, vx, vy, wx, wy = x1 - x0, y1 - y0, x2 - x1, y2 - y1, x0 - x2, y0 - y2
+					-- on which side of each side the line falls, and how close to it
+					local e0, e1, e2 = ux * (y - y0) - uy * (x - x0), vx * (y - y1) - vy * (x - x1), wx * (y - y2) - wy * (x - x2)
+					local g0, g1, g2 = LINE_HAIR * (abs(ux) + abs(uy)), LINE_HAIR * (abs(vx) + abs(vy)), LINE_HAIR * (abs(wx) + abs(wy))
+
+					if (e0 >= -g0 and e1 >= -g1 and e2 >= -g2) or (e0 <= g0 and e1 <= g1 and e2 <= g2) then
+						local lift1, lift2 = VZ[b] - z0, VZ[c] - z0
+						local sx, sy, sz = -uy * lift2 - lift1 * wy, ux * lift2 + lift1 * wx, ux * wy - uy * wx -- the normal, not of length 1
+						local len = sqrt(sx * sx + sy * sy + sz * sz)
+						local n = len > 0 and abs(sz) / len or 0
+						local hit = n > STEEP and z0 - (sx * (x - x0) + sy * (y - y0)) / sz or max(z0, VZ[b], VZ[c])
+						local edge = min(abs(e0) - g0, abs(e1) - g1, abs(e2) - g2) <= 0 and 1 or LINE_HAIR -- near its side the height is that of the next triangle
+
+						if n <= STEEP then
+							ask = max(ask, min(hit, top))
+						elseif hit < top + 1 and hit > bottom - edge then
+							if edge == 1 or hit > top - LINE_HAIR or hit < bottom + LINE_HAIR or sz < 0 then ask = max(ask, hit + edge) else z, nz1 = hit, n end
+						end
+					end
+				end
+			else
+				-- the heights where it enters and leaves the brush: the first and the last possible; where it stops; from which height the brush may matter
+				local enter0, enter1, leave0, leave1, stop, out, doubt, miss, n, from = top, top, bottom, bottom, top, false, i > nb, false, 0, top
+
+				for p = FIRST[i], FIRST[i] + COUNT[i] - 1 do
+					if not BEVEL[p] then
+						local c = NZ[p]
+						local s = NX[p] * x + NY[p] * y - ND[p]
+						local d1, d2 = s + c * top, s + c * bottom
+
+						if d1 > LINE_HAIR and d2 > LINE_HAIR then miss = true break end
+						if d1 < LINE_HAIR and d1 > -LINE_HAIR or d1 > 0 and d2 > -LINE_HAIR then doubt = true end
+
+						if d1 > 0 then
+							out = true
+							if d1 > LINE_HAIR then from = min(from, top - d1 / c) end
+
+							if d2 <= 0 then
+								enter0, enter1 = min(enter0, top - (d1 - PAD) / c), min(enter1, top - (d1 + HAIR) / c)
+								local at = top - (d1 - STOP) / c
+								if at < stop then stop, n = at, c end
+							end
+						elseif d2 > 0 then
+							leave0, leave1 = max(leave0, top - (d1 + HAIR) / c), max(leave1, top - (d1 - PAD) / c)
+						end
+					end
+				end
+
+				if not miss and (not out or enter0 >= leave1) then
+					if doubt or out and enter1 <= leave0 then ask = max(ask, from + 1)
+					elseif not out then return BLOCKED
+					else z, nz1 = stop, n end
+				end
+			end
+
+			if z > -huge then
+				-- two floors at one height, one of them too steep: the order of the engine decides
+				if abs(z - best) < LINE_HAIR and abs(nz1 - up) > 0.001 then ask = max(ask, z) end
+				if z > best then best, up = z, nz1 end
+			end
+		end
+
+		if ask > -huge and ask >= best or not open(x, y, top) then return ASK end
+		if best == -huge then return FREE end
+
+		return FREE, best, up
+	end
+
+	return S
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- The loaded map
+
+-- the box of a model in its own space (the header of the .mdl: the larger of its two boxes), {x0, y0, z0, x1, y1, z1}, or nil
+local function modelBox(name)
+	local f = file.Open(name, "rb", "GAME")
+
+	if not f then return nil end
+
+	local h = f:Read(152)
+	f:Close()
+
+	if not h or #h < 152 then return nil end
+
+	local F32 = NavMeshNG.Require("NavBsp").F32
+	local b = {}
+
+	for k = 0, 2 do
+		b[k + 1] = min(F32(h, 105 + k * 4), F32(h, 129 + k * 4))
+		b[k + 4] = max(F32(h, 117 + k * 4), F32(h, 141 + k * 4))
+	end
+
+	return b
+end
+
+-- the zone of a static prop: the box of its model, turned as the prop is, 1 u larger
+local function propZone(p, b)
+	local ang, pos = Angle(p.pitch, p.yaw, p.roll), Vector(p.x, p.y, p.z)
+	local zone = {huge, huge, huge, -huge, -huge, -huge, planes = {}}
+
+	for k = 0, 7 do
+		local w = LocalToWorld(Vector(b[k % 2 == 0 and 1 or 4], b[k % 4 < 2 and 2 or 5], b[k < 4 and 3 or 6]), angle_zero, pos, ang)
+
+		for i = 1, 3 do zone[i], zone[i + 3] = min(zone[i], w[i] - 1), max(zone[i + 3], w[i] + 1) end
+	end
+
+	for k, n in ipairs({ang:Forward(), -ang:Right(), ang:Up()}) do
+		local at = n:Dot(pos)
+		zone.planes[k * 2 - 1] = {n.x, n.y, n.z, at + b[k + 3] + 1}
+		zone.planes[k * 2] = {-n.x, -n.y, -n.z, -at - b[k] + 1}
+	end
+
+	return zone
+end
+
+local function propZones(read, yield, zones)
+	local props, why = NavMeshNG.Require("NavBsp").StaticProps(read, {find = "", yield = yield})
+
+	if not props then return nil, why end
+
+	local boxes = {}
+
+	for k, p in ipairs(props) do
+		if p.solid ~= 0 then
+			if p.version > 10 then return nil, "static props of version " .. p.version .. " are not understood" end
+			if boxes[p.model] == nil then boxes[p.model] = modelBox(p.model) or false end
+
+			local b = boxes[p.model]
+
+			if b and p.solid == SOLID_VPHYSICS then
+				zones[#zones + 1] = propZone(p, b)
+			else
+				local r = 1
+
+				for i = 1, 6 do r = max(r, b and abs(b[i]) * 2 or 512) end
+
+				zones[#zones + 1] = {p.x - r, p.y - r, p.z - r, p.x + r, p.y + r, p.z + r}
+			end
+		end
+
+		if yield and k % 64 == 0 then yield() end
+	end
+
+	return zones
+end
+
+function NS.Map(opt)
+	opt = opt or {}
+	local NB, NG = NavMeshNG.Require("NavBsp"), NavMeshNG.Require("NavGen")
+	local body, line = NG.WallFilters(opt.entities)
+	local zones = {}
+
+	if body then
+		for _, e in ipairs(ents.GetAll()) do
+			if not e:IsWorld() and body(e) then
+				local a, b = e:WorldSpaceAABB()
+				zones[#zones + 1] = {a.x - 2, a.y - 2, a.z - 2, b.x + 2, b.y + 2, b.z + 2, line = line(e) == true}
+			end
+		end
+	end
+
+	return NB.WithMap(function(read)
+		local all, why = propZones(read, opt.yield, zones)
+
+		if not all then return nil, why end
+
+		return NS.Load(read, {mask = body and MASK_NPCSOLID or MASK_NPCSOLID_BRUSHONLY, zones = all, yield = opt.yield, memMB = opt.memMB})
+	end)
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+
+function NS.World(W, S, opt)
+	local half, step, height, slope, room, low = NavMeshNG.Require("NavGen").BodyOf(opt)
+	local counts = {}
+	local W2 = setmetatable({}, {__index = W, __newindex = W})
+	local Rest, Move, Down = S.Rest, S.Move, S.Down
+
+	local function count(name)
+		counts[name] = {calls = 0, asked = 0}
+
+		return counts[name], W[name]
+	end
+
+	local function rest(name, top)
+		local n, ask = count(name)
+		local mid, hz = (step + top) / 2, (top - step) / 2
+
+		rawset(W2, name, function(x, y, z)
+			n.calls = n.calls + 1
+			local r = Rest(x, y, z + mid, half, hz)
+
+			if r == ASK then
+				n.asked = n.asked + 1
+
+				return ask(x, y, z)
+			end
+
+			return r == FREE
+		end)
+	end
+
+	-- 1 u higher than the body stands, as the trace
+	local function move(name, top)
+		local n, ask = count(name)
+		local mid, hz = (step + top) / 2 + 1, (top - step) / 2
+
+		rawset(W2, name, function(ax, ay, az, bx, by, bz)
+			n.calls = n.calls + 1
+			local r = Move(ax, ay, az + mid, bx, by, bz + mid, half, hz)
+
+			if r == ASK then
+				n.asked = n.asked + 1
+
+				return ask(ax, ay, az, bx, by, bz)
+			end
+
+			return r == FREE
+		end)
+	end
+
+	rest("fits", height + room)
+	rest("fitsLow", low + room)
+	move("sweep", height)
+	move("sweepLow", low)
+
+	local n, ask = count("floor")
+
+	rawset(W2, "floor", function(x, y, zHint)
+		n.calls = n.calls + 1
+		local r, z, up = Down(x, y, zHint + 20, zHint - 64)
+
+		if r == ASK then
+			n.asked = n.asked + 1
+
+			return ask(x, y, zHint)
+		end
+
+		if r == BLOCKED or z == nil or up < slope then return nil end
+
+		return z
+	end)
+
+	W.provider, W.counts = "map", counts
+
+	return W2
+end
+
+return NS

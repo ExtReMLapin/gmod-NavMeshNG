@@ -1,0 +1,453 @@
+-- NAVSOLID (2026-12-29): the map provider of the generator (sv_navsolid.lua): the questions of a body and of a line answered from the map file. Small maps built in memory, then the loaded map against the engine.
+-- GLuaTest format, server realm, one frame.
+
+local NS, NB, NG, NP
+local SOLID, WINDOW, WATER = 1, 2, 0x20
+local HALF, MID, HZ = 13, 45, 27 -- the standing body: 26 wide, from 18 to 72 u over its feet
+
+local function i32(v)
+	if v < 0 then v = v + 4294967296 end
+
+	return string.char(v % 256, math.floor(v / 256) % 256, math.floor(v / 65536) % 256, math.floor(v / 16777216) % 256)
+end
+
+local function u16(v)
+	if v < 0 then v = v + 65536 end
+
+	return string.char(v % 256, math.floor(v / 256) % 256)
+end
+
+local function f32(v)
+	if v == 0 then return "\0\0\0\0" end
+
+	local sign = 0
+
+	if v < 0 then sign, v = 128, -v end
+
+	local m, e = math.frexp(v)
+	local exp = e + 126
+	local mant = math.floor((m * 2 - 1) * 8388608 + 0.5)
+
+	return string.char(mant % 256, math.floor(mant / 256) % 256, (exp % 2) * 128 + math.floor(mant / 65536), sign + math.floor(exp / 2))
+end
+
+local function packed(s)
+	local c = util.Compress(s)
+
+	return "LZMA" .. i32(#s) .. i32(#c - 13) .. c:sub(1, 5) .. c:sub(14)
+end
+
+-- brushes: {x0, y0, z0, x1, y1, z1, contents = , planes = more planes {nx, ny, nz, d, bevel}}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
+-- void: what is over z = 512 is out of the map
+local function bsp(brushes, opt)
+	opt = opt or {}
+	local planes, sides, list, leafBrushes, np = {}, {}, {}, {}, 0
+
+	local function plane(a, b, c, d, bevel)
+		planes[#planes + 1] = f32(a) .. f32(b) .. f32(c) .. f32(d) .. i32(0)
+		sides[#sides + 1] = u16(np) .. u16(0) .. u16(-1) .. u16(bevel and 1 or 0)
+		np = np + 1
+	end
+
+	for i, b in ipairs(brushes) do
+		local first = np
+		plane(1, 0, 0, b[4]) plane(-1, 0, 0, -b[1]) plane(0, 1, 0, b[5]) plane(0, -1, 0, -b[2]) plane(0, 0, 1, b[6], b.planes ~= nil) plane(0, 0, -1, -b[3])
+
+		for _, p in ipairs(b.planes or {}) do plane(p[1], p[2], p[3], p[4], p[5]) end
+
+		list[i] = i32(first) .. i32(np - first) .. i32(b.contents or SOLID)
+		leafBrushes[i] = u16(i - 1)
+	end
+
+	local lumps = {[14] = string.rep("\0", 36) .. i32(opt.void and 0 or -1) .. i32(0) .. i32(opt.disp and 1 or 0), [17] = table.concat(leafBrushes), [18] = table.concat(list), [19] = table.concat(sides),
+		[10] = i32(0) .. string.rep("\0", 20) .. u16(0) .. u16(#brushes) .. string.rep("\0", 4)}
+
+	if opt.void then
+		lumps[10] = lumps[10] .. i32(SOLID) .. string.rep("\0", 28)
+		planes[#planes + 1] = f32(0) .. f32(0) .. f32(1) .. f32(512) .. i32(2)
+		lumps[5] = i32(np) .. i32(-2) .. i32(-1) .. string.rep("\0", 20)
+	end
+
+	if opt.disp then
+		local d = opt.disp
+		local n = 2 ^ d.power + 1
+		local verts, tags = {}, {}
+
+		for i = 0, n - 1 do
+			for j = 0, n - 1 do verts[#verts + 1] = f32(0) .. f32(0) .. f32(1) .. f32(d.lift(i, j)) .. f32(0) end
+		end
+
+		for t = 1, 2 * (n - 1) ^ 2 do tags[t] = u16(d.removed and d.removed[t] and 32 or 0) end
+
+		lumps[3] = f32(0) .. f32(0) .. f32(0) .. f32(0) .. f32(256) .. f32(0) .. f32(256) .. f32(256) .. f32(0) .. f32(256) .. f32(0) .. f32(0)
+		lumps[12] = u16(0) .. u16(1) .. u16(1) .. u16(2) .. u16(2) .. u16(3) .. u16(3) .. u16(0)
+		lumps[13] = i32(0) .. i32(1) .. i32(2) .. i32(3)
+		lumps[7] = u16(4) .. "\0\0" .. i32(0) .. u16(4) .. u16(-1) .. u16(0) .. string.rep("\0", 42)
+		lumps[26] = f32(0) .. f32(0) .. f32(0) .. i32(0) .. i32(0) .. i32(d.power) .. i32(d.flags and d.flags - 4294967296 or 0) .. i32(0) .. i32(SOLID) .. string.rep("\0", 140)
+		lumps[33], lumps[48] = table.concat(verts), table.concat(tags)
+	end
+
+	lumps[1] = table.concat(planes)
+	local header, body, ofs = {"VBSP", i32(20)}, {}, 1036
+
+	for k = 0, 63 do
+		local s = lumps[k] or ""
+
+		if opt.lzma and #s > 0 then s = packed(s) end
+
+		header[#header + 1] = i32(#s > 0 and ofs or 0) .. i32(#s) .. i32(0) .. "\0\0\0\0"
+		body[#body + 1] = s
+		ofs = ofs + #s
+	end
+
+	local bytes = table.concat(header) .. i32(1) .. table.concat(body)
+
+	if opt.cut then bytes = bytes:sub(1, #bytes - opt.cut) end
+
+	return function(at, len) return bytes:sub(at + 1, at + len) end
+end
+
+local GROUND = {-512, -512, -16, 512, 512, 0}
+local WALL = {100, -200, 0, 116, 200, 128}
+
+local function rest(S, x, y, z) return S.Rest(x, y, z + MID, HALF, HZ) end
+
+local function move(S, ax, ay, az, bx, by, bz) return S.Move(ax, ay, az + MID + 1, bx, by, bz + MID + 1, HALF, HZ) end
+
+local restore = {}
+
+local function stub(t, k, v)
+	restore[#restore + 1] = {t, k, t[k]}
+	t[k] = v
+end
+
+return ({
+	groupName = "NavMeshNG map provider (server)",
+	beforeAll = function()
+		NS, NB, NG, NP = NavMeshNG.Require("NavSolid"), NavMeshNG.Require("NavBsp"), NavMeshNG.Require("NavGen"), NavMeshNG.NavPrep
+	end,
+	afterEach = function()
+		for i = #restore, 1, -1 do restore[i][1][restore[i][2]] = restore[i][3] end
+
+		restore = {}
+	end,
+	cases = {
+		{
+			name = "a body beside a wall is free, in it is blocked, an exact touch is a touch (as for the engine), a touch by a hair is asked; water and what stops no NPC is no wall",
+			func = function()
+				local S = NS.Load(bsp({GROUND, WALL, {-200, -200, 0, -100, 200, 128, contents = WATER}}))
+				expect(rest(S, 0, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 80, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 90, 0, 0.03125)).to.equal(NS.BLOCKED)
+				expect(rest(S, 108, 0, 0.03125)).to.equal(NS.BLOCKED)
+				expect(rest(S, 87, 0, 0.03125)).to.equal(NS.BLOCKED)
+				expect(rest(S, 86.995, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 87.005, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, -150, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 108, 0, 120)).to.equal(NS.FREE) -- on the wall: the feet are 18 u higher than the box
+			end
+		},
+		{
+			name = "a map with compressed lumps gives the same answers",
+			func = function()
+				local S = NS.Load(bsp({GROUND, WALL}, {lzma = true}))
+				expect(rest(S, 80, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 90, 0, 0.03125)).to.equal(NS.BLOCKED)
+			end
+		},
+		{
+			name = "a move is stopped by a wall in its way, not by one it goes along or leaves behind; it is asked when it only brushes a corner and when it is long",
+			func = function()
+				local S = NS.Load(bsp({GROUND, WALL}))
+				expect(move(S, 60, 0, 0, 80, 0, 0)).to.equal(NS.FREE)
+				expect(move(S, 80, 0, 0, 93, 0, 0)).to.equal(NS.BLOCKED)
+				expect(move(S, 80, 0, 0, 80, 26, 0)).to.equal(NS.FREE)
+				expect(move(S, 90, 0, 0, 70, 0, 0)).to.equal(NS.BLOCKED) -- it starts in the wall
+				expect(move(S, 77, 213, 0, 103, 239, 0)).to.equal(NS.FREE)
+				expect(move(S, 80, 206, 0, 94, 220, 0)).to.equal(NS.ASK) -- in x at 87, out of y at 213: the same moment
+				expect(move(S, 0, 0, 0, 60, 0, 0)).to.equal(NS.ASK)
+
+				-- the engine stops 1/32 u before a plane: on a slope that a body hardly comes nearer to, that is half a unit of its way (gm_construct: it leaves the ramp by its side at 0.077 of the move, and touches it at 0.07)
+				local a, c = 0.3939, 0.9191
+				S = NS.Load(bsp({GROUND, {-100, -100, 0, 100, 0, 200, planes = {{a, 0, c, 60}}}}))
+				local z = (60 + (a + 0) * HALF + c * HZ + 0.08) / c - MID - 1 -- 0.08 u over the ramp
+				expect(move(S, 0, 12, z, -13, 25, z + 4.806)).to.equal(NS.ASK)
+			end
+		},
+		{
+			name = "a line down finds the first floor 1/32 u over it, with its slope; a plane that is only there for bodies stops no line; a line that starts in a brush is blocked; one at the seam of a wall is asked",
+			func = function()
+				-- a ramp of 45 degrees from x = 0 (z = 64) down to x = 64; its flat top is a bevel
+				local r = math.sqrt(0.5)
+				local S = NS.Load(bsp({GROUND, {0, -64, 0, 64, 64, 64, planes = {{r, 0, r, 64 * r}}}, WALL}))
+				local how, z, up = S.Down(-50, 0, 20, -64)
+				expect(how).to.equal(NS.FREE)
+				expect(z).to.equal(0.03125)
+				expect(up).to.equal(1)
+
+				how, z, up = S.Down(32, 0, 60, -24)
+				expect(how).to.equal(NS.FREE)
+				expect(math.abs(z - 32 - 0.03125 / r) < 0.001).to.beTrue()
+				expect(math.abs(up - r) < 0.0001).to.beTrue()
+
+				how, z = S.Down(-50, 0, 200, 116)
+				expect(how).to.equal(NS.FREE)
+				expect(z).to.beNil()
+				expect((S.Down(108, 0, 100, 16))).to.equal(NS.BLOCKED)
+				expect((S.Down(100, 0, 100, 16))).to.equal(NS.ASK)
+				expect((S.Down(-50, 0, 84.1, 0.1))).to.equal(NS.FREE)
+				expect((S.Down(-50, 0, 83.99, -0.01))).to.equal(NS.ASK) -- it hardly reaches the floor
+			end
+		},
+		{
+			name = "a doubt under the first floor is no doubt: the line stops before it",
+			func = function()
+				local S = NS.Load(bsp({GROUND, {-100, -100, 40, 0, 100, 48}}))
+				local how, z = S.Down(-50, 0, 68.03, -0.01)
+				expect(how).to.equal(NS.FREE)
+				expect(z).to.equal(48.03125)
+			end
+		},
+		{
+			name = "a displacement: a line finds the height of its triangles, a body that touches one is asked, one over it is free; the triangles the mapper removed and the flags no hull, no ray are followed",
+			func = function()
+				local hill = {power = 2, lift = function(i) return i * 8 end} -- it rises 8 u every 64 u along y
+				local function far(o) return NS.Load(bsp({{-512, -512, -80, 512, 512, -64}}, {disp = o})) end
+				local S = far(hill)
+				expect(S.stats.triangles).to.equal(32)
+				local how, z, up = S.Down(100, 40, 60, -30)
+				expect(how).to.equal(NS.FREE)
+				expect(math.abs(z - 5) < 0.001).to.beTrue()
+				expect(math.abs(up - 64 / math.sqrt(64 * 64 + 8 * 8)) < 0.0001).to.beTrue()
+				expect((S.Down(100, 64, 60, -30))).to.equal(NS.ASK) -- on the side of two triangles
+				expect(rest(S, 100, 40, 5)).to.equal(NS.FREE)
+				expect(rest(S, 100, 40, -20)).to.equal(NS.ASK)
+				expect(move(S, 100, 40, 5, 100, 60, 7)).to.equal(NS.FREE)
+				expect(move(S, 100, 40, -20, 100, 60, -18)).to.equal(NS.ASK)
+
+				-- under a steep hill, 8 u from it: the engine's sweep takes a body behind a triangle for one that touches it
+				S = far({power = 2, lift = function(i) return i * 60 end})
+				expect(rest(S, 100, 60, 70)).to.equal(NS.FREE)
+				expect(move(S, 100, 40, -60, 100, 44, -60)).to.equal(NS.ASK)
+
+				local all = {}
+
+				for t = 1, 32 do all[t] = true end
+
+				expect(far({power = 2, lift = hill.lift, removed = all}).stats.triangles).to.equal(0)
+				S = far({power = 2, lift = hill.lift, flags = 2147483648 + 4})
+				expect(rest(S, 100, 40, -20)).to.equal(NS.FREE)
+				expect(select(2, S.Down(100, 40, 60, -30))).to.exist()
+				S = far({power = 2, lift = hill.lift, flags = 2147483648 + 8})
+				expect(rest(S, 100, 40, -20)).to.equal(NS.ASK)
+				expect(select(2, S.Down(100, 40, 60, -30))).to.beNil()
+			end
+		},
+		{
+			name = "a zone (a prop, an obstacle) that is touched is asked, unless the map alone stops the body; lines go through one with line = false; its planes cut its box",
+			func = function()
+				local r = math.sqrt(0.5)
+				local S = NS.Load(bsp({GROUND, WALL}), {zones = {{0, 0, 0, 40, 40, 40}, {70, 0, 0, 100, 40, 40, line = false}, {-140, 0, 0, -60, 80, 40, planes = {{-r, -r, 0, 70 * r}}}}})
+				expect(rest(S, 20, 20, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 20, -20, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 90, 20, 0.03125)).to.equal(NS.BLOCKED)
+				expect((S.Down(20, 20, 60, -24))).to.equal(NS.ASK)
+				expect((S.Down(80, 20, 60, -24))).to.equal(NS.FREE)
+				expect(rest(S, -70, 70, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, -145, 0, 0.03125)).to.equal(NS.FREE) -- in the corner of its box that the plane cuts off
+			end
+		},
+		{
+			name = "out of the map nothing is free: neither in the void its tree tells, nor beside the last brush",
+			func = function()
+				local S = NS.Load(bsp({GROUND, WALL}, {void = true}))
+				expect(rest(S, 0, 0, 100)).to.equal(NS.FREE)
+				expect(rest(S, 0, 0, 600)).to.equal(NS.ASK)
+				expect(move(S, 0, 0, 600, 13, 0, 600)).to.equal(NS.ASK)
+				expect((S.Down(0, 0, 620, 536))).to.equal(NS.ASK)
+				expect(rest(S, 5000, 0, 0)).to.equal(NS.ASK)
+				expect((S.Down(0, -5000, 20, -64))).to.equal(NS.ASK)
+			end
+		},
+		{
+			name = "a map that cannot be read, is not understood or does not fit in memory: nil and the reason, never half a map",
+			func = function()
+				local cases = {
+					{function() return "" end}, {bsp({GROUND, WALL}, {cut = 40})}, {bsp({})}, {bsp({{0, 0, 0, 8, 8, 8, contents = WATER}})}, {bsp({GROUND, WALL}), {memMB = 0.001}},
+					{bsp({GROUND}, {disp = {power = 7, lift = function() return 0 end}})}
+				}
+
+				for i, c in ipairs(cases) do
+					local S, why = NS.Load(c[1], c[2])
+					expect(i .. tostring(S)).to.equal(i .. "nil")
+					expect(i .. type(why)).to.equal(i .. "string")
+				end
+			end
+		},
+		{
+			name = "NS.World answers like the world it is given, asks it only in doubt, counts both, and leaves it the other questions",
+			func = function()
+				local asked = {}
+				local W = {traces = 7, below = function() return "below" end}
+
+				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow"}) do
+					W[name] = function(...)
+						asked[#asked + 1] = {name, ...}
+
+						return "engine"
+					end
+				end
+
+				local low = {200, -200, 60, 300, 200, 128}
+				local M = NS.World(W, NS.Load(bsp({GROUND, WALL, low})), {})
+				expect(M.fits(0, 0, 0.03125)).to.beTrue()
+				expect(M.fits(100, 0, 0.03125)).to.beFalse()
+				expect(M.fits(250, 0, 0.03125)).to.beFalse()
+				expect(M.fitsLow(250, 0, 0.03125)).to.beTrue()
+				expect(M.sweep(60, 0, 0, 80, 0, 0)).to.beTrue()
+				expect(M.sweep(190, 0, 0, 170, 0, 0)).to.beFalse()
+				expect(M.sweepLow(190, 0, 0, 170, 0, 0)).to.beTrue()
+				expect(M.floor(0, 0, 0)).to.equal(0.03125)
+				expect(M.floor(0, 0, 200)).to.beNil()
+				expect(#asked).to.equal(0)
+				expect(M.fits(86.995, 0, 0.03125)).to.equal("engine")
+				expect(table.concat(asked[1], " ")).to.equal("fits 86.995 0 0.03125")
+				expect(M.below()).to.equal("below")
+				expect(M.traces).to.equal(7)
+				expect(M.provider).to.equal("map")
+				expect(M.counts.fits.calls).to.equal(4)
+				expect(M.counts.fits.asked).to.equal(1)
+				expect(M.counts.floor.calls).to.equal(2)
+				expect(M.counts.floor.asked).to.equal(0)
+			end
+		},
+		{
+			name = "the headroom, the slope and the height of the options are followed",
+			func = function()
+				local W = {}
+
+				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow"}) do W[name] = function() return "engine" end end
+
+				local r = math.sqrt(0.5)
+				local S = NS.Load(bsp({GROUND, {-100, -100, 73, 0, 100, 80}, {100, -64, 0, 164, 64, 64, planes = {{r, 0, r, 164 * r}}}}))
+				expect(NS.World(W, S, {headroom = 0}).fits(-50, 0, 0.03125)).to.beTrue()
+				expect(NS.World(W, S, {headroom = 2}).fits(-50, 0, 0.03125)).to.beFalse()
+				expect(NS.World(W, S, {headroom = 0, height = 80}).fits(-50, 0, 0.03125)).to.beFalse()
+				expect(NS.World(W, S, {}).floor(132, 0, 32)).to.exist()
+				expect(NS.World(W, S, {slope = 0.8}).floor(132, 0, 32)).to.beNil()
+			end
+		},
+		{
+			name = "navmeshng_navgen_provider is 1 by default; NG.World follows it, opt.provider overrides it, and a map that cannot be read (or a Lua error in the reading) leaves the engine's traces and says why",
+			func = function()
+				expect(GetConVar("navmeshng_navgen_provider"):GetDefault()).to.equal("1")
+
+				local value, said = 1, {}
+				local cvar = NavMeshNG.Cvar
+				stub(NavMeshNG, "Cvar", function(name) return name == "navmeshng_navgen_provider" and value or cvar(name) end)
+				stub(_G, "print", function(s) said[#said + 1] = s end)
+				local S = NS.Load(bsp({GROUND, WALL}))
+				stub(NS, "Map", function() return S end)
+				expect(NG.World({}).provider).to.equal("map")
+				expect(NG.World({provider = "trace"}).provider).to.equal("trace")
+				value = 0
+				expect(NG.World({}).provider).to.equal("trace")
+				expect(NG.World({}).counts).to.beNil()
+				expect(NG.World({}).providerWhy).to.beNil()
+				expect(NG.World({provider = "map"}).provider).to.equal("map")
+				expect(#said).to.equal(0)
+
+				NS.Map = function() return nil, "no such file" end
+				local W = NG.World({provider = "map"})
+				expect(W.provider).to.equal("trace")
+				expect(W.providerWhy).to.equal("no such file")
+				expect(isfunction(W.fits)).to.beTrue()
+				expect(#said).to.equal(1)
+				expect(said[1]:find("no such file", 1, true) ~= nil).to.beTrue()
+
+				NS.Map = function() error("an odd lump") end
+				expect(NG.World({provider = "map"}).provider).to.equal("trace")
+				expect(NG.World({provider = "map"}).providerWhy:find("an odd lump", 1, true) ~= nil).to.beTrue()
+			end
+		},
+		{
+			name = "a generation takes the world of the provider it is told, and its result names it",
+			func = function()
+				local got
+				stub(NP, "PlanMesh", function(W)
+					got = W.provider
+
+					return nil, "stopped by the test"
+				end)
+
+				for _, name in ipairs({"map", "trace"}) do
+					NP.Generate({cell = 26, replace = true, provider = name})
+					expect(got).to.equal(name)
+				end
+			end
+		},
+		{
+			name = "the reading hands the frame back",
+			func = function()
+				local n = 0
+				local S = NS.Map({entities = 2, yield = function() n = n + 1 end})
+				expect(S).to.exist()
+				expect(n > 20).to.beTrue()
+			end
+		},
+		{
+			name = "THE LOADED MAP, against the engine: 300 000 questions on its floors and beside its walls, answered the same (none different on gm_construct and gm_flatgrass, 1 in 50 000 at most elsewhere)",
+			timing = true,
+			func = function()
+				local opt = {entities = 2, provider = "map"}
+				local M, T = NG.World(opt), NG.TraceWorld(opt)
+				expect(M.provider).to.equal("map")
+				local points = NB.MapPoints({spacing = 64})
+				local stop, n, wrong, first = SysTime() + 6, 0, 0, "none"
+
+				local function same(name, a, b, ...)
+					n = n + 1
+
+					if a ~= b and not (isnumber(a) and isnumber(b) and math.abs(a - b) < 0.01) then
+						wrong = wrong + 1
+						if wrong == 1 then first = table.concat({name, tostring(a), tostring(b), ...}, " ") end
+					end
+				end
+
+				math.randomseed(1)
+
+				while n < 300000 and SysTime() < stop do
+					for _ = 1, 200 do
+						local p = points[math.random(#points)]
+						-- on the grid of the generator, and off it
+						local x, y = p[1] + math.random(-120, 120), p[2] + math.random(-120, 120)
+						if math.random() < 0.7 then x, y = math.floor(x / 13) * 13, math.floor(y / 13) * 13 end
+						local z = T.floor(x, y, p[3])
+						same("floor", z, M.floor(x, y, p[3]), x, y, p[3])
+
+						if z then
+							same("fits", T.fits(x, y, z), M.fits(x, y, z), x, y, z)
+							same("fitsLow", T.fitsLow(x, y, z), M.fitsLow(x, y, z), x, y, z)
+
+							for _, d in ipairs({{13, 0}, {0, 13}, {-13, 13}, {26, 0}}) do
+								local bx, by = x + d[1], y + d[2]
+								local bz = T.floor(bx, by, z)
+
+								if bz then
+									same("sweep", T.sweep(x, y, z, bx, by, bz), M.sweep(x, y, z, bx, by, bz), x, y, z, bx, by, bz)
+									same("sweepLow", T.sweepLow(bx, by, bz, x, y, z), M.sweepLow(bx, by, bz, x, y, z), bx, by, bz, x, y, z)
+								end
+							end
+						end
+					end
+				end
+
+				math.randomseed(os.time())
+				print(string.format("%d questions, %d wrong, first: %s", n, wrong, first))
+				local clean = game.GetMap() == "gm_construct" or game.GetMap() == "gm_flatgrass"
+				expect(n > 20000).to.beTrue()
+				expect((wrong <= (clean and 0 or n / 50000)) and "same" or wrong .. " wrong of " .. n .. ", the first: " .. first).to.equal("same")
+			end
+		}
+	}
+})

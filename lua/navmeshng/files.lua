@@ -17,6 +17,7 @@ NavMeshNG = NavMeshNG or {}
 NavMeshNG.FILES = {
 	NavGen = "sv_navgen.lua", -- the generator (it includes sv_navgen_attrs.lua, sv_navgen_quality.lua and sv_navgen_largest.lua itself)
 	NavBsp = "sv_navbsp.lua",
+	NavSolid = "sv_navsolid.lua", -- the generator's questions answered from the map file, without the engine (navmeshng_navgen_provider)
 	EngineSeeds = "sv_engineseeds.lua",
 	NavCarry = "sv_navcarry.lua",
 	NavLadder = "sv_navladder.lua",
