@@ -25,6 +25,7 @@
 local NG = NavMeshNG.NavGen
 local D = NG.DEFAULTS
 local key, find = NG.Key, NG.Find
+local cellOf = NG.CellOf
 local band = bit.band
 local abs, floor, ceil, max, min = math.abs, math.floor, math.ceil, math.max, math.min
 
@@ -140,19 +141,6 @@ local function working(G, R)
 	for k, r in pairs(R.holeAt or {}) do Wk.holeAt[k] = r end
 
 	return Wk
-end
-
--- the cell of rectangle r in the column (ix, iy) (working ids), or nil
-local function cellOf(G, ids, r, ix, iy)
-	local c = G.col[key(ix, iy)]
-
-	while c do
-		if ids[c] == r then return c end
-
-		c = G.nxt[c]
-	end
-
-	return nil
 end
 
 function NG.EdgeRows(W, G, R, opt)

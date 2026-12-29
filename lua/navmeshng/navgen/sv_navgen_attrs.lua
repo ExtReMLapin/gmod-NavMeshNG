@@ -23,6 +23,7 @@ NG.STAIR_MIN = 3 -- a jump of this much between two samples is a step (a 45 degr
 NG.NOJUMP_HEADROOM = 72 + 18
 
 local band, bor = bit.band, bit.bor
+local cellOf = NG.CellOf
 
 -- zs: floor heights along a line, NG.STAIR_INC apart. "yes": a rise of more than `step` made of steps; "no": a hole, a jump above the step, or a smooth rise of more
 -- than a step (a ramp); "maybe": the rise is under the step (nothing to say).
@@ -201,18 +202,6 @@ function NG.AreaAttributes(W, a, opt)
 	return mask
 end
 
--- the cell of rectangle i in the column (ix, iy), or nil
-local function cellOfRect(G, R, i, ix, iy)
-	local c = G.col[NG.Key(ix, iy)]
-
-	while c do
-		if R.id[c] == i then return c end
-		c = G.nxt[c]
-	end
-
-	return nil
-end
-
 local BIT_X_PLUS, BIT_X_MINUS, BIT_Y_PLUS, BIT_Y_MINUS = 1, 2, 4, 8
 
 -- A strip at most 3 cells wide whose two long sides are walls (the outward move of the cell refused) along at least 80 % of its length.
@@ -229,9 +218,9 @@ function NG.PreciseRect(G, R, i)
 		local cA, cB, bitA, bitB
 
 		if alongX then
-			cA, cB, bitA, bitB = cellOfRect(G, R, i, x0 + k, y0), cellOfRect(G, R, i, x0 + k, y1), BIT_Y_MINUS, BIT_Y_PLUS
+			cA, cB, bitA, bitB = cellOf(G, R.id, i, x0 + k, y0), cellOf(G, R.id, i, x0 + k, y1), BIT_Y_MINUS, BIT_Y_PLUS
 		else
-			cA, cB, bitA, bitB = cellOfRect(G, R, i, x0, y0 + k), cellOfRect(G, R, i, x1, y0 + k), BIT_X_MINUS, BIT_X_PLUS
+			cA, cB, bitA, bitB = cellOf(G, R.id, i, x0, y0 + k), cellOf(G, R.id, i, x1, y0 + k), BIT_X_MINUS, BIT_X_PLUS
 		end
 
 		if cA and cB and band(G.dirs[cA], bitA) == 0 and band(G.dirs[cB], bitB) == 0 then

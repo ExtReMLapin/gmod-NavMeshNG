@@ -96,6 +96,21 @@ end
 
 NG.Find = find
 
+-- the cell of rectangle r in the column (ix, iy), or nil (ids[cell] = its rectangle)
+local function cellOf(G, ids, r, ix, iy)
+	local c = G.col[key(ix, iy)]
+
+	while c do
+		if ids[c] == r then return c end
+
+		c = G.nxt[c]
+	end
+
+	return nil
+end
+
+NG.CellOf = cellOf
+
 -- NAVNOTE: the optional retained diagnostics. `diag` = {n = numbers kept so far, max = the hard cap, truncated, <list> = flat arrays}; a push never changes what the
 -- generator computes, it only copies a few numbers into the lists when the caller passed a diag table (opt.diag), up to the cap.
 local function diagPush(diag, list, a, b, c, d)
@@ -1932,19 +1947,6 @@ end
 -- move across the seam accepted by the flood and a merged size within the cap are ONE rectangle. Repeated until nothing changes (a row of rectangles of one width becomes one).
 -- A pure pass over the cells and the rectangles (no engine call), run BEFORE NG.Links. Returns a NEW rectangle set (same fields as NG.Rectangles, ids renumbered in order) and the
 -- number of merges. opt.maxCells / planeTol / planeTolAbove as for NG.Rectangles. Off in the jobs unless args.merge is set.
-local function cellOf(G, R, r, ix, iy)
-	local c = G.col[key(ix, iy)]
-	local id = R.id
-
-	while c do
-		if id[c] == r then return c end
-
-		c = G.nxt[c]
-	end
-
-	return nil
-end
-
 function NG.Merge(G, R, opt)
 	local cap = (opt and opt.maxCells) or D.maxCells
 	local tol = (opt and opt.planeTol) or D.planeTol
@@ -1953,7 +1955,6 @@ function NG.Merge(G, R, opt)
 	local x0, y0, x1, y1, zm, zf, gx, gy, id = {}, {}, {}, {}, {}, {}, {}, {}, {}
 	local alive = {}
 	local dirs, zv = G.dirs, G.zv
-	local Rid = {id = id}
 
 	for r = 1, n do
 		x0[r], y0[r], x1[r], y1[r], zm[r], zf[r], gx[r], gy[r], alive[r] = R.x0[r], R.y0[r], R.x1[r], R.y1[r], R.z[r], R.zf[r], R.gx[r], R.gy[r], true
@@ -1967,7 +1968,7 @@ function NG.Merge(G, R, opt)
 
 		for ix = xa0, xa1 do
 			for iy = ya0, ya1 do
-				local c = cellOf(G, Rid, a, ix, iy) or cellOf(G, Rid, b, ix, iy)
+				local c = cellOf(G, id, a, ix, iy) or cellOf(G, id, b, ix, iy)
 
 				if c == nil then return false end
 
@@ -1999,9 +2000,9 @@ function NG.Merge(G, R, opt)
 			local ca, cb
 
 			if alongY then
-				ca, cb = cellOf(G, Rid, a, t, ay1), cellOf(G, Rid, b, t, by0)
+				ca, cb = cellOf(G, id, a, t, ay1), cellOf(G, id, b, t, by0)
 			else
-				ca, cb = cellOf(G, Rid, a, ax1, t), cellOf(G, Rid, b, bx0, t)
+				ca, cb = cellOf(G, id, a, ax1, t), cellOf(G, id, b, bx0, t)
 			end
 
 			if ca == nil or cb == nil or band(dirs[ca], bit) == 0 then return false end
@@ -2015,7 +2016,7 @@ function NG.Merge(G, R, opt)
 		if alongY then
 			px = colsA and gx[a] or (colsB and gx[b] or 0)
 
-			local seamStep = zv[cellOf(G, Rid, b, ax0, by0)] - zv[cellOf(G, Rid, a, ax0, ay1)]
+			local seamStep = zv[cellOf(G, id, b, ax0, by0)] - zv[cellOf(G, id, a, ax0, ay1)]
 
 			local cands = {}
 
@@ -2035,7 +2036,7 @@ function NG.Merge(G, R, opt)
 		else
 			py = rowsA and gy[a] or (rowsB and gy[b] or 0)
 
-			local seamStep = zv[cellOf(G, Rid, b, bx0, ay0)] - zv[cellOf(G, Rid, a, ax1, ay0)]
+			local seamStep = zv[cellOf(G, id, b, bx0, ay0)] - zv[cellOf(G, id, a, ax1, ay0)]
 
 			local cands = {}
 
@@ -2059,7 +2060,7 @@ function NG.Merge(G, R, opt)
 
 		for ix = bx0, bx1 do
 			for iy = by0, by1 do
-				local c = cellOf(G, Rid, b, ix, iy)
+				local c = cellOf(G, id, b, ix, iy)
 
 				id[c] = a
 			end
@@ -2194,8 +2195,8 @@ function NG.PruneRisers(G, R, L, opt)
 
 				local t0 = floor((L.lo[a][b] + half) / cell + 0.5)
 				local t1 = floor((L.hi[a][b] - half) / cell + 0.5)
-				local c0 = axis == "y" and cellOf(G, R, a, seam, t0) or cellOf(G, R, a, t0, seam)
-				local c1 = axis == "y" and cellOf(G, R, a, seam, t1) or cellOf(G, R, a, t1, seam)
+				local c0 = axis == "y" and cellOf(G, R.id, a, seam, t0) or cellOf(G, R.id, a, t0, seam)
+				local c1 = axis == "y" and cellOf(G, R.id, a, seam, t1) or cellOf(G, R.id, a, t1, seam)
 				local hit = false
 
 				if c0 ~= nil then
