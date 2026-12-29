@@ -49,7 +49,9 @@ local done -- {pre, post, res}: the mark of the repaired mesh
 local bridges = {} -- fstairs1620: [area id] = {from, to} the bridge areas this repair made (a stair flight the engine linked one way only)
 local bridged = {} -- ["idFrom:idTo"] = true: the pairs that have one
 local result
-local run -- {co, sliceEnd}
+local sliced = NavMeshNG.SlicedJob(HOOK, "navmesh repair", NR.State, function(res)
+	if res and not res.skipped and ((res.unlinked or 0) > 0 or (res.stairs or 0) > 0) then NR.State.Print(NR.Summary(res)) end
+end)
 local orphans = {} -- [area id] = true: the areas with no link at all that the repair could not join to anything
 local orphansSig -- fnavred: the area count of the mesh they were found on (a generated mesh that replaces it numbers its areas again: the ids are about another place)
 
@@ -504,7 +506,7 @@ local function execute(opt)
 end
 
 function NR.Run(opt)
-	if run then return skip("already running") end
+	if sliced.run then return skip("already running") end
 
 	return execute(opt or {})
 end
@@ -527,7 +529,7 @@ function NR.Result()
 end
 
 function NR.Running()
-	return run ~= nil
+	return sliced.run ~= nil
 end
 
 -- one line for navmeshng_nav_check_now and the Navigation window; nil before the repair ran
@@ -587,86 +589,26 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- sliced
 
-local function finish(res)
-	NavMeshNG.StopTick(HOOK)
-	run = nil
-
-	if res and not res.skipped and ((res.unlinked or 0) > 0 or (res.stairs or 0) > 0) then NR.State.Print(NR.Summary(res)) end
-end
-
-function NR.Tick()
-	if not run then
-		NavMeshNG.StopTick(HOOK)
-
-		return
-	end
-
-	-- a generation that begins stops the run: the mesh is going to be replaced
-	if NR.State.Busy() and coroutine.status(run.co) ~= "dead" then
-		finish(nil)
-
-		return
-	end
-
-	local mine = run
-	local t0 = SysTime()
-	run.sliceEnd = t0 + NR.State.Budget()
-
-	local ok, res = coroutine.resume(run.co)
-	local ms = (SysTime() - t0) * 1000
-
-	if run ~= mine then return end -- the mesh was renewed inside the slice: the run is over
-
-	run.ticks, run.ms = run.ticks + 1, run.ms + ms
-	if ms > run.maxMs then run.maxMs = ms end
-
-	if not ok then
-		ErrorNoHalt("[NavMeshNG] navmesh repair: " .. tostring(res) .. "\n")
-		finish(nil)
-
-		return
-	end
-
-	if coroutine.status(run.co) == "dead" then
-		if type(res) == "table" then res.ticks, res.tickMs, res.maxTickMs = run.ticks, run.ms, run.maxMs end
-
-		finish(res)
-	end
-end
+NR.Tick = sliced.Tick
 
 function NR.Start()
-	if run then return false, "already running" end
-
-	local why = gates()
-
-	if why then return false, why end
-
-	run = {ticks = 0, ms = 0, maxMs = 0}
-
-	local function slice()
-		if run and run.sliceEnd and SysTime() >= run.sliceEnd then coroutine.yield() end
-	end
-
-	run.co = coroutine.create(function() return execute({yield = slice}) end)
-	NavMeshNG.EveryTick(HOOK, NR.Tick)
-
-	return true
+	return sliced.Start(gates, function(yield) return execute({yield = yield}) end, NR.Tick)
 end
 
 -- the delayed start is dropped when the state was reset in between (a test, a new map's InitPostEntity)
 local epoch = 0
 
 function NR.Reset()
-	if run then NavMeshNG.StopTick(HOOK) end
+	sliced.Stop()
 
 	epoch = epoch + 1
-	run, links, count, done, result, orphans = nil, {}, 0, nil, nil, {}
+	links, count, done, result, orphans = {}, 0, nil, nil, {}
 	bridges, bridged = {}, {}
 end
 
 -- the mesh was replaced (a restore, a generation): the links and the bridges recorded are about areas that are gone, and their ids name other areas now. The start planned after the map load stays planned.
 NavMeshNG.Bridge.OnChanged("navrepair", function()
-	if run then finish(nil) end
+	if sliced.run then sliced.Finish(nil) end
 
 	links, count, done, result, bridges, bridged = {}, 0, nil, nil, {}, {}
 end)
