@@ -310,6 +310,8 @@ return ({
 	afterEach = function()
 		for i = #undo, 1, -1 do undo[i]() end
 
+		NavMeshNG.NavShow.holders = setmetatable({}, {__mode = "k"}) -- the made-up players of this file, else the next file counts them until the memory is collected
+
 		undo = {}
 	end,
 	cases = {
