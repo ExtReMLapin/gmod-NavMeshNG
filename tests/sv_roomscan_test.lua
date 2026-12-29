@@ -728,6 +728,30 @@ return ({
 			end
 		},
 		{
+			name = "progress: from 0 to 1, never back, in small steps, whatever is read: rooms, the sky around, the pieces of sky that are followed",
+			func = function()
+				ground(1600, 1024, 512)
+				house(256, 256, 768, 768, 128)
+				area(270, 270, 330, 330, 0)
+				area(600, 600, 700, 700, 0)
+				box(900, 300, 128, 1300, 700, 136) -- on posts
+				area(910, 310, 990, 410, 0)
+				area(1000, 720, 1500, 1000, 0)
+				local last, most, calls = 0, 0, 0
+
+				local _, info = S.Run(nil, function(done, total)
+					local share = done / total
+					expect(share >= last and share <= 1).to.beTrue()
+					most, last, calls = math.max(most, share - last), share, calls + 1
+				end)
+
+				expect(info.followed > 0).to.beTrue()
+				expect(last).to.equal(1)
+				expect(calls > 20).to.beTrue()
+				expect(most < 0.25).to.beTrue()
+			end
+		},
+		{
 			name = "the order of the areas does not change the World",
 			func = function()
 				ground(1600, 1024, 512)

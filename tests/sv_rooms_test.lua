@@ -1001,6 +1001,31 @@ return ({
 			end
 		},
 		{
+			name = "the bar: the scan has most of it, then the finder says how far it is, then the building of the rooms; never back",
+			func = function()
+				stub(S, "Scan", function(_, progress)
+					for i = 0, 10 do progress(i / 10, 1) end
+
+					return world
+				end)
+
+				stub(S, "Find", function(_, _, progress)
+					progress(1, 2)
+					progress(2, 2)
+
+					return found
+				end)
+
+				S.Start({sync = true})
+				expect(bars[1].done).to.equal(0)
+				expect(#bars > 14).to.beTrue()
+				for i = 2, #bars do expect(bars[i].done / bars[i].total >= bars[i - 1].done / bars[i - 1].total).to.beTrue() end
+				local scanned, half = bars[12].done / bars[12].total, bars[13].done / bars[13].total
+				expect(scanned).to.beBetween(0.9, 0.97)
+				expect(half > scanned and half < 1).to.beTrue()
+			end
+		},
+		{
 			name = "Rebuild computes again and calls back once, at the end; Progress goes from 0 to 1 meanwhile and is nil otherwise",
 			func = function()
 				local calls = {}

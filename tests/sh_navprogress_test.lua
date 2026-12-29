@@ -70,6 +70,73 @@ return ({
 			end
 		},
 		{
+			name = "the second bar: the share of the step under way, 0 to 100, back to 0 with the next step, never back inside one, not moved by a late word of an earlier step",
+			func = function()
+				local p = NPG.New({sampling = 0.5, rectangles = 0.4, links = 0.1})
+				p:Update("sampling", 50, 100, 1)
+				expect(NPG.Encode(p).share).to.equal(50)
+				p:Update("sampling", 60, 200, 2) -- the total was guessed too low
+				expect(NPG.Encode(p).share).to.equal(50)
+				p:Update("sampling", 100, 100, 3)
+				expect(NPG.Encode(p).share).to.equal(100)
+				p:Update("rectangles", 0, 1, 4)
+				expect(NPG.Encode(p).share).to.equal(0)
+				expect(NPG.Encode(p).pct).to.equal(50)
+				p:Update("rectangles", 1, 4, 5)
+				p:Update("sampling", 9, 10, 6)
+				expect(NPG.Encode(p).share).to.equal(25)
+				expect(NPG.Encode(p).phase).to.equal("rectangles")
+			end
+		},
+		{
+			name = "the second bar: a step made of several passes gives each its part (from, to), the main bar goes with it",
+			func = function()
+				local p = NPG.New({sampling = 0.5, rectangles = 0.5})
+				p:Update("sampling", 1, 2, 1, 0, 0.8)
+				expect(NPG.Encode(p).share).to.equal(40)
+				expect(NPG.Encode(p).pct).to.equal(20)
+				p:Update("sampling", 0, 1, 2, 0.8, 1)
+				expect(NPG.Encode(p).share).to.equal(80)
+				p:Update("sampling", 1, 2, 3, 0.8, 1)
+				expect(NPG.Encode(p).share).to.equal(90)
+				expect(NPG.Encode(p).pct).to.equal(45)
+			end
+		},
+		{
+			name = "the second bar is hidden rather than wrong: a step whose total nobody knows, the end of the run, a bar of one step only (the main one says it already)",
+			func = function()
+				local p = NPG.New({areas = 0.5, saving = 0.25, zones = 0.25})
+				p:Update("areas", 1, 2, 1)
+				p:Update("saving", nil, nil, 2)
+				expect(NPG.Encode(p).phase).to.equal("saving")
+				expect(NPG.Encode(p).share).to.equal(NPG.NO_SHARE)
+				expect(NPG.Decode(NPG.Encode(p)).share).to.beNil()
+				p:Update("zones", nil, nil, 3)
+				expect(NPG.Encode(p).share).to.equal(NPG.NO_SHARE)
+				p:Update("zones", 1, 4, 4)
+				p:Update("zones", nil, nil, 5) -- who looks from outside knows no number: what the step said stays
+				expect(NPG.Decode(NPG.Encode(p)).share).to.equal(25)
+
+				p:Finish(true)
+				expect(NPG.Encode(p).share).to.equal(NPG.NO_SHARE)
+				p.state = "failed"
+				expect(NPG.Encode(p).share).to.equal(NPG.NO_SHARE)
+
+				p = NPG.New({rooms = 1})
+				p:Update("rooms", 1, 2, 1)
+				expect(NPG.Encode(p).pct).to.equal(50)
+				expect(NPG.Encode(p).share).to.equal(NPG.NO_SHARE)
+
+				-- the wire: 7 bits, nothing trusted
+				expect(NPG.NO_SHARE > 100 and NPG.NO_SHARE < 128).to.beTrue()
+				expect(NPG.Decode({phase = "areas", pct = 1, state = 0, share = 0}).share).to.equal(0)
+				expect(NPG.Decode({phase = "areas", pct = 1, state = 0, share = 100}).share).to.equal(100)
+				for _, bad in ipairs({101, -1, "x"}) do expect(NPG.Decode({phase = "areas", pct = 1, state = 0, share = bad}).share).to.beNil() end
+				expect(NPG.Decode({phase = "areas", pct = 1, state = 0}).share).to.beNil()
+				expect(NPG.Decode({phase = "areas", pct = 100, state = 1, share = 50}).share).to.beNil()
+			end
+		},
+		{
 			name = "failure: Finish(false) keeps the percentage, says why, state failed",
 			func = function()
 				local p = NPG.New({sampling = 1})

@@ -346,6 +346,32 @@ return ({
 			end
 		},
 		{
+			name = "the passes of a step follow each other on the bar: the parts of the sampling, the rectangles, the links and the edges go from 0 to the end of the step and never back",
+			func = function()
+				local NP = NavMeshNG.Require("NavPrep")
+				local walls = pillars(14, 780, 780, 3)
+				local last, back, parts = {}, {}, {}
+
+				local function tick(done, total, phase, from, to)
+					from, to = from or 0, to or 1
+					local share = from + (to - from) * (total > 0 and math.min(done / total, 1) or 0)
+					-- 0 of 1: a pass that only starts. 0.06: the part of the first pass over the rectangles, which has several loops inside
+					if total > 1 and share < (last[phase] or 0) - 0.06 then back[#back + 1] = phase end
+					last[phase] = math.max(last[phase] or 0, share)
+					parts[phase] = parts[phase] or {}
+					parts[phase][from .. "-" .. to] = true
+				end
+
+				local plan = NP.PlanMesh(world(walls), {seeds = {{20, 20, 0}}, bounds = {0, 0, 780, 780}}, {cell = 13, decomp = "best", edgeRows = true, mergeFlat = true, borders = true, edgeReach = true,
+					touchLinks = true, dropSlivers = true, links = true, memMB = 2000, tick = tick})
+				expect(plan).to.exist()
+				expect(table.concat(back, " ")).to.equal("")
+				expect(parts.sampling["0.1-0.8"]).to.beTrue() -- the cells; the seeds before, the slabs after
+				for _, phase in ipairs({"rectangles", "links", "jumps", "edges"}) do expect(phase .. " " .. tostring(table.Count(parts[phase] or {}) > 1)).to.equal(phase .. " true") end
+				for _, phase in ipairs({"rectangles", "edges"}) do expect(last[phase] > 0.9).to.beTrue() end
+			end
+		},
+		{
 			name = "borders: two floors over each other stay apart",
 			func = function()
 				local W = world({}, nil, function(x, y)

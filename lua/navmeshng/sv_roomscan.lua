@@ -1,7 +1,7 @@
 -- THE SCAN OF THE ROOMS (server): the floors, ceilings and walls of the roofed places of the level, read with lines of the engine. First stage of the rooms (docs/superpowers/specs/2026-12-24-rooms-design.md):
 -- sv_roomfind.lua cuts what this file returns into rooms.
 --
---   RoomScan.Run(yield, progress) -> World, info     the whole scan; yield() is called all along (it hands the frame back when the slice is over), progress(done, total) now and then (total is a guess)
+--   RoomScan.Run(yield, progress) -> World, info     the whole scan; yield() is called all along (it hands the frame back when the slice is over), progress(done, total) now and then: from 0 to 1 over the whole scan, never back (how much is left of a part is a guess)
 --   RoomScan.World(raw, yield) -> World              pure: which cells count (reached on foot, furniture, the open rim beside it), the closed leaves, the panes. EMPTIES raw as it goes (memory)
 --   RoomScan.Leaf(rec, byId) -> seg | nil            pure: the leaf of a door entity when it is CLOSED, {x0, y0, x1, y1, z0, z1}
 --   RoomScan.Shoot(x0, y0, x1, y1, bottom, top) -> bool     a bullet goes both ways through the middle of an opening
@@ -1051,6 +1051,15 @@ function S.Run(yield, progress)
 
 	local info = {traces = 0, columns = 0, followed = 0, cut = 0, kept = 0, cells = 0}
 
+	-- The parts of the scan by their share of the time, measured on d1_canals_05, d2_coast_04 and gm_lakeview: the places that can be walked to 4 %, the roofed places 56, the sky beside them 10, the pieces
+	-- of sky that are followed 30. begin, finish = the part under way; howFar() -> done, total inside it, asked every 64 cells
+	local told, begin, finish, howFar, expanded = 0, 0, 0, nil, 0
+
+	local function tell(done, total)
+		told = max(told, begin + (finish - begin) * min(done / max(total, 1), 1))
+		progress(told, 1)
+	end
+
 	local areas
 	areas, info.empty = S.Lived(S.Areas(), S.Entities(), yield)
 	local lo, hi = S.Bounds()
@@ -1407,6 +1416,8 @@ function S.Run(yield, progress)
 
 		neighbours(i, visit)
 		flag[i] = flag[i] + DONE
+		expanded = expanded + 1
+		if expanded % 64 == 0 then tell(howFar()) end
 		yield()
 	end
 
@@ -1418,9 +1429,12 @@ function S.Run(yield, progress)
 		end
 	end
 
-	local expected = 0
+	-- the cells still in the lists may add others: the bar slows down, it does not go back
+	local function flood(from, to)
+		local before = expanded
+		begin, finish = from, to
+		howFar = function() return expanded - before, expanded - before + #roofs + #skies[1] + #skies[2] end
 
-	local function flood()
 		repeat
 			drain(roofs)
 			local near = #skies[1] > 0 and skies[1] or skies[2]
@@ -1429,9 +1443,10 @@ function S.Run(yield, progress)
 			if i then
 				near[#near] = nil
 				expand(i)
-				if info.kept % 64 == 0 then progress(info.kept, max(info.kept, expected)) end
 			end
 		until not i and #roofs == 0
+
+		tell(1, 1)
 	end
 
 	-- the cell of a column whose floor is nearest to z
@@ -1469,12 +1484,26 @@ function S.Run(yield, progress)
 		return ix0, ix1, iy0, iy1
 	end
 
+	local under, walked = 0, 0 -- the columns of the mesh: all of them, those already looked at
+
+	for _, area in ipairs(areas) do
+		if IsValid(area) then
+			local ix0, ix1, iy0, iy1 = columnsOf(area)
+			under = under + (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
+		end
+
+		yield()
+	end
+
+	-- A roofed place is read whole from the first area that touches it: the work done is counted in cells too (a cell costs far more than a column that is known), against the columns that are left
+	begin, finish = 0.04, 0.6
+	howFar = function() return 2 * info.kept + walked, 2 * info.kept + max(under, walked) end
+
 	-- 1. every place under a roof that the mesh covers: a point every 3 columns, a line up only where the scan has not come yet
 	for k, area in ipairs(areas) do
 		if not IsValid(area) then continue end
 
 		local ix0, ix1, iy0, iy1 = columnsOf(area)
-		expected = expected + (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
 		local ix = ix0
 
 		while ix <= ix1 and IsValid(area) do
@@ -1504,7 +1533,8 @@ function S.Run(yield, progress)
 			ix = ix < ix1 and min(ix + 3, ix1) or ix1 + 1
 		end
 
-		if k % 16 == 0 then progress(info.kept, max(info.kept, expected)) end
+		walked = walked + (ix1 - ix0 + 1) * (iy1 - iy0 + 1)
+		if k % 16 == 0 then tell(howFar()) end
 	end
 
 	-- 2. where the mesh is, among what was read
@@ -1557,7 +1587,7 @@ function S.Run(yield, progress)
 		end
 	end
 
-	flood()
+	flood(0.6, 0.7)
 
 	-- 4. the pieces of sky cut short are followed until none can pass for a hole
 	for round = 1, ROUNDS do
@@ -1569,10 +1599,17 @@ function S.Run(yield, progress)
 
 		if #list == 0 or round == ROUNDS or raw.n >= S.MAX_CELLS then break end
 
+		-- the first round has nearly all of the work, each next one a fifth of what the bar has left
+		local from, to, all, gone = 1 - 0.3 * 0.2 ^ (round - 1), 1 - 0.3 * 0.2 ^ round, 0, 0
+		local at, limit = 1, 0
+		for _, piece in ipairs(list) do all = all + #piece + piece.need * 1.1 + 16 end
+		begin, finish = from, to - (to - from) / 10
+		howFar = function() return gone + min(at, limit), all end
+
 		for _, piece in ipairs(list) do
 			follow = piece
-			local at, before = 1, #piece
-			local limit = before + piece.need * 1.1 + 16
+			local before = #piece
+			at, limit = 1, before + piece.need * 1.1 + 16
 
 			while follow[at] and #follow <= limit do
 				expand(follow[at])
@@ -1581,13 +1618,15 @@ function S.Run(yield, progress)
 
 			info.followed = info.followed + #follow - before
 			follow = nil
+			gone, at = gone + limit, 0
 		end
 
 		raw.known = false
-		flood()
-		progress(info.kept, max(info.kept, expected))
+		flood(finish, to)
 	end
 
+	begin, finish = 0, 1
+	tell(1, 1)
 	info.cells = raw.n
 	info.full = raw.n >= S.MAX_CELLS or raw.m >= LINK - 1024 -- the rest of the map was not read
 	f, c, pos, flag, link, rows = nil, nil, nil, nil, nil, nil -- World lets go of these tables one by one

@@ -90,6 +90,40 @@ return ({
 			end
 		},
 		{
+			name = "the second bar: what the pass said stays while the look from outside knows no number; the save has none; the send has its own",
+			func = function()
+				expect(NA).to.exist()
+				local function share() return NPG.Decode(sent[#sent]).share end
+
+				NA.Begin(job())
+				work = {"saving"}
+				NA.Tick()
+				expect(sent[#sent].phase).to.equal("saving")
+				expect(share()).to.beNil()
+
+				work = {"zones"}
+				NA.Tick()
+				expect(share()).to.beNil()
+				NavMeshNG.ZonesServer.Progress({}, 1, 4)
+				expect(share()).to.equal(25)
+				NA.Tick()
+				expect(share()).to.equal(25)
+
+				work = {"rooms"}
+				NA.Tick()
+				NavMeshNG.RoomsServer.Progress({}, 60, 100)
+				NA.Tick()
+				expect(share()).to.equal(60)
+
+				work = {"sending", 0.5}
+				NA.Tick()
+				expect(share()).to.equal(50)
+				work = {}
+				NA.Tick()
+				expect(share()).to.beNil()
+			end
+		},
+		{
 			name = "another generation takes the bar over",
 			func = function()
 				expect(NA).to.exist()

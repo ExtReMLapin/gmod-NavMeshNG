@@ -35,7 +35,7 @@ util.AddNetworkString("navmeshng_rooms_want")
 util.AddNetworkString("navmeshng_rooms_ladders")
 
 S.Scan = function(yield, progress) return NavMeshNG.RoomScan.Run(yield, progress) end
-S.Find = function(world, yield) return NavMeshNG.RoomFind.Detect(world, yield) end
+S.Find = function(world, yield, progress) return NavMeshNG.RoomFind.Detect(world, yield, progress) end
 S.Shoot = function(o) return NavMeshNG.RoomScan.Shoot(o.x0, o.y0, o.x1, o.y1, o.bottom, o.top) end
 S.MapSize = function() return file.Size("maps/" .. game.GetMap() .. ".bsp", "GAME") or 0 end
 S.Read = function(path) return file.Read(path, "DATA") end
@@ -370,7 +370,7 @@ local job
 
 -- what is done of it, 0 to 1, and the bar
 local function show(j, done, total, finished, ok)
-	j.at = math.Clamp(done / total, j.at or 0, 1) -- the scan guesses its total: it never goes back
+	j.at = math.Clamp(done / total, j.at or 0, 1) -- it never goes back
 	S.Progress(j, done, total, finished, ok)
 end
 
@@ -427,14 +427,14 @@ local function work(j, yield)
 	NavMeshNG.Emit("NavMeshNG_RoomsStarted", {map = level})
 	show(j, 0, 100)
 
-	-- nearly all of the time goes to the rays of the scan
+	-- nearly all of the time goes to the rays of the scan: 94 % of the bar, then 4 for the finder, 2 for the rooms made of what it found
 	local damaged, begun = S.Damaged(), false
 	yield = S.Tidy(yield)
 	local world, info = S.Scan(yield, function(done, total)
 		-- by its first word it has read the entities: what breaks later is in the result and changes as usual
 		if not begun then damaged, begun = damaged or S.Damaged(), true end
 
-		show(j, total > 0 and 85 * done / total or 0, 100)
+		show(j, total > 0 and 94 * done / total or 0, 100)
 	end)
 
 	if not world then error("the scan gave nothing", 0) end
@@ -443,9 +443,9 @@ local function work(j, yield)
 
 	local found = {count = 0, label = {}, openings = {}, buildings = {}, links = {}}
 
-	if world.n > 0 then found = S.Find(world, yield) end
+	if world.n > 0 then found = S.Find(world, yield, function(done, total) show(j, 94 + 4 * done / total, 100) end) end
 
-	show(j, 95, 100)
+	show(j, 98, 100)
 	local map = RM.Build(world, found, {shoot = S.Shoot, yield = yield})
 	world, found = nil, nil
 	local bytes, why = RM.Encode(map, {bspSize = size, rule = S.RULE}, yield)

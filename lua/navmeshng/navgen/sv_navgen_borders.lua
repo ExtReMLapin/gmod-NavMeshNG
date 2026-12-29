@@ -474,7 +474,7 @@ function NG.ShortenBorders(G, R, opt)
 		local todo = count
 
 		for a = 1, todo do
-			if yield and a % 64 == 0 then yield(a + (pass - 1) * todo, passes * todo) end
+			if yield and a % 64 == 0 then yield(1 - 0.6 ^ (pass - 1 + a / todo), 1) end -- each pass has less to do than the one before (measured: about 0.6 of what was left)
 
 			if dirty[a] and CELLS[a] then
 				dirty[a] = false

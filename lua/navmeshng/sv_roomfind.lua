@@ -6,7 +6,7 @@
 --   4. small pieces join a neighbour; places without walls (awning, bridge, shelter, the ground under a house on piles) are outdoors
 --   5. what is left between two rooms is an opening; rooms joined by feet, stairs, ladders or a drop are a building
 --
---   RoomFind.Detect(world, yield) -> found        the fields of both are listed at Detect and at World below
+--   RoomFind.Detect(world, yield, progress) -> found        the fields of both are listed at Detect and at World below
 --
 -- World (arrays from 1): n, g (16), x0, y0 (column of a cell: x = x0 + ix * g); per cell f, c (floor, ceiling), ix, iy, sky, fill (top of furniture), disp (floor is terrain), void (no place);
 --   m links: a, b (b is at +x or +y of a), axis (0 x, 1 y), walk and see (bits 1 2 4 8: the line 20, 40, 64 u over the higher floor and 8 u under the lower ceiling is free, for the body, for the eyes),
@@ -1955,14 +1955,16 @@ end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 
--- Detect(world, slice) -> {count = number of rooms, label = {room of each cell, 0 = none},
+-- Detect(world, slice, progress) -> {count = number of rooms, label = {room of each cell, 0 = none},
 --   openings = {{x0, y0, x1, y1, z, width, bottom, top, sill1, sill2, kind, walk, see, r1, r2, door}} (r1, r2 = rooms, 0 = outdoors; door = place in world.doors),
---   buildings = {{room, ...}}, links = {room, ...}}. slice() is called often: it may yield. The world gets working fields and is not to be used again
-function RF.Detect(world, slice)
-	yield = slice or function() end
+--   buildings = {{room, ...}}, links = {room, ...}}. slice() is called often: it may yield; progress(done, total) twice, between its parts. The world gets working fields and is not to be used again
+function RF.Detect(world, slice, progress)
+	yield, progress = slice or function() end, progress or function() end
 
 	local lab, count = rooms(world)
+	progress(6, 10)
 	local list = openings(world, lab, count)
+	progress(9, 10)
 	local groups, links = buildings(world, lab, count, list)
 
 	parent, pick, pass, yield = {}, {}, {}, nil

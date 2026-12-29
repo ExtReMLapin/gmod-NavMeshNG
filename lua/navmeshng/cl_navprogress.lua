@@ -1,7 +1,7 @@
 -- The progress bar, one of the two client files (the other is the navmesh viewer, cl_navshow.lua, off by default). Zero menu, not even in the Q menu (owner, 2026-12-13); the menu, the window and the before/after comparison are on the branch navmeshng-ui
 -- The progress bar of a generation (O3): a small box at the TOP CENTRE of the screen with the title, the phase and the percent ("Navmesh: Sampling...  12 %") and a bar; green full for 3 s
--- at the end (red when it failed). Beside the title, an orange tag when the mesh is made again for a new version of the generator (NPG.Tag). Under the bar, for a super admin, where the automatic generation is turned off (V.Hint; owner, 2026-12-26). No other text on the screen: the result is ONE chat line written by the server (sv_navprep.lua NP.ChatSend, sh_navprogress.lua NPG.EndText).
--- Fed by the server's net message navmeshng_navprep_progress (a phase, a percent, a state; 4 a second at most, only when one of them changed), to every player of a boot generation and to a player who joins
+-- at the end (red when it failed). Under it a thinner bar with no text: how far the step under way is (owner, 2026-12-30), not there when the server does not know. Beside the title, an orange tag when the mesh is made again for a new version of the generator (NPG.Tag). Under the bar, for a super admin, where the automatic generation is turned off (V.Hint; owner, 2026-12-26). No other text on the screen: the result is ONE chat line written by the server (sv_navprep.lua NP.ChatSend, sh_navprogress.lua NPG.EndText).
+-- Fed by the server's net message navmeshng_navprep_progress (a phase, a percent, the share of the step, a state; 4 a second at most, only when one of them changed), to every player of a boot generation and to a player who joins
 -- during the run. The HUDPaint hook exists only while a bar is to be shown (no permanent hook). navmeshng_navprep_progress 0 hides it. The model is sh_navprogress.lua.
 
 NavMeshNG = NavMeshNG or {}
@@ -15,9 +15,10 @@ V.LINGER = 3 -- seconds the finished bar stays
 local show = CreateClientConVar("navmeshng_navprep_progress", "1", true, false, "O3: 1 = a small bar at the top of the screen shows the progress of the addon's navmesh generator; 0 = hidden on this client")
 
 local hooked = false
-V.state = nil -- the last message (NPG.Decode) and when it came: {phase, pct, state, at}
+V.state = nil -- the last message (NPG.Decode) and when it came: {phase, pct, share, state, at}
 
 local GREEN, RED, BAR = Color(90, 200, 110), Color(230, 70, 60), Color(80, 160, 230)
+local STEP = Color(150, 200, 240)
 local HINT = Color(200, 200, 200)
 local TAG, TAG_TEXT = Color(240, 165, 50), Color(25, 20, 10)
 
@@ -78,10 +79,17 @@ local function paint()
 	surface.SetDrawColor(s.state == 1 and GREEN or s.state == 2 and RED or BAR)
 	surface.DrawRect(bx, by, math.floor(bw * s.pct / 100), bh)
 
-	if hint then draw.SimpleText(hint, "DermaDefault", x + 10, y + 42, HINT) end
+	if s.share then
+		surface.SetDrawColor(40, 40, 40, 230)
+		surface.DrawRect(bx, by + bh + 3, bw, 4)
+		surface.SetDrawColor(STEP)
+		surface.DrawRect(bx, by + bh + 3, math.floor(bw * s.share / 100), 4)
+	end
+
+	if hint then draw.SimpleText(hint, "DermaDefault", x + 10, y + 44, HINT) end
 end
 
--- a message: {phase, pct, state} (decoded); the hook comes with the first one, goes 3 s after the end
+-- a message: {phase, pct, share, state} (decoded); the hook comes with the first one, goes 3 s after the end
 function V.Receive(m)
 	m.at = RealTime()
 	V.state = m
@@ -106,7 +114,7 @@ net.Receive("navmeshng_navprep_progress", function()
 
 	if not NPG then return end
 
-	local raw = {phase = net.ReadString(), pct = net.ReadUInt(7), state = net.ReadUInt(2), newVersion = net.ReadBool()}
+	local raw = {phase = net.ReadString(), pct = net.ReadUInt(7), share = net.ReadUInt(7), state = net.ReadUInt(2), newVersion = net.ReadBool()}
 
 	if raw.newVersion then raw.from, raw.to = net.ReadUInt(16), net.ReadUInt(16) end
 

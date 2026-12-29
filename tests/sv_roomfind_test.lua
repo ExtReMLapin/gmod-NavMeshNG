@@ -470,6 +470,26 @@ case("the work is cut in slices: slice() is called, and may stop the work and go
 	expect(stops > 20).to.beTrue()
 end)
 
+case("the finder of the rooms job (sv_rooms.lua, S.Find) tells how far it is, forward only", function()
+	local text = "rrrr\nrrrr\nrrrr\nrrrr"
+	local real, last, calls = NavMeshNG.RoomFind.Detect, 0, 0
+
+	-- drawn() asks Detect: the finder of the job in its place, which asks the real one
+	NavMeshNG.RoomFind.Detect = function(W)
+		NavMeshNG.RoomFind.Detect = real
+
+		return NavMeshNG.RoomsServer.Find(W, nil, function(done, total)
+			expect(done / total > last and done / total <= 1).to.beTrue()
+			last, calls = done / total, calls + 1
+		end)
+	end
+
+	local ok, err = pcall(drawn, text)
+	NavMeshNG.RoomFind.Detect = real
+	expect(ok and "" or tostring(err)).to.equal("")
+	expect(calls).to.equal(2)
+end)
+
 case("the function that crashed the game (LuaJIT 2.1.0-beta3, 2026-12-29) is never compiled", function()
 	local kept = {}
 	local env = {NavMeshNG = {}, jit = {off = function(f, inner) kept[#kept + 1] = {f, inner} end}}

@@ -234,7 +234,7 @@ function NP.PlanMesh(W, spec, opt)
 	if spec.seeds then
 		seeds, sst = spec.seeds, {mesh = #spec.seeds}
 	else
-		gopt.yield = tick and function(done, total) tick(done, total, "sampling") end -- O3: the lattice probes hand the frame back too
+		gopt.yield = tick and function(done, total) tick(done, total, "sampling", 0.05, 0.1) end -- O3: the lattice probes hand the frame back too
 		seeds, sst = NG.BuildSeeds(W, spec, gopt)
 		gopt.yield = nil
 	end
@@ -290,12 +290,17 @@ function NP.PlanMesh(W, spec, opt)
 		end
 
 		if tick then
-			tick(count, math.max(expected, count), "sampling")
+			tick(count, math.max(expected, count), "sampling", 0.1, 0.8)
 		end
 	end
 
-	local function phased(phase)
-		return tick and function(done, total) tick(done, total, phase) end or nil
+	-- One pass of a step: from, to = its part of the step, by the time measured on d1_canals_05, d2_coast_04 and gm_lakeview (nil: the pass says it itself, or it is the whole step)
+	local function phased(phase, from, to)
+		if not tick then return nil end
+
+		tick(0, 1, phase, from, to)
+
+		return function(done, total, a, b) tick(done, total, phase, from or a, to or b) end
 	end
 
 	local ok, G, capWhy = pcall(NG.Sample, W, seeds, gopt)
@@ -312,7 +317,10 @@ function NP.PlanMesh(W, spec, opt)
 		return nil, NM.Advice(gopt.cellCap, NM.EstimateMB(gopt.cellCap), memMB) .. " (" .. tostring(capWhy) .. ")"
 	end
 
-	NG.DropSlabs(W, G, {seeds = seeds, boxes = spec.drawnSource, yield = tick and function() tick(G.count, G.count, "sampling") end})
+	NG.DropSlabs(W, G, {seeds = seeds, boxes = spec.drawnSource, yield = tick and function(done, total)
+		local at = 0.8 + (total and 0.2 * done / total or 0)
+		tick(G.count, G.count, "sampling", at, at) -- the first number stays the cells of the mesh (NP.Status)
+	end})
 
 	if G.sampleWorld then W = G.sampleWorld end -- NAVWATER1 / NAVSKY1: the passes after the flood (wall rows, edge reach, ledge walk, drops) see deep water and the 3D skybox as the flood did
 
@@ -326,8 +334,7 @@ function NP.PlanMesh(W, spec, opt)
 
 	gopt.tick = nil
 
-	if tick then tick(0, 1, "rectangles") end
-	gopt.yield = phased("rectangles")
+	gopt.yield = phased("rectangles", 0, 0.06)
 	if spec.hurt then NG.MarkHurt(G, spec.hurt) end -- the damage zones: areas of their own (sv_navhurt.lua)
 	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
@@ -337,7 +344,10 @@ function NP.PlanMesh(W, spec, opt)
 	local R = NG.Rectangles(G, gopt)
 	local borders
 
-	if opt.borders then R, borders = NG.ShortenBorders(G, R, gopt) end -- navmeshng_navgen_borders (sv_navgen_borders.lua)
+	if opt.borders then -- navmeshng_navgen_borders (sv_navgen_borders.lua): nearly all of the step
+		gopt.yield = phased("rectangles", 0.06, 0.95)
+		R, borders = NG.ShortenBorders(G, R, gopt)
+	end
 
 	-- NM-16 (fmesh, sv_navgen_quality.lua): door-frame cells never merge; the wall rows a frame or a pipe broke into strips join the area beside them
 	-- (navmeshng_navgen_edge_rows); flat neighbours of the same width become one area (navmeshng_navgen_merge)
@@ -347,19 +357,17 @@ function NP.PlanMesh(W, spec, opt)
 		quality = {noMerge = noMergeN or NG.MarkNoMerge(G, spec.doors, gopt), rectsBefore = R.count}
 
 		if opt.edgeRows then
-			if tick then tick(0, 1, "rectangles") end
-			R, quality.rows, quality.holes = NG.EdgeRows(W, G, R, {yield = phased("rectangles")})
+			R, quality.rows, quality.holes = NG.EdgeRows(W, G, R, {yield = phased("rectangles", 0.95, 0.97)})
 		end
 
 		if opt.mergeFlat then
-			R, quality.merged = NG.MergeFlat(G, R, {yield = phased("rectangles")})
+			R, quality.merged = NG.MergeFlat(G, R, {yield = phased("rectangles", 0.97, 1)})
 		end
 
 		quality.rectsAfter = R.count
 	end
 
 	local shifted = G.nudge and NG.NudgeShift(G, R) or nil
-	if tick then tick(0, 1, "links") end
 	gopt.yield = phased("links")
 	gopt.pruneHops = (tonumber(opt.pruneHops) or 0) > 0 and tonumber(opt.pruneHops) or nil -- NM-16: the pruning passes cut a link only beside a short way round
 	gopt.relink = opt.relink -- NM-16: the riser rule knows a stair step (NG.Links -> riserBeside)
@@ -371,8 +379,7 @@ function NP.PlanMesh(W, spec, opt)
 	local extra
 
 	if opt.links then
-		if tick then tick(0, 1, "jumps") end
-		extra = {drops = NG.DropLinks(W, G, R, L, {yield = phased("jumps")}), jumps = NG.JumpLinks(W, G, R, L, {yield = phased("jumps")})}
+		extra = {drops = NG.DropLinks(W, G, R, L, {yield = phased("jumps", 0, 0.7)}), jumps = NG.JumpLinks(W, G, R, L, {yield = phased("jumps", 0.7, 1)})}
 	end
 
 	-- what only a ladder reaches is kept (NG.Keep and NG.DropSlivers read L.ladder)
@@ -383,7 +390,6 @@ function NP.PlanMesh(W, spec, opt)
 		ladders = ls
 	end
 
-	if tick then tick(0, 1, "keep") end
 	local keep, dropped, rescued = NG.Keep(G, R, L, {seeds = seeds, yield = phased("keep")})
 	local kept = 0
 
@@ -397,8 +403,7 @@ function NP.PlanMesh(W, spec, opt)
 	local edges
 
 	if opt.edgeReach then
-		if tick then tick(0, 1, "edges") end
-		edges = NG.EdgeReach(W, G, R, L, {keep = keep, yield = phased("edges")})
+		edges = NG.EdgeReach(W, G, R, L, {keep = keep, yield = phased("edges", 0, 0.9)})
 	end
 
 	-- NM-16 (opt.touchLinks, navmeshng_navgen_touch_links): two kept areas whose final footprints touch, with a walkable height change and no link, get one when the body
@@ -417,15 +422,13 @@ function NP.PlanMesh(W, spec, opt)
 
 	if opt.touchLinks then
 		quality = quality or {}
-		if tick then tick(0, 1, "edges") end
-		quality.touchLinks = NG.TouchLinks(W, G, R, L, keep, {yield = phased("edges"), ledge = opt.ledge})
+		quality.touchLinks = NG.TouchLinks(W, G, R, L, keep, {yield = phased("edges", 0.9, 0.95), ledge = opt.ledge})
 	end
 
 	-- fsliverdoor (opt.dropSlivers, navmeshng_navgen_drop_slivers): a narrow area the body fits nowhere in, with a way round, goes (NG.DropSlivers); after the last pass that changes footprints and links
 	if opt.dropSlivers then
 		quality = quality or {}
-		if tick then tick(0, 1, "edges") end
-		local nd, dl = NG.DropSlivers(W, G, R, L, keep, {yield = phased("edges")})
+		local nd, dl = NG.DropSlivers(W, G, R, L, keep, {yield = phased("edges", 0.95, 1)})
 		quality.slivers, quality.sliverList = nd, dl
 		kept = kept - nd
 	end
@@ -799,7 +802,7 @@ function NP.Generate(opts)
 	-- are not added here (two sets of near-duplicate spots on one mesh)
 	local hideSpots = NavMeshNG.Bridge.GeometrySpotsWanted() and not opts.world and not (opts.hiding ~= false and loadHD().Wanted())
 	local made, stats = NG.ToNavMesh(plan.G, plan.R, plan.L, {replace = opts.replace, keep = plan.keep, world = W, attributes = attrs, updateBlocked = opts.updateBlocked, hideSpots = hideSpots,
-		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), fitGrid = opts.fitGrid, clearing = opts.tick and function(done, total) opts.tick(done, total, "clearing") end, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total) opts.tick(done, total, "areas") end})
+		jumpEdges = links and NavMeshNG.Bridge.JumpEdgesWanted(), fitGrid = opts.fitGrid, clearing = opts.tick and function(done, total) opts.tick(done, total, "clearing") end, waitFrame = opts.tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, yield = opts.tick and function(done, total, from, to) opts.tick(done, total, "areas", from, to) end})
 	-- roomkey1 (B9): what the soldiers cached by area id (hiding spots, cover) and what the addon measured about the areas that are gone: ONE call, the same as every other place that renews the mesh
 	NavMeshNG.Bridge.Changed("generate")
 
@@ -818,15 +821,15 @@ function NP.Generate(opts)
 	r.provider = provider
 	r.areas = navmesh.GetNavAreaCount()
 	-- issue 1: the narrow and steep links are taken out HERE, before the mesh is counted, cached or saved, not again at each load (sv_navsliver.lua)
-	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas") end, NavMeshNG.NavSliver.Walks(plan.L.adj, made)) end
+	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas", 0, 0.88) end, NavMeshNG.NavSliver.Walks(plan.L.adj, made)) end
 
-	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end) -- O3: the count hands the frame back too
+	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas", 0, 0.96) end) -- O3: the count hands the frame back too
 
-	if ladderStats then ladderPass(r, spec.ladders, ladderStats, opts.tick and function() opts.tick(1, 1, "areas") end) end
+	if ladderStats then ladderPass(r, spec.ladders, ladderStats, opts.tick and function() opts.tick(1, 1, "areas", 0, 0.96) end) end
 
 	-- NAVREVIEW1-c: the staircases (flat tread per step) get STAIRS, in the same frames (opts.tick yields when the budget is spent)
 	if attrs and NavMeshNG.Cvar("navmeshng_navgen_stairs_flights") == 1 then
-		r.stairs = NP.MarkStairFlights(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end, W.floor)
+		r.stairs = NP.MarkStairFlights(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas", 0, 0.96) end, W.floor)
 	end
 
 	-- FNAVHIDE (navmeshng_navgen_hiding_spots): the areas CreateNavArea made have NO hiding spot (the engine puts them only while IT generates); the engine's rule is computed for them here,
@@ -1072,7 +1075,7 @@ function NP.MeshParts()
 end
 
 -- O3: the progress bar of the clients (cl_navprogress.lua): the asker when he is a superadmin or the listen host, else every superadmin; at most every NPG.SEND_INTERVAL
--- (`force`: the start and the end). The message is NPG.Encode's table, bounded (a phase name, three small numbers, a text of 160 characters at most).
+-- (`force`: the start and the end). The message is NPG.Encode's table, bounded (a phase name and a few small numbers).
 -- NAVRELEASE1: a job started by the boot flow (opts.everyone), or any job while the release rule is on (NavMeshNG.NavBoot.ProgressForAll: navmeshng_navboot_progress 1 and the release behaviour or
 -- the server-only commands), goes to EVERY connected player, and a player who joins during the run gets the current state at once (PlayerInitialSpawn, a hook that exists only while such a job runs).
 util.AddNetworkString("navmeshng_navprep_progress")
@@ -1098,6 +1101,7 @@ function NP.NetSend(m, targets)
 	net.Start("navmeshng_navprep_progress")
 	net.WriteString(m.phase)
 	net.WriteUInt(m.pct, 7)
+	net.WriteUInt(m.share or NavMeshNG.NavProgress.NO_SHARE, 7)
 	net.WriteUInt(m.state, 2)
 	net.WriteBool(m.newVersion)
 
@@ -1119,8 +1123,7 @@ function NP.EveryoneSees(job)
 	return job.everyone
 end
 
--- A message only when what the bar shows changed (the phase, the whole percent or the state): never the same twice in a row, so a run sends about one message per percent at the most (owner,
--- 2026-12-13: no spam), and 4 a second at most. `force` (the start and the end) skips the rate gate, not the check that something changed.
+-- A message only when what the bars show changed (the phase, the whole percent, the one of the step or the state): never the same twice in a row (owner, 2026-12-13: no spam), and 4 a second at most. `force` (the start and the end) skips the rate gate, not the check that something changed.
 function NP.SendProgress(job, force)
 	local now = SysTime()
 
@@ -1128,7 +1131,7 @@ function NP.SendProgress(job, force)
 
 	job.sendAt = now + NavMeshNG.NavProgress.SEND_INTERVAL
 	local m = NavMeshNG.NavProgress.Encode(job.progress)
-	local sig = m.phase .. "/" .. m.pct .. "/" .. m.state
+	local sig = m.phase .. "/" .. m.pct .. "/" .. m.share .. "/" .. m.state
 
 	if sig == job.lastSig then return false end
 
@@ -1275,13 +1278,14 @@ function NP.Start(opts, onDone)
 	NP.lastFail = nil
 	NP.SendProgress(job, true)
 
-	opts.tick = function(done, total, phase)
+	-- from, to: the part of the step that this pass is (NPG, P:Update)
+	opts.tick = function(done, total, phase, from, to)
 		local now = SysTime()
 
 		if phase == "sampling" then job.cells = done or job.cells end
 
 		job.phase = phase or job.phase
-		job.progress:Update(phase, done, total, now)
+		job.progress:Update(phase, done, total, now, from, to)
 
 		if now >= job.sendAt then
 			NP.SendProgress(job)
@@ -1541,7 +1545,7 @@ function NP.LayDown(snap, tick)
 	local NG, box, made, created, n = loadNG(), {}, {}, 0, #snap.areas
 
 	for i, a in ipairs(snap.areas) do
-		if tick and i % 64 == 0 then tick(i, n, "areas") end
+		if tick and i % 64 == 0 then tick(i, n, "areas", 0, 0.5) end
 
 		local c = a.c
 		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
@@ -1562,7 +1566,7 @@ function NP.LayDown(snap, tick)
 	end
 
 	for i, a in ipairs(snap.areas) do
-		if tick and i % 256 == 0 then tick(i, n, "areas") end
+		if tick and i % 256 == 0 then tick(i, n, "areas", 0.5, 1) end
 
 		if made[i] then
 			for k, j in ipairs(a.to) do

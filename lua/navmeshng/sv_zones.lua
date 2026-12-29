@@ -242,15 +242,27 @@ local function work(j, yield)
 
 	j.started = true
 	NavMeshNG.Emit("NavMeshNG_ZonesStarted", {map = game.GetMap(), areas = #areas})
-	local points = S.Points(areas, yield)
 
-	for i, p in ipairs(points) do
-		p.indoor, p.ceil, p.up = S.SampleNode(p.x, p.y, p.z)
-		S.Progress(j, i, #points)
-		yield()
+	-- the yield of a pass that is called `total` times: from, to = its part of the whole, for the bar
+	local function counted(from, to, total)
+		local n = 0
+
+		return function()
+			n = n + 1
+			if n % 32 == 0 then S.Progress(j, from + (to - from) * math.min(n / total, 1), 1) end
+			yield()
+		end
 	end
 
-	for _, p in ipairs(S.Air(points, yield)) do points[#points + 1] = p end
+	local points = S.Points(areas, counted(0, 0.3, #areas * 2))
+	local sampled = counted(0.3, 0.8, #points)
+
+	for _, p in ipairs(points) do
+		p.indoor, p.ceil, p.up = S.SampleNode(p.x, p.y, p.z)
+		sampled()
+	end
+
+	for _, p in ipairs(S.Air(points, counted(0.8, 1, #points))) do points[#points + 1] = p end
 
 	local map = Z.Build(points)
 	bytes = assert(Z.Encode(map, {bspSize = bsp, nodeCount = fingerprint, complete = #points < S.MAX_POINTS, overBudget = #points >= S.MAX_POINTS}))

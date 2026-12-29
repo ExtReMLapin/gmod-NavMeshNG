@@ -303,8 +303,8 @@ end
 
 local WAVE = "PostDrawTranslucentRenderables"
 
-local function bar(phase, pct, state)
-	return record(function() NavMeshNG.NavPrep.NetSend({phase = phase, pct = pct, state = state}, {player1()}) end)
+local function bar(phase, pct, state, share)
+	return record(function() NavMeshNG.NavPrep.NetSend({phase = phase, pct = pct, state = state, share = share}, {player1()}) end)
 end
 
 -- a client that has the live mesh; steps = only that many batches of the send, then done() gives the rest
@@ -421,6 +421,44 @@ return ({
 				expect(C.texts[1]).to.equal("Navmesh: Creating the areas...  80 %")
 				expect(C.rects[2].w / C.rects[1].w).to.beBetween(0.79, 0.81)
 				noErrors(C)
+			end
+		},
+		{
+			name = "b3. the second bar: thinner, under the first and inside the box, filled by the share of the step, with no text of its own; hidden when the step has no share and once the run is over",
+			func = function()
+				for _, super in ipairs({false, true}) do
+					local C = newClient({super = super})
+					C.deliver(bar("rectangles", 37, 0, 60))
+					C.frame("HUDPaint")
+					expect(#C.texts).to.equal(super and 2 or 1)
+					expect(C.texts[1]).to.equal("Navmesh: Rectangles...  37 %")
+					expect(#C.rects).to.equal(4)
+					local b, back, under, fill = C.boxes[1], C.rects[1], C.rects[3], C.rects[4]
+					expect(under.x).to.equal(back.x)
+					expect(under.w).to.equal(back.w)
+					expect(under.y >= back.y + back.h).to.beTrue()
+					expect(under.y + under.h <= b.y + b.h).to.beTrue()
+					expect(under.h < back.h).to.beTrue()
+					expect(fill.x == under.x and fill.y == under.y and fill.h == under.h).to.beTrue()
+					expect(fill.w / under.w).to.beBetween(0.59, 0.61)
+
+					C.deliver(bar("links", 38, 0, 0)) -- the next step
+					C.frame("HUDPaint")
+					expect(#C.rects).to.equal(4)
+					expect(C.rects[4].w).to.equal(0)
+
+					C.deliver(bar("saving", 39, 0, NavMeshNG.NavProgress.NO_SHARE))
+					C.frame("HUDPaint")
+					expect(#C.rects).to.equal(2)
+
+					for state = 1, 2 do
+						C.deliver(bar("rooms", 100, state, 50))
+						C.frame("HUDPaint")
+						expect(#C.rects).to.equal(2)
+					end
+
+					noErrors(C)
+				end
 			end
 		},
 		{

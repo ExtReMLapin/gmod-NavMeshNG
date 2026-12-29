@@ -712,6 +712,7 @@ end
 -- hash) and the few cells of each column by height (the floors of a column are at least a layer apart, so floor(z + 50000) never ties and orders like z).
 -- O3 (the owner: "the computation must not freeze the game"): opt.yield(done, total) is called every NG.YIELD_EVERY steps of the long loops of the generator (the cells'
 -- order, the rectangles, the clearance, the links and their pruning, the keep, the areas), so NP.Start's coroutine can hand the frame back; nil = no call (the tools, the tests).
+-- Where one yield serves several passes (NG.Links, NG.ToNavMesh) each call also gives from, to: the part of the step that its pass is (0 to 1).
 -- The one sort of the column keys (a table.sort of up to millions of numbers: one block) is done by rows of x (the keys of one row sorted together, the rows in order): the
 -- same order, in pieces.
 NG.YIELD_EVERY = 1024
@@ -1544,7 +1545,7 @@ function NG.Links(G, R, opt)
 		local a = id[c]
 		local bits = bor(dirs[c], bent[c] or 0)
 
-		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count) end
+		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count, 0, 0.4) end
 
 		if bits ~= 0 and a ~= nil then -- a cell without a rectangle is skipped (A4 I2: never an index of nil)
 			local ix, iy, z = G.ix[c], G.iy[c], G.zv[c]
@@ -1605,7 +1606,7 @@ function NG.Links(G, R, opt)
 	for a = 1, R.count do
 		clear[a], lo[a], hi[a], axis[a], lip[a], lipEnd[a] = {}, {}, {}, {}, {}, {}
 
-		if yield and a % 256 == 0 then yield(a, R.count) end
+		if yield and a % 256 == 0 then yield(a, R.count, 0.4, 0.7) end
 
 		for b, pair in pairs(runs[a]) do
 			local bestN, bestFirst, bestAxis = 0, 0, nil
@@ -1803,7 +1804,7 @@ function NG.PrunePortals(G, R, L, minPortal)
 	for a = 1, R.count do
 		local list = {}
 
-		if yield and a % 256 == 0 then yield(a, R.count) end
+		if yield and a % 256 == 0 then yield(a, R.count, 0.7, 0.8) end
 
 		for b in pairs(adj[a]) do
 			if b > a and adj[b][a] then list[#list + 1] = b end
@@ -1842,7 +1843,7 @@ function NG.PruneLips(G, R, L, lipVar)
 	for a = 1, R.count do
 		local list = {}
 
-		if yield and a % 256 == 0 then yield(a, R.count) end
+		if yield and a % 256 == 0 then yield(a, R.count, 0.8, 0.9) end
 
 		for b in pairs(adj[a]) do
 			if b > a and adj[b][a] and (L.lip[a][b] or 0) >= lipVar - 1e-6 then list[#list + 1] = b end
@@ -2006,7 +2007,7 @@ function NG.PruneRisers(G, R, L, opt)
 	local yield = NG.activeYield
 
 	for a = 1, R.count do
-		if yield and a % 256 == 0 then yield(a, R.count) end
+		if yield and a % 256 == 0 then yield(a, R.count, 0.9, 1) end
 
 		for b in pairs(L.adj[a]) do
 			local axis = L.axis[a] and L.axis[a][b]
@@ -3238,7 +3239,7 @@ function NG.ToNavMesh(G, R, L, opt)
 	local yield = opt and opt.yield -- O3: at every area (each one costs traces: the snap, the lift, the attributes; the caller's yield looks at the clock itself)
 
 	for i = 1, R.count do
-		if yield then yield(i, R.count) end
+		if yield then yield(i, R.count, 0, 0.75) end
 
 		if keep == nil or keep[i] then
 			local x0, y0, x1, y1 = NG.Bounds(G, R, L, i)
@@ -3305,7 +3306,7 @@ function NG.ToNavMesh(G, R, L, opt)
 	end
 
 	for a = 1, R.count do
-		if yield and a % 256 == 0 then yield(a, R.count) end
+		if yield and a % 256 == 0 then yield(a, R.count, 0.75, 0.88) end
 
 		if areas[a] then
 			for b in pairs(L.adj[a]) do

@@ -723,11 +723,11 @@ return ({
 			end
 		},
 		{
-			name = "THE PROGRESS MESSAGES of a whole run are bounded: a message only when the phase, the percent or the state changed (at most about one per percent and per phase), 4 a second at most, never the same twice in a row",
+			name = "THE PROGRESS MESSAGES of a whole run are bounded: a message only when the phase, the percent, the share of the step or the state changed (at most one per percent of each step), 4 a second at most, never the same twice in a row",
 			func = function()
 				local sent = {}
 				NP.Humans = function() return {fakePlayer()} end
-				NP.NetSend = function(m, targets) sent[#sent + 1] = {phase = m.phase, pct = m.pct, state = m.state, eta = m.eta, text = m.text} end
+				NP.NetSend = function(m, targets) sent[#sent + 1] = {phase = m.phase, pct = m.pct, share = m.share, state = m.state, eta = m.eta, text = m.text} end
 				local job = {progress = NPG.New(), sendAt = 0, everyone = true}
 				local now = 0
 
@@ -743,17 +743,18 @@ return ({
 
 				job.progress:Finish(true, "")
 				NP.SendProgress(job, true)
-				expect(#sent <= 101 + 6 + 2).to.beTrue() -- one per percent at the most, plus a phase that starts on the same percent, plus the start and the end
-				expect(#sent > 20).to.beTrue()
+				-- the share of the step moves the second bar (owner, 2026-12-30): one per percent of each of the 6 steps, one where the main percent changes between two of them, the start and the end
+				expect(#sent <= 6 * 101 + 101 + 2).to.beTrue()
+				expect(#sent > 6 * 90).to.beTrue()
 				expect(sent[#sent].state).to.equal(1)
 				expect(sent[#sent].pct).to.equal(100)
 
 				for i = 2, #sent do
 					local a, b = sent[i - 1], sent[i]
-					expect(a.phase == b.phase and a.pct == b.pct and a.state == b.state).to.beFalse() -- never the same message twice
+					expect(a.phase == b.phase and a.pct == b.pct and a.share == b.share and a.state == b.state).to.beFalse() -- never the same message twice
 				end
 
-				-- what the bar needs and nothing else: a phase, a percent, a state
+				-- what the two bars need and nothing else: a phase, a percent, a share, a state
 				for _, m in ipairs(sent) do
 					expect(m.eta).to.equal(nil)
 					expect(m.text).to.equal(nil)

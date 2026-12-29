@@ -1,7 +1,7 @@
 -- What follows a generation: the save, the in/out map, the rooms, the send of the mesh to the players. The bar of the generation (sv_navprep.lua) goes on through all of it and says "done" once nothing
 -- works any more (owner, 2026-12-27: with "done" at the end of the areas alone, he ticked a drawing that was not computed yet).
 --   NA.Begin(job)                     the generation is over, its job hands its bar over      NA.Job() -> that job, nil when nothing follows
---   NA.Step() -> phase, share | nil   what works now (a new part computed after a generation is added here); NavWave.Working asks it too
+--   NA.Step() -> phase, share | nil   what works now, and how far it is when that is known from outside (a new part computed after a generation is added here); NavWave.Working asks it too
 --   NA.Progress(phase, done, total) -> taken    the passes feed the bar; false: there is none, the pass shows its own
 --   NA.Bar(j, phase, done, total, finished, ok)   the bar of a job of one phase (the in/out map, the rooms): that one, else its own, kept in j.bar
 --   NA.Tick(), NA.Stop()              one look (every 0.25 s); the bar is given up without a word (another generation starts)
@@ -49,7 +49,7 @@ function NA.Tick()
 	local phase, share = NA.Step()
 
 	if phase then
-		j.progress:Update(phase, share or 0, 1, SysTime())
+		j.progress:Update(phase, share, share and 1, SysTime()) -- no share: this look knows no number, the pass says its own (zones, rooms) or nobody does (the save)
 		NP.SendProgress(j)
 	else
 		NA.Stop()

@@ -2,8 +2,9 @@
 -- shared by the server (lua/navmeshng/sv_navprep.lua feeds it from the generator's phases and sends it at most NPG.SEND_INTERVAL apart) and the client (lua/navmeshng/cl_navprogress.lua
 -- draws it). Tests: tests/sh_navprogress_test.lua.
 --   NPG.New(weights) -> p     weights {phase = share of the time}: only the phases listed count, normalised to 1
---   p:Update(phase, done, total, now)   p:Pct() (0..1, never back, at most 0.99 before Finish)   p:Eta(now) (seconds, nil while unsteady)   p:Finish(ok, text)
---   NPG.Encode(p) -> {phase, pct (0..100), state (0 running, 1 done, 2 failed), newVersion, from, to}   NPG.Decode(t) -> the same, clamped   NPG.Title(s) the line of the bar   NPG.Tag(s) the coloured tag beside it, or nil   NPG.EndText(info) the ONE chat line of the end
+--   p:Update(phase, done, total, now, from, to)   from, to (0..1, nil: the whole step): the part of the step that this pass is; total nil: nobody knows how far the step is   p:Pct() (0..1, never back, at most 0.99 before Finish)   p:Eta(now) (seconds, nil while unsteady)   p:Finish(ok, text)
+--   p:Share() -> 0..1 | nil   how far the step under way is, for the second bar (owner, 2026-12-30): from 0 again at each step, never back inside one; nil: not known, or nothing to add to the main bar
+--   NPG.Encode(p) -> {phase, pct (0..100), share (0..100, NPG.NO_SHARE), state (0 running, 1 done, 2 failed), newVersion, from, to}   NPG.Decode(t) -> the same, clamped   NPG.Title(s) the line of the bar   NPG.Tag(s) the coloured tag beside it, or nil   NPG.EndText(info) the ONE chat line of the end
 
 NavMeshNG = NavMeshNG or {}
 
@@ -19,12 +20,13 @@ NPG.LABELS = {
 	rooms = "Rooms...", -- the rooms and the openings (sv_rooms.lua); the same
 	sending = "Sending to the players..." -- the mesh, for the shockwave (sv_navwave.lua)
 }
--- the share of the time of each phase, MEASURED on gm_construct: the sampling is most of it
--- (gm_construct, world seeds, 26 u, 1.47 M cells, 39 561 areas: sampling 39.4 s, rectangles 2.6, links 4.5, keep 0.2, areas 66 s: the lift traces of the big areas;
--- FNAVHIDE: hiding 5 s = 4 %, taken from the areas)
-NPG.WEIGHTS = {sampling = 0.34, rectangles = 0.03, links = 0.04, jumps = 0.02, keep = 0.01, edges = 0.01, clearing = 0.03, areas = 0.43, hiding = 0.04, saving = 0.005, zones = 0.015, rooms = 0.02, sending = 0.01}
+-- the share of the time of each phase, MEASURED again on 2026-12-30 on a dedicated server with nobody on it, d1_canals_05 / d2_coast_04 / gm_lakeview (11, 28 and 23 s in all), in % of the whole:
+-- sampling 30 / 23 / 35, rectangles 14 / 19 / 10, links 1 / 2 / 1, jumps 1 / 1 / 1, edges 3 / 5 / 5, clearing 0 / 0 / 8 (only where a mesh is replaced), areas 10 / 10 / 9, hiding 2 / 1 / 2, zones 0 / 2 / 1,
+-- rooms 39 / 37 / 29. The save and the send are not measured (no player, nothing written)
+NPG.WEIGHTS = {sampling = 0.29, rectangles = 0.14, links = 0.01, jumps = 0.01, keep = 0.005, edges = 0.04, clearing = 0.03, areas = 0.10, hiding = 0.015, saving = 0.005, zones = 0.01, rooms = 0.335, sending = 0.01}
 NPG.SEND_INTERVAL = 0.25 -- 4 messages a second at most
 NPG.MAX_BEFORE_END = 0.99
+NPG.NO_SHARE = 127 -- in the message (7 bits): no second bar
 NPG.ETA_STEADY = 1.3 -- the last three estimates of the time left within this ratio: shown
 
 -- The words of the bar (English only: owner, 2026-12-13). The bar shows a title, the phase and the percent, nothing else.
@@ -111,18 +113,23 @@ function NPG.New(weights)
 	return setmetatable({order = order, w = w, before = before, pct = 0, phase = order[1], state = "running", text = "", etas = {}}, P)
 end
 
-function P:Update(phase, done, total, now)
+function P:Update(phase, done, total, now, from, to)
 	if self.state ~= "running" or not self.w[phase] then return self.pct end
 
 	self.start = self.start or now
 	local frac = (total and total > 0) and math.Clamp((done or 0) / total, 0, 1) or 0
+	if from then frac = from + (to - from) * frac end
+
 	local raw = self.before[phase] + self.w[phase] * frac
 
 	if raw > NPG.MAX_BEFORE_END then raw = NPG.MAX_BEFORE_END end
 
 	if raw > self.pct then self.pct = raw end
 
-	if self.before[phase] >= self.before[self.phase] then self.phase = phase end
+	if self.before[phase] >= self.before[self.phase] then
+		if phase ~= self.phase then self.phase, self.share = phase, nil end
+		if total then self.share = math.max(self.share or 0, frac) end
+	end
 
 	-- an estimate of the time left at each update, from the mean rate since the start
 	if now and self.pct > 0 and now > self.start then
@@ -138,6 +145,11 @@ end
 
 function P:Pct()
 	return self.pct
+end
+
+-- one step only: the main bar says it already
+function P:Share()
+	return self.state == "running" and #self.order > 1 and self.share or nil
 end
 
 -- the time left (s), nil while the estimate is not steady: at least 2 s of work, 5 %, and the last three estimates within NPG.ETA_STEADY of each other
@@ -165,16 +177,20 @@ end
 
 local STATE = {running = 0, done = 1, failed = 2}
 
--- the network message: what the bar needs and nothing else (a phase, a percent, a state, why); the end line is a chat line written by the server
+-- the network message: what the two bars need and nothing else (a phase, a percent, the share of the step, a state, why); the end line is a chat line written by the server
 function NPG.Encode(p)
-	return {phase = p.phase or "", pct = math.floor(p.pct * 100), state = STATE[p.state] or 0, newVersion = p.newVersion == true, from = p.from or 0, to = p.to or 0}
+	local share = p:Share()
+
+	return {phase = p.phase or "", pct = math.floor(p.pct * 100), share = share and math.floor(share * 100 + 1e-6) or NPG.NO_SHARE, state = STATE[p.state] or 0, newVersion = p.newVersion == true, from = p.from or 0, to = p.to or 0}
 end
 
 function NPG.Decode(t)
 	local pct = math.Clamp(math.floor(tonumber(t.pct) or 0), 0, 100)
-	local state = tonumber(t.state)
+	local state, share = tonumber(t.state), tonumber(t.share)
+	state = (state == 1 or state == 2) and state or 0
+	if state ~= 0 or share and (share < 0 or share > 100) then share = nil end
 
-	return {phase = NPG.LABELS[t.phase] and t.phase or "", pct = pct, state = (state == 1 or state == 2) and state or 0, newVersion = t.newVersion == true, from = tonumber(t.from) or 0, to = tonumber(t.to) or 0}
+	return {phase = NPG.LABELS[t.phase] and t.phase or "", pct = pct, share = share and math.floor(share), state = state, newVersion = t.newVersion == true, from = tonumber(t.from) or 0, to = tonumber(t.to) or 0}
 end
 
 return NPG

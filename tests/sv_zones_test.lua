@@ -188,6 +188,32 @@ return ({
 			end
 		},
 		{
+			name = "the bar goes forward over the whole computation (the points, their rays, the air above them), never back, and ends",
+			func = function()
+				world.areas = {}
+
+				for x = 0, 19 do
+					for y = 0, 9 do world.areas[#world.areas + 1] = area(x * 128, y * 128, 128) end
+				end
+
+				local shares, rays, before, after, ended = {}, 0, 0, 0, false
+				S.Trace = function(p) rays = rays + 1 return trace(p) end
+
+				S.Progress = function(_, done, total, finished)
+					shares[#shares + 1] = done / total
+					if rays == 0 then before = before + 1 end
+					if finished then ended = true elseif done / total > 0.9 then after = after + 1 end
+				end
+
+				S.Start({sync = true})
+				expect(#shares > 10).to.beTrue()
+				expect(before > 1).to.beTrue()
+				expect(after > 0).to.beTrue()
+				expect(ended).to.beTrue()
+				for i = 2, #shares do expect(shares[i] >= shares[i - 1]).to.beTrue() end
+			end
+		},
+		{
 			name = "a mesh ready: computed with the hooks, written, sent; the answers are there, unknown is outside",
 			func = function()
 				S.Start({sync = true})
