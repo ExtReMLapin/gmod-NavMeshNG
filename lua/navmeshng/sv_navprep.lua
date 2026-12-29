@@ -877,30 +877,8 @@ function NP.GenerateFromCache(opts, snap)
 	NG.ClearMesh({clearing = tick and function(done, total) tick(done, total, "clearing") end, waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, fitGrid = opts.fitGrid, extent = extent})
 	NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9)
 
-	local made, created, failed, n = {}, 0, 0, #snap.areas
-
-	for i, a in ipairs(snap.areas) do
-		if tick and i % 64 == 0 then tick(i, n, "areas") end
-
-		local c = a.c
-		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
-
-		if area then
-			area:SetCorner(0, Vector(c[1], c[2], c[3]))
-			area:SetCorner(1, Vector(c[4], c[5], c[6]))
-			area:SetCorner(2, Vector(c[7], c[8], c[9]))
-			area:SetCorner(3, Vector(c[10], c[11], c[12]))
-
-			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
-
-			created = created + 1
-			made[i] = area
-		else
-			failed = failed + 1
-		end
-	end
-
-	NP.LinkSnapshot(snap, made, tick)
+	local made, created = NP.LayDown(snap, tick)
+	local failed = #snap.areas - created
 
 	local stats = {created = created, failed = failed}
 	local links = opts.links
@@ -1540,17 +1518,34 @@ function NP.Snapshot()
 	return {areas = list}
 end
 
--- the links of a decoded snapshot (`to` = indexes) between the areas made from it (made[i] = CNavArea or nil), each on the side it had. tick: called every 256 areas
-function NP.LinkSnapshot(snap, made, tick)
-	local NG, box = loadNG(), {}
+-- the areas of a decoded snapshot created and linked (`to` = indexes, each link on the side it had); returns made[i] = the CNavArea of snap.areas[i] (nil: the engine refused it) and their
+-- number. tick: called every 64 areas, then every 256 for the links
+function NP.LayDown(snap, tick)
+	local NG, box, made, created, n = loadNG(), {}, {}, 0, #snap.areas
 
 	for i, a in ipairs(snap.areas) do
+		if tick and i % 64 == 0 then tick(i, n, "areas") end
+
 		local c = a.c
+		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
+
+		if area then
+			area:SetCorner(0, Vector(c[1], c[2], c[3]))
+			area:SetCorner(1, Vector(c[4], c[5], c[6]))
+			area:SetCorner(2, Vector(c[7], c[8], c[9]))
+			area:SetCorner(3, Vector(c[10], c[11], c[12]))
+
+			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
+
+			created = created + 1
+			made[i] = area
+		end
+
 		box[i] = {c[1], c[2], c[7], c[8], c[3], c[6], c[9], c[12]}
 	end
 
 	for i, a in ipairs(snap.areas) do
-		if tick and i % 256 == 0 then tick(i, #snap.areas, "areas") end
+		if tick and i % 256 == 0 then tick(i, n, "areas") end
 
 		if made[i] then
 			for k, j in ipairs(a.to) do
@@ -1558,6 +1553,8 @@ function NP.LinkSnapshot(snap, made, tick)
 			end
 		end
 	end
+
+	return made, created
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1769,25 +1766,7 @@ end
 
 -- lays a snapshot down as nav areas (the map has none: the caller checks), with its links and attributes; returns the number of areas
 function NP.ApplySnapshot(snap, opts)
-	local made = {}
-
-	for i, a in ipairs(snap.areas) do
-		local c = a.c
-		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
-
-		if area then
-			area:SetCorner(0, Vector(c[1], c[2], c[3]))
-			area:SetCorner(1, Vector(c[4], c[5], c[6]))
-			area:SetCorner(2, Vector(c[7], c[8], c[9]))
-			area:SetCorner(3, Vector(c[10], c[11], c[12]))
-
-			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
-
-			made[i] = area
-		end
-	end
-
-	NP.LinkSnapshot(snap, made)
+	NP.LayDown(snap)
 
 	local NBK = NavMeshNG.Require("NavBlocked")
 
