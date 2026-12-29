@@ -3,6 +3,7 @@
 --   IsGenerating      ours is running, or the engine's (someone who loaded before this addon may hold the original)
 --   AddWalkableSeed, ClearWalkableSeeds   kept as seeds of our generator (Lua cannot read the engine's list), and still given to the engine
 --   Load, Reset       the engine's, then the hooks and caches are told the mesh is another one (not during our own work, which calls them)
+--   Save              the engine's, on the whole mesh: the links the moving water cuts are given back meanwhile (sv_navwater.lua)
 --   IsLoaded          also true once a mesh is ready (the engine only looks at the load of the map)
 -- navmesh.GetPlayerSpawnName needs no detour (the generator reads it). The console command nav_generate is the engine's: Lua cannot take it.
 --   D.Original[name]  the engine's functions
@@ -15,7 +16,7 @@ local D = NavMeshNG.Detour or {}
 NavMeshNG.Detour = D
 D.seeds = D.seeds or {}
 
-local NAMES = {"BeginGeneration", "IsGenerating", "AddWalkableSeed", "ClearWalkableSeeds", "Load", "Reset", "IsLoaded"}
+local NAMES = {"BeginGeneration", "IsGenerating", "AddWalkableSeed", "ClearWalkableSeeds", "Load", "Reset", "IsLoaded", "Save"}
 
 D.Original = D.Original or {} -- kept over a reload of this file: never a detour of a detour
 
@@ -94,6 +95,10 @@ function D.Reset(...)
 	if on() and not working() then renewed("reset") end
 
 	return result
+end
+
+function D.Save()
+	return NavMeshNG.NavWater.Whole(D.Original.Save)
 end
 
 function D.IsLoaded()

@@ -2562,6 +2562,13 @@ function NG.IsClip(contents)
 	return band(contents, CLIPS) ~= 0 and band(contents, THINGS) == 0
 end
 
+-- is the point, which is in water, in the water of the map itself (or in that of an entity not in the list `moving`)
+function NG.StaticWater(point, moving)
+	local t = util.TraceLine({start = point, endpos = point, mask = MASK_WATER, filter = moving})
+
+	return t.StartSolid and band(t.Contents, MASK_WATER) ~= 0
+end
+
 function NG.TraceWorld(opt)
 	local half, step, height, slope, room, lowTop = NG.BodyOf(opt) -- slope: nav_slope_limit, a floor steeper than this is not walkable
 	local mask = MASK_NPCSOLID_BRUSHONLY
@@ -2676,12 +2683,14 @@ function NG.TraceWorld(opt)
 	end
 
 	-- NAVWATER1: is the floor point (x, y, z) under more than opt.waterDepth (NG.WATER_DEEP, the soldier's DEEP_WATER) of water: the contents of the point that high over the floor. One engine call, no trace.
+	-- opt.movingWater = the entities of water that moves (NavWater.Entities): not deep water, the links follow it instead (sv_navwater.lua)
 	local deepV, deepUp = Vector(0, 0, 0), (opt and opt.waterDepth) or NG.WATER_DEEP
+	local moving = opt and opt.movingWater or {}
 
 	function W.deep(x, y, z)
 		deepV:SetUnpacked(x, y, z + deepUp)
 
-		return band(util.PointContents(deepV), MASK_WATER) ~= 0
+		return band(util.PointContents(deepV), MASK_WATER) ~= 0 and (#moving == 0 or NG.StaticWater(deepV, moving))
 	end
 
 	function W.fitsLow(x, y, z)

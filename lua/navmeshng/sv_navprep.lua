@@ -702,7 +702,8 @@ local function traceWorld(opts, provider)
 	local entities = opts.entities
 	if entities == nil then entities = NavMeshNG.Cvar("navmeshng_navgen_entities") end
 
-	return loadNG().World({provider = provider or opts.provider, yield = opts.tick and function() opts.tick(0, 1, "sampling") end, entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom)})
+	return loadNG().World({provider = provider or opts.provider, yield = opts.tick and function() opts.tick(0, 1, "sampling") end, entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom),
+		movingWater = NavMeshNG.Cvar("navmeshng_navwater") == 1 and NavMeshNG.NavWater.Entities() or nil})
 end
 
 -- The nav ladders of the map (navmeshng_navgen_ladders, sv_navladder.lua) on the areas in memory, then those of the replaced mesh that are not among them (sv_navcarry.lua), in the frames of the
@@ -734,7 +735,7 @@ function NP.TakeCarry(opts)
 	if not (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true) then return nil end
 
 	local ours = NP.MeshOrigin() == "generator"
-	local snap = NC.Take(navmesh.GetAllNavAreas(), ours)
+	local snap = NavMeshNG.NavWater.Whole(NC.Take, navmesh.GetAllNavAreas(), ours) -- without the AVOID of the moving water: not a person's
 
 	if ours then snap.ladders = {} end
 
@@ -1594,6 +1595,7 @@ function NP.CacheSig(opt)
 		-- the open sides that reach the last body position, the nudge through narrow doors, the step sweep, the stair flights
 		opts = opt.opts or ("e" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_entities")) .. "b" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds")) .. "r" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_edge_reach")) .. "n" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_nudge"))
 			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "y" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_walkways")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))
+			.. (NavMeshNG.Cvar("navmeshng_navwater") == 1 and "" or "m") -- "m": the water that moves counted as the water of the map
 			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
@@ -1693,7 +1695,7 @@ end
 
 -- the mesh in memory as the map's cache. extra.jumpEdges = the climb links by engine area id ({[idA] = {[idB] = true}}, NG.ToNavMesh stats.jumpList), kept by index so that a read mesh gets them back
 function NP.SaveCache(sig, extra)
-	local snap = NP.Snapshot()
+	local snap = NavMeshNG.NavWater.Whole(NP.Snapshot)
 
 	if #snap.areas == 0 then
 		return nil, "no walking areas in memory"
@@ -1702,9 +1704,9 @@ function NP.SaveCache(sig, extra)
 	extra = extra or {} -- carried: {[area id] = the PRECISE / NO_JUMP marks NavCarry added}
 	local file_extra = {at = extra.at or os.time()}
 
-	-- the blocked marks are computed again after a read (NG.MarkBlocked), as after a build: the bit that MarkAsBlocked sets (NavBlocked.NAV_BLOCKER) is not part of the mesh; nor are the marks
-	-- of a mapper: each read carries those of the mesh it replaces (NavCarry)
-	local keep = bit.bnot(65536 + NavMeshNG.Require("NavCarry").MAPPER)
+	-- what describes the floor only (the 16 low bits). Those above are the game's of the moment: blocked by Lua or by a locked door, a cost or blocker brush, a lift; out of date at the next start.
+	-- Nor the marks of a mapper: each read carries those of the mesh it replaces (NavCarry)
+	local keep = bit.band(0xFFFF, bit.bnot(NavMeshNG.Require("NavCarry").MAPPER))
 
 	for _, a in ipairs(snap.areas) do
 		a.attr = bit.band(a.attr or 0, keep, bit.bnot(extra.carried and extra.carried[a.id] or 0))
