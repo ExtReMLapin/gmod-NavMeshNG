@@ -26,7 +26,7 @@
 --   NavMeshNG.NavGen.Footprint(G, R, i)        -> x0, y0, x1, y1 in world units: the rectangle dilated by half a body
 --   NavMeshNG.NavGen.Links(G, R)               -> L {adj[a][b] = true}
 --   NavMeshNG.NavGen.Key(ix, iy)               -> the number that names a column
---   NavMeshNG.NavGen.BuildSeeds / GridSeeds / PointSeeds  seeds without an engine mesh (spawns, ground nodes, a lattice of floor probes; W.below is their seam function)
+--   NavMeshNG.NavGen.BuildSeeds / GridSeeds / PointSeeds / PropSeeds  seeds without an engine mesh (spawns, ground nodes, a lattice of floor probes, the tops of the static props; W.below is their seam function)
 --   NavMeshNG.NavGen.Keep(G, R, L, {seeds})    -> keep[], dropped, rescued (a trusted seed or a drop from a kept region keeps a small region)
 --   NavMeshNG.NavGen.StrongComponents / Connectivity  strongly connected parts of the mesh (trap, source, island); Links also gives L.clear / lo / hi / axis (link clearance)
 -- ng5: Links also gives L.lip / lipEnd (the height change across a seam varies along its run: a ramp along a plateau edge; NG.LinkLip, NG.PruneLips, on by default at 16 u),
@@ -64,7 +64,7 @@ local OFFSET = 32768
 -- CheckCrouch: a 55 u box fits, the 71 u one does not), but its 13 areas on gm_construct have ceilings of 45 to 62 u over the floor (measured, tools/crouch_probe_job.lua).
 NG.CROUCH_HEIGHT = 41
 NG.CROUCH_SNAP_DOWN = 4 -- NAV-CROUCHGATE: how far a corner of a CROUCH area is pulled down to a floor under it (u), NG.ToNavMesh
-local floor, abs = math.floor, math.abs
+local floor, abs, ceil, max, min = math.floor, math.abs, math.ceil, math.max, math.min
 local band, bor = bit.band, bit.bor
 
 -- the number that names the column (ix, iy): both indices are small integers (|i| < 32768)
@@ -911,6 +911,42 @@ function NG.PointSeeds(W, points, opt, seen)
 	return seeds, {dropped = dropped, duplicates = dups}
 end
 
+-- The tops of the static props (NavMeshNG.NavBsp.PropBoxes): lines down in each box, from its top. A point every 4 cells, so that one falls on every top of 4 x 4 cells (what NG.Keep keeps), wherever it lies on the
+-- grid; further apart on a large prop, 10 cells at most (the 128 u of the map's own floors). Points on the grid of the cells: NG.Sample finds a top that is walked already with a table look-up, and rocks that
+-- lie on one another do not ask twice as many. What a line finds under the box is the floor of something else: no seed. Returns points {x, y, z} on walkable floors.
+function NG.PropSeeds(W, boxes, opt)
+	local cell = (opt and opt.cell) or D.cell
+	local yield, below = opt and opt.yield, W.below
+	local out, n = {}, 0
+
+	for i = 1, #boxes do
+		local b = boxes[i]
+		local every = max(4, min(10, ceil(max(b[4] - b[1], b[5] - b[2]) / cell / 16)))
+
+		for ix = ceil(b[1] / cell / every) * every, floor(b[4] / cell), every do
+			for iy = ceil(b[2] / cell / every) * every, floor(b[5] / cell), every do
+				local x, y, from = ix * cell, iy * cell, b[6] + 1
+				local z, ok = below(x, y, from)
+
+				-- the top of the box is in a ceiling or in another prop: under it, four times at most
+				for _ = 1, 4 do
+					if z ~= nil or ok ~= "solid" or from - 16 < b[3] then break end
+
+					from = from - 16
+					z, ok = below(x, y, from)
+				end
+
+				if z ~= nil and ok == true and z >= b[3] then out[#out + 1] = {x, y, z} end
+
+				n = n + 1
+				if yield and n % 64 == 0 then yield(0, 1) end
+			end
+		end
+	end
+
+	return out
+end
+
 -- All the seeds of a map with no mesh: spec = {spawns = points, nodes = points, bounds = {x0, y0, x1, y1, top}, spacing, maxFloors}. Order: spawns, nodes, lattice (a spawn is
 -- the most reliable floor, the lattice the least). Returns seeds and {spawns, nodes, grid, dropped, duplicates, probes, rejected} (counts of the seeds each source kept).
 function NG.BuildSeeds(W, spec, opt)
@@ -959,13 +995,11 @@ function NG.BuildSeeds(W, spec, opt)
 	-- their floods did not reach costs a trace (NG.Sample skips a seed already covered with a table look-up). spec.floorPoints = the points, or spec.floorSource(yield)
 	-- -> points, stats (the map's file, read in slices). Not tested here (no trace): one seed per column and floor, marked seed[5] = true (an EXTRA seed: untrusted, not
 	-- counted by the memory estimate as lattice floor, not listed as rejected by the diagnostics).
-	local fp, fst = spec.floorPoints, nil
+	local cell = (opt and opt.cell) or D.cell
+	local layer = (opt and opt.layer) or D.layer
 
-	if not fp and spec.floorSource then fp, fst = spec.floorSource(opt and opt.yield) end
-
-	if fp then
-		local cell = (opt and opt.cell) or D.cell
-		local layer = (opt and opt.layer) or D.layer
+	-- returns how many of the points became seeds
+	local function extra(fp)
 		local n0 = #all
 
 		for i = 1, #fp do
@@ -996,8 +1030,22 @@ function NG.BuildSeeds(W, spec, opt)
 			if opt and opt.yield and i % 4096 == 0 then opt.yield(0, 1) end
 		end
 
-		st.floor = #all - n0
-		st.floorStats = fst
+		return #all - n0
+	end
+
+	local fp, fst = spec.floorPoints, nil
+
+	if not fp and spec.floorSource then fp, fst = spec.floorSource(opt and opt.yield) end
+
+	if fp then st.floor, st.floorStats = extra(fp), fst end
+
+	-- (5) the tops of the static props, which are in no face of the map: spec.propSource(yield) -> boxes, stats (NavMeshNG.NavBsp.MapPropBoxes). After all the others: the cells they gave are the same
+	if spec.propSource then
+		local boxes, pst = spec.propSource(opt and opt.yield)
+
+		if boxes then st.props = extra(NG.PropSeeds(W, boxes, opt)) end
+
+		st.propStats = pst
 	end
 
 	return all, st

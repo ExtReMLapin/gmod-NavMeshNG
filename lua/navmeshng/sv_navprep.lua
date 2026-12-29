@@ -682,6 +682,14 @@ function NP.CollectSpec(opts)
 
 			return pts, st
 		end
+
+		spec.propSource = NB and function(yield)
+			local boxes, st = NB.MapPropBoxes({yield = yield and function() yield(0, 1) end})
+
+			if not boxes then return nil, {error = st} end
+
+			return boxes, st
+		end
 	end
 
 	return spec

@@ -588,22 +588,13 @@ end
 -- A piece of a model, in its own space: {verts = {{x, y, z}, ...}, planes = {{nx, ny, nz, d}, ...}}, the planes turned out. Fewer planes than the piece has make it larger, never smaller: more is asked, nothing is missed.
 -- the box of a model (the header of the .mdl: the larger of its two boxes) as one piece, or nil
 local function boxPiece(name)
-	local f = file.Open(name, "rb", "GAME")
+	local lo, hi = NavMeshNG.Require("NavBsp").ModelBox(name)
 
-	if not f then return nil end
+	if not lo then return nil end
 
-	local h = f:Read(152)
-	f:Close()
-
-	if not h or #h < 152 or string.sub(h, 1, 4) ~= "IDST" then return nil end
-
-	local F32 = NavMeshNG.Require("NavBsp").F32
 	local piece = {verts = {}, planes = {}}
-	local lo, hi = {}, {}
 
 	for k = 0, 2 do
-		lo[k + 1] = min(F32(h, 105 + k * 4), F32(h, 129 + k * 4)) - 1
-		hi[k + 1] = max(F32(h, 117 + k * 4), F32(h, 141 + k * 4)) + 1
 		piece.planes[k * 2 + 1] = {k == 0 and 1 or 0, k == 1 and 1 or 0, k == 2 and 1 or 0, hi[k + 1]}
 		piece.planes[k * 2 + 2] = {k == 0 and -1 or 0, k == 1 and -1 or 0, k == 2 and -1 or 0, -lo[k + 1]}
 	end
