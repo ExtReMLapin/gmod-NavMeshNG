@@ -1685,7 +1685,8 @@ function NP.CacheSig(opt)
 		-- NAVSPEED4: the options that change the mesh and had no letter in nm16 (a cache is read by `generate replace` now, so none may be missing): what the body traces see (entities), the BSP floor seeds,
 		-- the open sides that reach the last body position, the nudge through narrow doors, the step sweep, the stair flights
 		opts = opt.opts or ("e" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_entities")) .. "b" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds")) .. "r" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_edge_reach")) .. "n" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_nudge"))
-			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "y" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_walkways")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))),
+			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "y" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_walkways")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))
+			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
 		-- NM-16: the wall rows, the flat merge and the touch links change the mesh: three digits 0 / 1

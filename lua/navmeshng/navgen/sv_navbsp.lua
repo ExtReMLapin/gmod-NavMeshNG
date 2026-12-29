@@ -460,22 +460,22 @@ function NB.ModelBrushes(read, opt)
 end
 
 -- The brushes of the world whose contents hold a bit of opt.mask, in flat arrays (a big map has 30 000 of them), or nil and why: {n = brushes, first = {}, count = {} (the planes of each),
--- nx, ny, nz, nd = {} (the planes, turned out of the brush), bevel = {} (true: a plane the compiler added for bodies, no line meets it)}
+-- nx, ny, nz, nd = {} (the planes, turned out of the brush), bevel = {} (true: a plane the compiler added for bodies, no line meets it), sky = {} (true: a face of the sky)}
 function NB.WorldBrushes(read, opt)
 	local header, why = headerOf(read)
 
 	if not header then return nil, why end
 
 	local yield = opt.yield
-	local brushes, sides, planes = lumpOf(read, header, 18), lumpOf(read, header, 19), lumpOf(read, header, NB.LUMP.PLANES)
+	local brushes, sides, planes, textures = lumpOf(read, header, 18), lumpOf(read, header, 19), lumpOf(read, header, NB.LUMP.PLANES), lumpOf(read, header, 6)
 
-	if not (brushes and sides and planes) then return nil, "a brush lump could not be read (or decompressed)" end
+	if not (brushes and sides and planes and textures) then return nil, "a brush lump could not be read (or decompressed)" end
 
 	local set, whyNot = modelBrushes(read, header, true)
 
 	if not set then return nil, whyNot end
 
-	local first, count, nx, ny, nz, nd, bevel = {}, {}, {}, {}, {}, {}, {}
+	local first, count, nx, ny, nz, nd, bevel, sky = {}, {}, {}, {}, {}, {}, {}, {}
 	local n, np = 0, 0
 
 	for k = 0, floor(#brushes / 12) - 1 do
@@ -490,13 +490,15 @@ function NB.WorldBrushes(read, opt)
 				local p = u16(sides, s * 8 + 1) * 20 + 1
 				np = np + 1
 				nx[np], ny[np], nz[np], nd[np], bevel[np] = f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12), u8(sides, s * 8 + 7) ~= 0
+				local t = u16(sides, s * 8 + 3) * 72 + 65 -- the flags of its texture
+				sky[np] = t + 3 <= #textures and band(i32(textures, t), SURF_SKY + SURF_SKY2D) ~= 0
 			end
 		end
 
 		if yield and k % 512 == 0 then yield() end
 	end
 
-	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel}
+	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky}
 end
 
 -- The tree that says where the void is: {nx, ny, nz, nd = {} (the plane of node n, from 0), child = {} ([2 n] = what is in front of it, [2 n + 1] = behind), root}, or nil and why. A child below 0 is an end: -1 = solid or the void around the map, -2 = the open air of the map
