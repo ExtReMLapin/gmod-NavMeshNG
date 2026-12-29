@@ -18,6 +18,7 @@ local NP = NavMeshNG.NavPrep
 local NG = NavMeshNG.NavGen
 
 if not NG then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") NG = NavMeshNG.NavGen end
+RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua") -- NG.Connectivity
 
 local entities = A.entities
 

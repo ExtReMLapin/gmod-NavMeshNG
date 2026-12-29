@@ -68,6 +68,7 @@ return ({
 	groupName = "NavMeshNG a doorway at 45 degrees (server, pure)",
 	beforeEach = function()
 		NP, NG = NavMeshNG.NavPrep, NavMeshNG.Require("NavGen")
+		RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua")
 	end,
 	cases = {
 		{

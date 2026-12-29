@@ -68,6 +68,7 @@ local function largest()
 	local NG = NavMeshNG.NavGen
 
 	if not NG then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") NG = NavMeshNG.NavGen end
+	RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua") -- NG.StrongComponents
 
 	local scc, count = NG.StrongComponents(outl, n)
 	local sizes, best = {}, 0

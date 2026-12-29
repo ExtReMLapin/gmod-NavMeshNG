@@ -48,6 +48,7 @@ local WATER = A.water == true or (A.water == nil and NavMeshNG.Cvar("navmeshng_n
 include("navmeshng/sv_jobutil.lua")
 local NG = NavMeshNG.NavGen
 if not NG then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") NG = NavMeshNG.NavGen end
+RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua") -- NG.Connectivity
 
 local MASK, HALF, UP = MASK_NPCSOLID_BRUSHONLY, 13, Vector(0, 0, 1)
 local p = player.GetAll()[1]

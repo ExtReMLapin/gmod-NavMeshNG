@@ -146,6 +146,7 @@ return ({
 	end,
 	beforeEach = function()
 		NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua")
+		RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua")
 		NG = NavMeshNG.NavGen
 	end,
 	cases = {

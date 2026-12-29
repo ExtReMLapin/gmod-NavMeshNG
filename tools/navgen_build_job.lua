@@ -8,6 +8,7 @@
 -- Then run tools/analyse.lua with another tag and compare with tools/delta.py. Returns the counts and the time of each phase.
 local NG = NavMeshNG.NavGen
 if not NG then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") NG = NavMeshNG.NavGen end
+RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua") -- NG.Connectivity, NG.StrongComponents, NG.GatherLadders
 
 local A = (job and job.args) or {}
 local opt = {cell = A.cell, body = A.body, step = A.step, planeTol = A.planeTol, planeTolAbove = A.planeTolAbove, maxCells = A.maxCells, flatSweep = A.flatSweep, decomp = A.decomp, tick = function() job:step() end} -- ng6: args.decomp, args.lift, args.riserMax

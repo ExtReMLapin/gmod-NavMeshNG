@@ -4,6 +4,7 @@
 -- a wall in the fall...). Read-only. Run: lua_job path=<worktree>\tools\navmesh\island_probe_job.lua args={parts=8, dropMin=40, dropMax=200} slice_ms=40 timeout_s=600
 local NG = NavMeshNG.NavGen
 if not NG then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") NG = NavMeshNG.NavGen end
+RunString(file.Read("tools/navgen_dev.lua", "MOD"), "tools/navgen_dev.lua") -- NG.Connectivity
 local A = (job and job.args) or {}
 local band = bit.band
 local DX, DY, BIT = {1, -1, 0, 0}, {0, 0, 1, -1}, {1, 2, 4, 8}
