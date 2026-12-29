@@ -289,7 +289,7 @@ return ({
 			name = "every convar of the generator is in the signature of the cache, or is known here not to change what the file holds (a new option that is forgotten gives an old mesh)",
 			func = function()
 				local outside = {
-					navmeshng_navgen_carry = "read again at each generation", navmeshng_navgen_gma_scan = "the boot check", navmeshng_navgen_shipped = "the boot check",
+					navmeshng_navgen_carry = "read again at each generation", navmeshng_navgen_gma_scan = "the boot check",
 					navmeshng_navgen_blocked_slice = "the blocked marks, not in the file", navmeshng_navgen_func_nav = "marks put back after each read", navmeshng_navgen_hiding_spots = "computed after each read"
 				}
 				local base, seen, missing = NP.CacheSig({map = MAP, bsp = 1, cell = 13}), 0, {}

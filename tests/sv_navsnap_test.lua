@@ -1,11 +1,10 @@
--- Tests of NAVSNAP1 (lua/navmeshng/sv_navsnap.lua): the hash of a map, the manifest of the shipped meshes, the boot check (every verdict).
--- GLuaTest format, server realm. The hash cases run on a BSP built in memory (header, lump table, a few lumps); the boot check runs on made-up file contents; the manifest writer on a navigation mesh
--- file built by hand (the layout of sv_navread.lua). Nothing is written to maps/, the live mesh is never touched. Files written go to data/navmeshng_navshipped/ and are deleted at the end.
--- The timings on the real maps and the sizes of the .nav files: tools/navsnap_job.lua.
+-- Tests of NAVSNAP1 (lua/navmeshng/sv_navsnap.lua): the hash of a map and the boot check (every verdict).
+-- GLuaTest format, server realm. The hash cases run on a BSP built in memory (header, lump table, a few lumps); the boot check runs on made-up file contents, navigation mesh files built by hand
+-- (the layout of sv_navread.lua). Nothing is written to maps/, the live mesh is never touched.
+-- The timings on the real maps: tools/navsnap_job.lua.
 -- Research read:, "Owner's answers" (the check at each boot), "The build of a release"; lua/navmeshng/navgen/sv_navbsp.lua (the BSP layout).
 
 local NS
-local made = {}
 
 local function u8(n) return string.char(n % 256) end
 local function u16(n) return string.char(n % 256, math.floor(n / 256) % 256) end
@@ -30,7 +29,7 @@ local function f32(x)
 	return string.char(man % 256, math.floor(man / 256) % 256, math.floor(man / 65536) % 128 + (E % 2) * 128, sign * 128 + math.floor(E / 2))
 end
 
--- a navigation mesh file (version 16) of `n` areas in a row, each linked to the next: what the farm's save leaves in maps/<map>.nav, in the layout sv_navread.lua parses
+-- a navigation mesh file (version 16) of `n` areas in a row, each linked to the next: what a save leaves in maps/<map>.nav, in the layout sv_navread.lua parses
 local function navFile(n)
 	local parts = {u32(0xFEEDFACE), u32(16), u32(0), u32(123456), u8(1), u16(0), u8(0), u32(n)}
 
@@ -83,42 +82,27 @@ local function withExtra(extra)
 	return l
 end
 
-local function track(path)
-	made[#made + 1] = path
-
-	return path
-end
-
 local HASH_A = string.rep("ab", 32)
 local HASH_B = string.rep("cd", 32)
 
--- the inputs of a boot check where the engine loaded exactly the shipped file of a map made on HASH_A
-local function shippedInput()
+-- the inputs of a boot check where the engine loaded exactly the file this addon saved on a map of HASH_A, with generator version 12
+local function savedInput()
 	local nav = navFile(3)
+	local sha = util.SHA256(nav)
 
-	return {map = "fakemap", nav = nav, entry = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = 12}, saved = {}, mapHash = HASH_A, liveAreas = 3}
+	return {map = "fakemap", nav = nav, saved = {sha}, savedMaps = {[sha] = {HASH_A}}, savedMade = {[sha] = {gen = 12}}, mapHash = HASH_A, liveAreas = 3}
 end
 
 return ({
-	groupName = "NavMeshNG NAVSNAP1: the hash of a map, the manifest of the shipped meshes, the boot check (server)",
+	groupName = "NavMeshNG NAVSNAP1: the hash of a map, the boot check (server)",
 	beforeAll = function()
 		NS = NavMeshNG.NavSnap
 	end,
-	afterEach = function()
-		GetConVar("navmeshng_navgen_shipped"):SetString("1")
-	end,
-	afterAll = function()
-		for _, p in ipairs(made) do file.Delete(p) end
-
-		made = {}
-	end,
 	cases = {
 		{
-			name = "the module and the convar exist; the convar is 1 by default and the module is in the list of the files; the module has no dead restore code",
+			name = "the module exists and is in the list of the files; it has no dead restore code",
 			func = function()
 				expect(NS).to.exist()
-				expect(GetConVar("navmeshng_navgen_shipped")).to.exist()
-				expect(GetConVar("navmeshng_navgen_shipped"):GetDefault()).to.equal("1")
 				local found = false
 
 				for _, f in ipairs(NavMeshNG.LISTS.server) do
@@ -126,7 +110,7 @@ return ({
 				end
 
 				expect(found).to.beTrue()
-				expect(NS.Restore).to.beNil() -- the owner dropped the Lua-file snapshot (2026-12-13): the .nav is shipped as it is
+				expect(NS.Restore).to.beNil() -- the owner dropped the Lua-file snapshot (2026-12-13)
 				expect(NS.Encode).to.beNil()
 			end
 		},
@@ -212,157 +196,15 @@ return ({
 			end
 		},
 		{
-			name = "the manifest text is stable and reads back: the same table gives the same bytes, ParseManifest gives the table, the maps are sorted",
+			name = "boot check, ours_saved: the SHA-256 is one of a mesh this addon saved for the map: keep",
 			func = function()
-				local t = {zeta = {hash = HASH_A, areas = 5, sha256 = HASH_B, gen = 12}, alpha = {hash = HASH_B, areas = 9, sha256 = HASH_A, gen = 11}}
-				local text = NS.ManifestText(t)
-				expect(NS.ManifestText(t)).to.equal(text)
-				expect(string.find(text, "alpha", 1, true) < string.find(text, "zeta", 1, true)).to.beTrue()
-				local back, why, bad = NS.ParseManifest(text)
-				expect(tostring(why)).to.equal("nil")
-				expect(bad).to.equal(0)
-				expect(back.zeta.hash).to.equal(HASH_A)
-				expect(back.alpha.areas).to.equal(9)
-				expect(back.alpha.gen).to.equal(11)
-				expect(NS.ManifestText(back)).to.equal(text)
-				local e = NS.ManifestEntry("zeta", {text = text})
-				expect(e.sha256).to.equal(HASH_B)
-				local none, w = NS.ManifestEntry("other", {text = text})
-				expect(none).to.beNil()
-				expect(w).to.contain("no mesh for other")
-				expect(NS.ParseManifest("return {}")).to.exist()
-			end
-		},
-		{
-			name = "a damaged manifest gives no Lua error: a syntax error, a number, a call, a cut file, empty, nil; a bad entry is dropped and counted, the good ones stay",
-			func = function()
-				local good = NS.ManifestText({fakemap = {hash = HASH_A, areas = 3, sha256 = HASH_B, gen = 12}})
-
-				for label, text in pairs({syntax = "return {{{", number = "return 5", call = "return os.execute('x')", env = "return {a = print}", cut = string.sub(good, 1, #good - 30), empty = "", nilvalue = nil}) do
-					local ok, t, why = pcall(NS.ParseManifest, text)
-					expect(label .. " raised " .. tostring(ok and "" or t)).to.equal(label .. " raised ")
-
-					if label ~= "env" then
-						expect(label .. " " .. tostring(t)).to.equal(label .. " nil")
-						expect(isstring(why)).to.beTrue()
-					end
-				end
-
-				local ok, t = pcall(NS.ParseManifest, nil)
-				expect(ok).to.beTrue()
-				expect(t).to.beNil()
-
-				local mixed = [[return {
-					good = {hash = "]] .. HASH_A .. [[", areas = 3, sha256 = "]] .. HASH_B .. [[", gen = 12},
-					shortsha = {hash = "]] .. HASH_A .. [[", areas = 3, sha256 = "ab", gen = 12},
-					negative = {hash = "]] .. HASH_A .. [[", areas = -4, sha256 = "]] .. HASH_B .. [[", gen = 12},
-					notatable = 7,
-					nothex = {hash = "zz]] .. string.rep("z", 30) .. [[", areas = 3, sha256 = "]] .. HASH_B .. [[", gen = 12},
-				}]]
-				local parsed, _, bad = NS.ParseManifest(mixed)
-				expect(parsed.good).to.exist()
-				expect(parsed.shortsha).to.beNil()
-				expect(parsed.negative).to.beNil()
-				expect(parsed.nothex).to.beNil()
-				expect(bad).to.equal(4)
-
-				-- a manifest with no entry for the map says so (no raise) through the same entry point the boot check uses
-				local e, why = NS.ManifestEntry("fakemap", {text = "return {{{"})
-				expect(e).to.beNil()
-				expect(isstring(why)).to.beTrue()
-			end
-		},
-		{
-			name = "WriteManifestEntry reads the saved .nav, counts its areas, adds the entry (the others stay), writes the text; a file that is not a mesh or is missing writes nothing",
-			func = function()
-				local nav3, nav5 = navFile(3), navFile(5)
-				local p3, p5 = track("navmeshng_navshipped/test_three.dat"), track("navmeshng_navshipped/test_five.dat")
-				local out = track("navmeshng_navshipped/test_manifest.txt")
-				file.CreateDir("navmeshng_navshipped")
-				file.Write(p3, nav3)
-				file.Write(p5, nav5)
-				file.Delete(out)
-
-				local e, path = NS.WriteManifestEntry("mapone", p3, {pathId = "DATA", hash = HASH_A, gen = 12, out = out, base = ""})
-				expect(tostring(path)).to.equal(out)
-				expect(e.areas).to.equal(3)
-				expect(e.sha256).to.equal(util.SHA256(nav3))
-				expect(e.hash).to.equal(HASH_A)
-				expect(e.gen).to.equal(12)
-
-				e = NS.WriteManifestEntry("maptwo", p5, {pathId = "DATA", hash = HASH_B, gen = 13, out = out})
-				expect(e.areas).to.equal(5)
-
-				local back = NS.ParseManifest(file.Read(out, "DATA"))
-				expect(back.mapone.areas).to.equal(3)
-				expect(back.mapone.sha256).to.equal(util.SHA256(nav3))
-				expect(back.maptwo.areas).to.equal(5)
-				expect(back.maptwo.gen).to.equal(13)
-
-				-- a second write for the same map replaces its entry, nothing else changes
-				e = NS.WriteManifestEntry("mapone", p5, {pathId = "DATA", hash = HASH_B, out = out})
-				back = NS.ParseManifest(file.Read(out, "DATA"))
-				expect(back.mapone.areas).to.equal(5)
-				expect(back.maptwo.hash).to.equal(HASH_B)
-
-				local before = file.Read(out, "DATA")
-				local junk = track("navmeshng_navshipped/test_junk.dat")
-				file.Write(junk, "this is not a navigation mesh at all, just text")
-				local none, why = NS.WriteManifestEntry("mapthree", junk, {pathId = "DATA", hash = HASH_A, out = out})
-				expect(none).to.beNil()
-				expect(why).to.contain("not a navigation mesh")
-				none, why = NS.WriteManifestEntry("mapthree", "navmeshng_navshipped/does_not_exist.dat", {pathId = "DATA", hash = HASH_A, out = out})
-				expect(none).to.beNil()
-				expect(why).to.contain("could not be read")
-				expect(file.Read(out, "DATA")).to.equal(before)
-			end
-		},
-		{
-			name = "boot check, ours_shipped: the loaded file is the shipped one and the map is the one it was made on: keep, with a reason and the SHA-256",
-			func = function()
-				local inp = shippedInput()
-				local r = NS.Judge(inp)
-				expect(r.verdict).to.equal("ours_shipped")
-				expect(r.action).to.equal("keep")
-				expect(r.sha256).to.equal(inp.entry.sha256)
-				expect(r.reason).to.contain("ships")
-				expect(r.warn).to.beNil()
-
-				inp.liveAreas = 99
-				r = NS.Judge(inp)
-				expect(r.verdict).to.equal("ours_shipped")
-				expect(r.warn).to.contain("99 areas")
-			end
-		},
-		{
-			name = "boot check, stale_map: the shipped file but another hash of the map (or none): not trusted, regenerate",
-			func = function()
-				local inp = shippedInput()
-				inp.mapHash = HASH_B
-				local r = NS.Judge(inp)
-				expect(r.verdict).to.equal("stale_map")
-				expect(r.action).to.equal("regenerate")
-				expect(r.reason).to.contain("updated")
-
-				inp.mapHash = nil
-				r = NS.Judge(inp)
-				expect(r.verdict).to.equal("stale_map")
-				expect(r.action).to.equal("regenerate")
-			end
-		},
-		{
-			name = "boot check, ours_saved: not shipped but the SHA-256 is one of a mesh this addon saved for the map: keep",
-			func = function()
-				local inp = shippedInput()
+				local inp = savedInput()
 				inp.nav = navFile(4)
 				inp.saved = {string.rep("0", 64), util.SHA256(inp.nav)}
 				local r = NS.Judge(inp)
 				expect(r.verdict).to.equal("ours_saved")
 				expect(r.action).to.equal("keep")
-
-				-- without the shipped entry too
-				inp.entry = nil
-				expect(NS.Judge(inp).verdict).to.equal("ours_saved")
+				expect(r.sha256).to.equal(inp.saved[2])
 			end
 		},
 		{
@@ -387,12 +229,8 @@ return ({
 			end
 		},
 		{
-			name = "boot check, who made the mesh: r.ours and r.gen, for a shipped mesh and for the saves of our generator, kept or stale; not for a save of another mesh",
+			name = "boot check, who made the mesh: r.ours and r.gen, for the saves of our generator, kept or stale; not for a save of another mesh",
 			func = function()
-				local inp = shippedInput()
-				expect(NS.Judge(inp).ours).to.beTrue()
-				expect(NS.Judge(inp).gen).to.equal(inp.entry.gen)
-
 				local nav = navFile(4)
 				local sha = util.SHA256(nav)
 
@@ -408,19 +246,8 @@ return ({
 			end
 		},
 		{
-			name = "boot check, ours_old: our mesh, shipped or saved, of a generator older than `oldest` or with no version noted is made again; the newest record of the same bytes counts; a mesh that is not our generator's has no version to check",
+			name = "boot check, ours_old: our mesh of a generator older than `oldest` or with no version noted is made again; a mesh that is not our generator's has no version to check",
 			func = function()
-				local inp = shippedInput() -- generator version 12
-				inp.oldest = 12
-				expect(NS.Judge(inp).verdict).to.equal("ours_shipped")
-				inp.oldest = 13
-				local r = NS.Judge(inp)
-				expect(r.verdict .. " " .. r.action).to.equal("ours_old regenerate")
-				expect(r.reason).to.contain("older version")
-				expect(r.reason).to.contain("12")
-				inp.savedMade = {[inp.entry.sha256] = {gen = 13}} -- built again here, the same bytes as the shipped file
-				expect(NS.Judge(inp).action).to.equal("keep")
-
 				local nav = navFile(4)
 				local sha = util.SHA256(nav)
 
@@ -430,6 +257,8 @@ return ({
 
 				expect(judge({gen = 13}).verdict).to.equal("ours_saved")
 				expect(judge({gen = 12}).verdict .. " " .. judge({gen = 12}).action).to.equal("ours_old regenerate")
+				expect(judge({gen = 12}).reason).to.contain("older version")
+				expect(judge({gen = 12}).reason).to.contain("12")
 				expect(judge({}).verdict).to.equal("ours_old")
 				expect(judge({}).reason).to.contain("no version")
 				expect(judge(nil).verdict).to.equal("ours_saved")
@@ -465,34 +294,20 @@ return ({
 			end
 		},
 		{
-			name = "boot check, foreign: neither shipped nor saved: regenerate; says when the addon's own file is mounted but another one comes first",
+			name = "boot check, foreign: not saved by this addon: regenerate",
 			func = function()
-				local inp = shippedInput()
+				local inp = savedInput()
 				inp.nav = navFile(7)
-				inp.saved = {string.rep("1", 64)}
 				local r = NS.Judge(inp)
 				expect(r.verdict).to.equal("foreign")
 				expect(r.action).to.equal("regenerate")
 				expect(r.reason).to.contain("not one of ours")
-				expect(r.reason).to.contain("ships one for this map")
-				expect(r.reason).notTo.contain("comes first")
-
-				inp.gameNav = shippedInput().nav
-				r = NS.Judge(inp)
-				expect(r.verdict).to.equal("foreign")
-				expect(r.reason).to.contain("comes first in the search path")
-
-				inp.entry = nil
-				inp.gameNav = nil
-				r = NS.Judge(inp)
-				expect(r.verdict).to.equal("foreign")
-				expect(r.reason).notTo.contain("ships one")
 			end
 		},
 		{
 			name = "boot check, none: no file loaded (nil, empty): generate",
 			func = function()
-				local inp = shippedInput()
+				local inp = savedInput()
 				inp.nav = nil
 				local r = NS.Judge(inp)
 				expect(r.verdict).to.equal("none")
@@ -503,45 +318,24 @@ return ({
 			end
 		},
 		{
-			name = "navmeshng_navgen_shipped 0 (enabled = false): the verdict stays the same, the action is regenerate whatever it is, and the reason says the switch is off",
-			func = function()
-				local inp = shippedInput()
-				inp.enabled = false
-				local r = NS.Judge(inp)
-				expect(r.verdict).to.equal("ours_shipped")
-				expect(r.action).to.equal("regenerate")
-				expect(r.reason).to.contain("navmeshng_navgen_shipped is 0")
-
-				inp.nav = navFile(4)
-				inp.saved = {util.SHA256(inp.nav)}
-				r = NS.Judge(inp)
-				expect(r.verdict).to.equal("ours_saved")
-				expect(r.action).to.equal("regenerate")
-			end
-		},
-		{
-			name = "Verify on the real server: the inputs can be replaced one by one; the convar is read; on the loaded map the answer is a known verdict with a reason and no Lua error",
+			name = "Verify on the real server: the inputs can be replaced one by one; on the loaded map the answer is a known verdict with a reason and no Lua error",
 			func = function()
 				local nav = navFile(3)
-				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_VERSION}})
-				local r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3})
-				expect(r.verdict).to.equal("ours_shipped")
-				local before = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_OLDEST - 1}})
-				expect(NS.Verify({nav = nav, manifestText = before, saved = {}, mapHash = HASH_A, liveAreas = 3}).verdict).to.equal("ours_old")
+				local sha = util.SHA256(nav)
+
+				local function verify(saved, gen)
+					return NS.Verify({nav = nav, saved = saved, savedMade = {[sha] = {gen = gen}}, mapHash = HASH_A, liveAreas = 3})
+				end
+
+				local r = verify({sha}, NavMeshNG.NavPrep.GEN_VERSION)
+				expect(r.verdict).to.equal("ours_saved")
 				expect(r.action).to.equal("keep")
+				expect(verify({sha}, NavMeshNG.NavPrep.GEN_OLDEST - 1).verdict).to.equal("ours_old")
+				expect(verify({}).verdict).to.equal("foreign")
 
-				GetConVar("navmeshng_navgen_shipped"):SetString("0")
-				r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3})
-				expect(r.verdict).to.equal("ours_shipped")
-				expect(r.action).to.equal("regenerate")
-				GetConVar("navmeshng_navgen_shipped"):SetString("1")
-
-				r = NS.Verify({nav = nav, manifestText = "return {{{", saved = {}, mapHash = HASH_A})
-				expect(r.verdict).to.equal("foreign")
-
-				-- the real file the engine loaded for this map and the real manifest (the addon ships none yet or an empty one): a verdict, never an error
+				-- the real file the engine loaded for this map and the real records of this server: a verdict, never an error
 				local real = NS.Verify()
-				local known = {ours_shipped = true, ours_saved = true, foreign = true, none = true, stale_map = true, ours_old = true}
+				local known = {ours_saved = true, foreign = true, none = true, stale_map = true, ours_old = true}
 				expect(known[real.verdict]).to.beTrue()
 				expect(isstring(real.reason) and #real.reason > 10).to.beTrue()
 				print("[navsnap] Verify(" .. game.GetMap() .. ") = " .. real.verdict .. ": " .. real.reason)
@@ -551,12 +345,11 @@ return ({
 			name = "NAVGMA1, Verify gets a field `gma`: the judge of the GMA scan over the live facts (area count, the file read through the MOD path, the meshes this addon saved); the reason line names it; none_shipped adds nothing to the reason",
 			func = function()
 				local nav, other = navFile(3), navFile(5)
-				local text = NS.ManifestText({[game.GetMap()] = {hash = HASH_A, areas = 3, sha256 = util.SHA256(nav), gen = NavMeshNG.NavPrep.GEN_VERSION}})
 				local map = game.GetMap()
 
 				-- the map's own addon ships a mesh of 5 areas, the folders hold nothing, the live mesh has 5 areas: the engine read it inside the addon
 				local scan = {map = map, hits = {{title = "The map", wsid = "77", ours = false, areas = 5, size = #other, sha256 = util.SHA256(other)}}, errors = {}}
-				local r = NS.Verify({nav = "", manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 5, scan = scan})
+				local r = NS.Verify({nav = "", saved = {}, mapHash = HASH_A, liveAreas = 5, scan = scan})
 				expect(r.gma).to.exist()
 				expect(r.gma.verdict).to.equal("loaded_from_addon")
 				expect(r.gma.mapAddon.title).to.equal("The map")
@@ -566,16 +359,16 @@ return ({
 				-- the file of the folders is the shipped one (same bytes)
 				scan.hits[1].sha256 = util.SHA256(nav)
 				scan.hits[1].areas = 3
-				r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = scan})
+				r = NS.Verify({nav = nav, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = scan})
 				expect(r.gma.verdict).to.equal("loaded_from_folder")
 
 				-- shipped and not what is loaded: the verdict says so, the boot check's own verdict is unchanged
-				r = NS.Verify({nav = other, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 5, scan = {map = map, hits = {{title = "T", ours = true, areas = 9, sha256 = "ab"}}, errors = {}}})
+				r = NS.Verify({nav = other, saved = {}, mapHash = HASH_A, liveAreas = 5, scan = {map = map, hits = {{title = "T", ours = true, areas = 9, sha256 = "ab"}}, errors = {}}})
 				expect(r.verdict).to.equal("foreign")
 				expect(r.gma.verdict).to.equal("shipped_not_loaded")
 
 				-- no shipped nav: a field, no words added
-				r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = {map = map, hits = {}, errors = {}}})
+				r = NS.Verify({nav = nav, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = {map = map, hits = {}, errors = {}}})
 				expect(r.gma.verdict).to.equal("none_shipped")
 				expect(r.reason).toNot.contain("; ")
 
@@ -584,12 +377,12 @@ return ({
 				local touched = false
 				local real = NavMeshNG.NavGma.Scan
 				NavMeshNG.NavGma.Scan = function() touched = true return {hits = {}} end
-				r = NS.Verify({nav = nav, manifestText = text, saved = {}, mapHash = HASH_A, liveAreas = 3})
+				r = NS.Verify({nav = nav, saved = {util.SHA256(nav)}, mapHash = HASH_A, liveAreas = 3})
 				NavMeshNG.NavGma.Scan = real
 				GetConVar("navmeshng_navgen_gma_scan"):SetString("1")
 				expect(touched).to.beFalse()
 				expect(r.gma).to.beNil()
-				expect(r.verdict).to.equal("ours_shipped")
+				expect(r.verdict).to.equal("ours_saved")
 			end
 		}
 	}

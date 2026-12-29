@@ -2,7 +2,7 @@
 --   NavMeshNG_GenerationStarted(info)        {map, cell, replace}
 --   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
---   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "shipped" | "cache" | "restored", ours}
+--   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed (for who subscribes late)
 
 local ID = "navmeshng_test_navhooks"
@@ -40,9 +40,6 @@ local function fakeWorld(o)
 	function W.busy() return false end
 	function W.liveAreas() return o.liveAreas or 0 end
 	function W.verify() return o.verdict or {verdict = "none", action = "regenerate", reason = "no mesh"} end
-	function W.shipped() return nil end
-	function W.readState() return {} end
-	function W.writeState() end
 	function W.say() end
 	function W.generate(done) done(o.result, o.why) end
 	function W.save() seen[#seen + 1] = {name = "save"} return true, {} end

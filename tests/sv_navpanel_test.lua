@@ -20,7 +20,7 @@ end
 local function running(byHand, areas)
 	local finish
 	local W = {map = function() return "fake_navpanel" end, cvar = function() return 1 end, busy = function() return false end, say = function() end, liveAreas = function() return areas or 0 end,
-		verify = function() return {verdict = "none", action = "regenerate", reason = "test"} end, shipped = function() end, readState = function() return {} end, announce = function() end,
+		verify = function() return {verdict = "none", action = "regenerate", reason = "test"} end, announce = function() end,
 		generate = function(done) finish = done end}
 	NB.ranFor = nil
 

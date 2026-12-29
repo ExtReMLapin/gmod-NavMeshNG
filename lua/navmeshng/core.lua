@@ -454,7 +454,7 @@ end
 --   NavMeshNG_GenerationStarted(info)        {map, cell, replace}
 --   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
---   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "shipped" | "cache" | "restored", ours}: the areas are there to be read
+--   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
 --                                            (the repair and narrow-area passes may still change links some seconds after a load)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
 

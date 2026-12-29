@@ -39,7 +39,7 @@ local function fakeWorld(o)
 	function W.cvar(name)
 		if o.cvars and o.cvars[name] ~= nil then return o.cvars[name] end
 
-		return ({navmeshng_navboot = 1, navmeshng_navboot_save = 1, navmeshng_navboot_progress = 1, navmeshng_navgen_shipped = 1})[name]
+		return ({navmeshng_navboot = 1, navmeshng_navboot_save = 1, navmeshng_navboot_progress = 1})[name]
 	end
 
 	function W.busy() return o.busy or false end
@@ -51,19 +51,7 @@ local function fakeWorld(o)
 		return o.verdict or {verdict = "none", action = "regenerate", reason = "the engine loaded no maps/fakemap_navboot.nav"}
 	end
 
-	function W.shipped() return o.shipped end
-	function W.readState() return o.state or {} end
-	function W.writeState(s) log[#log + 1] = "writeState" o.state = s end
 	function W.say(line) log[#log + 1] = "say:" .. line end
-
-	function W.install(shipped, cb, save)
-		log[#log + 1] = "install"
-		W.willSave = save
-
-		if o.installFails then return cb(false, "the shipped file did not parse") end
-
-		cb(true)
-	end
 
 	function W.generate(done, save)
 		log[#log + 1] = "generate"
@@ -177,9 +165,9 @@ return ({
 			end
 		},
 		{
-			name = "Plan, every branch: off, done, busy, keep (shipped and saved), none / foreign / stale_map generate, a vouched shipped mesh installs, installed before generates, navmeshng_navgen_shipped 0, save off",
+			name = "Plan, every branch: off, done, busy, keep, none / foreign / stale_map generate, save off",
 			func = function()
-				local base = {map = "m", enabled = true, action = "regenerate", verdict = "foreign", reason = "r", shippedOn = true, save = true, liveAreas = 100}
+				local base = {map = "m", enabled = true, action = "regenerate", verdict = "foreign", reason = "r", save = true, liveAreas = 100}
 				local function plan(over)
 					local inp = table.Copy(base)
 					for k, v in pairs(over or {}) do inp[k] = v end
@@ -195,42 +183,20 @@ return ({
 				expect(plan({ranFor = "other"}).act).toNot.equal("done")
 				expect(plan({busy = true}).act).to.equal("busy")
 
-				p = plan({action = "keep", verdict = "ours_shipped"})
+				p = plan({action = "keep", verdict = "ours_saved"})
 				expect(p.act).to.equal("keep")
 				expect(p.generate).toNot.equal(true)
-				expect(p.install).toNot.equal(true)
-				expect(plan({action = "keep", verdict = "ours_saved"}).act).to.equal("keep")
 
 				for _, v in ipairs({"none", "foreign", "stale_map"}) do
 					p = plan({verdict = v, liveAreas = v == "none" and 0 or 5})
 					expect(p.act).to.equal("generate")
 					expect(p.generate).to.beTrue()
 					expect(p.save).to.beTrue()
-					expect(p.install).toNot.equal(true)
 				end
 
-				-- a shipped mesh the manifest vouches for (the hash of the map and the SHA-256 of the file match) that the engine did not load: installed, not generated
-				p = plan({shipped = {vouched = true, areas = 50}})
-				expect(p.act).to.equal("install")
-				expect(p.install).to.beTrue()
-				expect(p.generate).toNot.equal(true)
-				expect(p.fallback).to.equal("generate")
-				expect(p.save).to.beTrue()
-
-				-- not vouched (a stale map, a file that is not the manifest's): generate
-				expect(plan({shipped = {vouched = false}}).act).to.equal("generate")
-				-- installed on an earlier boot and still not loaded (another maps/<map>.nav comes first): generate, and say why
-				p = plan({shipped = {vouched = true}, installedBefore = true})
-				expect(p.act).to.equal("generate")
-				expect(p.why).to.contain("earlier")
-				-- navmeshng_navgen_shipped 0: nothing is trusted, the shipped mesh is not installed either
-				expect(plan({shipped = {vouched = true}, shippedOn = false}).act).to.equal("generate")
 				-- the save switch
 				p = plan({save = false})
 				expect(p.act).to.equal("generate")
-				expect(p.save).to.beFalse()
-				p = plan({save = false, shipped = {vouched = true}})
-				expect(p.act).to.equal("install")
 				expect(p.save).to.beFalse()
 			end
 		},
@@ -240,7 +206,7 @@ return ({
 				local mapAddon, ourHit = {title = "Lakeview", areas = 2174, ours = false}, {title = "NavMeshNG", areas = 100, ours = true}
 
 				for _, gma in ipairs({{}, {mapAddon = mapAddon}, {ourHit = ourHit}, {mapAddon = mapAddon, ourHit = ourHit}}) do
-					local base = {map = "m", enabled = true, reason = "the reason", shippedOn = true, save = true, gma = gma}
+					local base = {map = "m", enabled = true, reason = "the reason", save = true, gma = gma}
 					local function plan(over)
 						local inp = table.Copy(base)
 						for k, v in pairs(over) do inp[k] = v end
@@ -257,28 +223,9 @@ return ({
 						end
 					end
 
-					for _, v in ipairs({"ours_saved", "ours_shipped"}) do
-						local p = plan({verdict = v, action = "keep", liveAreas = 5})
-						expect(v .. ":" .. p.act).to.equal(v .. ":keep")
-						expect(p.generate).toNot.equal(true)
-					end
-
-					-- the mesh this addon ships for the map still goes before a generation, also over the map's own addon
-					local p = plan({verdict = "foreign", action = "regenerate", liveAreas = 2174, shipped = {vouched = true}})
-					expect(p.act).to.equal("install")
-					expect(p.save).to.beTrue()
-				end
-			end
-		},
-		{
-			name = "Run: a shipped mesh of a generator older than NP.GEN_OLDEST is not installed, the mesh is generated; one of this version is installed",
-			func = function()
-				local NP = NavMeshNG.NavPrep
-
-				for gen, act in pairs({[NP.GEN_OLDEST - 1] = "generate", [NP.GEN_VERSION] = "install"}) do
-					local W = fakeWorld({generateNow = true, generateResult = {areas = 5, seconds = 1}, shipped = {vouched = true, sha = "ab", areas = 5, entry = {areas = 5, gen = gen}}, verdict = {verdict = "ours_old", action = "regenerate", reason = "r"}})
-					NB.ranFor = nil
-					expect(NB.Run(W).act).to.equal(act)
+					local p = plan({verdict = "ours_saved", action = "keep", liveAreas = 5})
+					expect(p.act).to.equal("keep")
+					expect(p.generate).toNot.equal(true)
 				end
 			end
 		},
@@ -316,16 +263,11 @@ return ({
 				expect(W.log[4]).to.equal("save")
 				expect(W.log[5]).to.equal("announce:saved")
 
-				-- navmeshng_navboot_save 0: nothing is ever written to maps/, the generation is told so; the same for a shipped mesh
+				-- navmeshng_navboot_save 0: nothing is ever written to maps/, the generation is told so
 				for _, save in ipairs({0, 1}) do
 					NB.ranFor = nil
 					W = fakeWorld({generateNow = true, generateResult = {areas = 5}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = save}})
 					NB.Run(W)
-					expect(W.willSave).to.equal(save == 1)
-					NB.ranFor = nil
-					W = fakeWorld({shipped = {vouched = true, sha = "ab", areas = 5}, verdict = {verdict = "foreign", action = "regenerate", reason = "r"}, cvars = {navmeshng_navboot = 1, navmeshng_navboot_save = save, navmeshng_navgen_shipped = 1}})
-					NB.Run(W)
-					expect(countLog(W, "install")).to.equal(1)
 					expect(W.willSave).to.equal(save == 1)
 				end
 
@@ -335,14 +277,14 @@ return ({
 		{
 			name = "Run: a mesh we trust (keep) prints one verdict line and does nothing else; disabled does not even run the check",
 			func = function()
-				local W = fakeWorld({verdict = {verdict = "ours_shipped", action = "keep", reason = "the loaded mesh is the one this addon ships"}})
+				local W = fakeWorld({verdict = {verdict = "ours_saved", action = "keep", reason = "the loaded mesh is one that this addon saved itself"}})
 				NB.ranFor = nil
 				local plan = NB.Run(W)
 				expect(plan.act).to.equal("keep")
 				expect(countLog(W, "verify")).to.equal(1)
 				expect(countLog(W, "say:")).to.equal(1)
-				expect(W.log[2]).to.contain("ours_shipped")
-				expect(W.log[2]).to.contain("shipped")
+				expect(W.log[2]).to.contain("ours_saved")
+				expect(W.log[2]).to.contain("saved itself")
 				expect(countLog(W, "generate")).to.equal(0)
 				expect(countLog(W, "announce")).to.equal(0)
 				expect(NB.ranFor).to.equal("fakemap_navboot") -- once per map
@@ -466,34 +408,6 @@ return ({
 				expect(countLog(W3, "save")).to.equal(0)
 				expect(W3.log[#W3.log]).to.equal("announce:error")
 				expect(W3.info.why).to.equal("the map is too big")
-				NB.ranFor = nil
-			end
-		},
-		{
-			name = "Run: a shipped mesh the manifest vouches for is installed (no generation), saved, announced; when the install fails the generation runs instead; the state records what was installed",
-			func = function()
-				NB.ranFor = nil
-				local shipped = {vouched = true, areas = 50, sha = "ab" .. string.rep("0", 62)}
-				local W = fakeWorld({shipped = shipped, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}, liveAreas = 80})
-				NB.Run(W)
-				expect(countLog(W, "install")).to.equal(1)
-				expect(countLog(W, "generate")).to.equal(0)
-				expect(countLog(W, "writeState")).to.equal(1)
-				expect(W.log[#W.log]).to.equal("announce:saved")
-				expect(W.info.areas).to.equal(50) -- the manifest's count of the shipped mesh
-
-				NB.ranFor = nil
-				local W2 = fakeWorld({shipped = shipped, installFails = true, liveAreas = 80, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}})
-				NB.Run(W2)
-				expect(countLog(W2, "install")).to.equal(1)
-				expect(countLog(W2, "generate")).to.equal(1)
-
-				NB.ranFor = nil
-				-- installed on an earlier boot and still foreign: generate, do not copy again
-				local W3 = fakeWorld({shipped = shipped, state = {fakemap_navboot = {installed = shipped.sha}}, liveAreas = 80, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}})
-				NB.Run(W3)
-				expect(countLog(W3, "install")).to.equal(0)
-				expect(countLog(W3, "generate")).to.equal(1)
 				NB.ranFor = nil
 			end
 		},
@@ -644,23 +558,6 @@ return ({
 			end
 		},
 		{
-			name = "NAVGMA1 ShippedFromScan: the bytes of OUR addon's nav found inside its GMA are the shipped mesh when their SHA-256 is the manifest's and the map's hash is the stored one; a nav of another addon never is",
-			func = function()
-				local bytes = "navbytes"
-				local sha = util.SHA256(bytes)
-				local entry = {hash = "h1", areas = 3, sha256 = sha, gen = 12}
-				local ok = NB.ShippedFromScan({ourHit = {bytes = bytes, sha256 = sha, title = "NavMeshNG"}}, entry, "h1")
-				expect(ok.vouched).to.beTrue()
-				expect(ok.bytes).to.equal(bytes)
-				expect(ok.sha).to.equal(sha)
-				expect(NB.ShippedFromScan({ourHit = {bytes = bytes, sha256 = sha}}, entry, "other").vouched).to.beFalse() -- the map was updated
-				expect(NB.ShippedFromScan({ourHit = {bytes = bytes, sha256 = sha}}, {hash = "h1", sha256 = "zz"}, "h1").vouched).to.beFalse()
-				expect(NB.ShippedFromScan({mapAddon = {sha256 = sha}}, entry, "h1")).to.beNil() -- only our own addon's bytes are installed
-				expect(NB.ShippedFromScan({ourHit = {sha256 = sha}}, entry, "h1")).to.beNil() -- no bytes kept
-				expect(NB.ShippedFromScan(nil, entry, "h1")).to.beNil()
-			end
-		},
-		{
 			name = "the owner's two reference .nav files hash as before (sha256 e839c5ef... and 545d8873...): the boot code never wrote them",
 			func = function()
 				for map, sha in pairs(REF) do
@@ -772,7 +669,7 @@ return ({
 			end
 		},
 		{
-			name = "THE CHAT OF A WHOLE RUN: zero lines at the start and during the run, exactly ONE at the end, for each way a run ends (saved, not saved, save failed, mesh installed, build failed); a run that keeps the mesh says nothing",
+			name = "THE CHAT OF A WHOLE RUN: zero lines at the start and during the run, exactly ONE at the end, for each way a run ends (saved, not saved, save failed, build failed); a run that keeps the mesh says nothing",
 			func = function()
 				local plain = fakePlayer()
 				local lines, realSay = {}, nil
@@ -789,7 +686,7 @@ return ({
 					-- the real end message, the fake everything else
 					W.announce = function(info) W.log[#W.log + 1] = "announce" NB.Announce(info) end
 					NB.Run(W)
-					if not o.shipped then expect(#lines).to.equal(0) end -- not one line at the start (a mesh that is installed ends inside Run)
+					expect(#lines).to.equal(0) -- not one line at the start
 					if finish then finish(W) end
 					local n = #lines
 					NB.ranFor = nil
@@ -813,13 +710,8 @@ return ({
 				expect(n).to.equal(1)
 				expect(text).to.contain("could not be built: the map is too big")
 
-				local shipped = {vouched = true, areas = 50, sha = "ab" .. string.rep("0", 62), entry = {areas = 50}}
-				n, text = chatOf({shipped = shipped, verdict = {verdict = "foreign", action = "regenerate", reason = "not ours"}, liveAreas = 80})
-				expect(n).to.equal(1)
-				expect(text).to.contain("(50 areas)")
-
 				-- a mesh we trust: nothing to say
-				n = chatOf({verdict = {verdict = "ours_shipped", action = "keep", reason = "ours"}})
+				n = chatOf({verdict = {verdict = "ours_saved", action = "keep", reason = "ours"}})
 				expect(n).to.equal(0)
 
 				-- the console lines of the REAL world are console lines: the world's say never reaches the chat
