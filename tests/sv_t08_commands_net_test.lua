@@ -67,6 +67,7 @@ return ({
 		undo, timers, reads = {}, {}, 0
 		NS, NW, F = NavMeshNG.NavShow, NavMeshNG.NavWave, NavMeshNG.Fault
 		NW.Cancel()
+		stub(NS, "holders", {}) -- nobody has the mesh yet
 		stub(navmesh, "GetAllNavAreas", function() reads = reads + 1 return {} end)
 		stub(NavMeshNG, "SafeTimer", function(name, delay, reps, fn) timers[name] = {delay = delay, reps = reps, fn = fn} end)
 	end,

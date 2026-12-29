@@ -56,7 +56,7 @@ local function both(...)
 end
 
 local column = 0
-local made
+local made, told
 
 local function area(x, y, z, attr)
 	local p = Vector(-9000 + column * 900 + x, -15000 + y, 9500 + (z or 0))
@@ -119,7 +119,8 @@ return ({
 		NW, NP = NavMeshNG.NavWater, NavMeshNG.NavPrep
 		made, column = {}, column + 1
 		stub(NW, "S", {cuts = {}, marks = {}, ladders = {}, deep = {}})
-		stub(NW.State, "Changed", function() end)
+		told = {}
+		stub(NW.State, "Changed", function(areas) table.Add(told, areas) end)
 	end,
 	afterEach = function()
 		for _, a in ipairs(made) do if IsValid(a) then a:Remove() end end
@@ -361,6 +362,21 @@ return ({
 				wet = {}
 				NW.Watch()
 				expect(links(list)).to.equal(before)
+			end
+		},
+		{
+			name = "those who draw the mesh are told at once which areas changed, each time the water covers more or less of them",
+			func = function()
+				local list = trough()
+				NW.Watch()
+				for i = 1, 4 do expect(table.HasValue(told, list[i])).to.beTrue() end
+				told = {}
+				z = 5
+				NW.Watch()
+				expect(#told).to.equal(0) -- it moved, the same areas are covered
+				z, wet = 10, {}
+				NW.Watch()
+				for i = 1, 4 do expect(table.HasValue(told, list[i])).to.beTrue() end
 			end
 		},
 		{

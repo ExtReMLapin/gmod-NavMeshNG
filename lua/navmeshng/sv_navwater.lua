@@ -37,8 +37,8 @@ end
 
 function State.Areas() return navmesh.GetAllNavAreas() end
 
-function State.Changed()
-	if NavMeshNG.NavShow then NavMeshNG.NavShow.MeshChanged() end
+function State.Changed(areas)
+	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
 end
 
 -- the entities of water that moves
@@ -277,6 +277,16 @@ function NW.Pass()
 
 	if same and n == table.Count(NW.S.deep) then return n end
 
+	local touched = {}
+
+	-- both ends of what is cut, before and after: who draws the mesh is told
+	local function touch()
+		for _, c in ipairs(NW.S.cuts) do table.Add(touched, {find(c.from), find(c.to)}) end
+		for _, l in ipairs(NW.S.ladders) do table.insert(touched, find(l.from)) end
+		for _, a in pairs(NW.S.deep) do if IsValid(a) then table.insert(touched, a) end end
+	end
+
+	touch()
 	NW.Lift()
 	local list, areas, ladders = read(deep)
 
@@ -300,7 +310,9 @@ function NW.Pass()
 		end
 	end
 
-	NW.S.deep, NW.S.dirty = deep, true
+	NW.S.deep = deep
+	touch()
+	State.Changed(touched)
 
 	return n
 end
@@ -333,10 +345,6 @@ function NW.Watch()
 		-- it has stopped. Looked at once more: in the frame of a map cleanup the engine still answers with the water of before
 		S.moved = false
 		NW.Pass()
-
-		if S.dirty then State.Changed() end -- who draws the mesh gets it again
-
-		S.dirty = false
 	end
 end
 

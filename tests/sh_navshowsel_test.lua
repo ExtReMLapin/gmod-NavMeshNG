@@ -255,6 +255,63 @@ return ({
 			end
 		},
 		{
+			name = "g. the arrow of a one-way link goes from its area into the other: through the border when they touch or are a step apart, down the drop, over the gap",
+			func = function()
+				local S = newSide()
+				addZone(S, 0, 0, 0)
+				addZone(S, 64, 0, 0) -- touches 1
+				addZone(S, 0, 64, 10) -- a step up from 1
+				addZone(S, 200, 0, 0) -- 104 u after 2
+				addZone(S, 0, 0, -300) -- under 1
+
+				local function arrow(i, j)
+					local t = {Sel.Arrow(S, i, j, 0)}
+					for k = 1, 6 do t[k] = math.Round(t[k], 2) end
+					return table.concat(t, " ")
+				end
+
+				expect(arrow(1, 2)).to.equal("16 0 0 48 0 0")
+				expect(arrow(2, 1)).to.equal("48 0 0 16 0 0")
+				expect(arrow(1, 3)).to.equal("0 16 0 0 48 10")
+				expect(arrow(2, 4)).to.equal("96 0 0 168 0 0")
+				expect(arrow(1, 5)).to.equal("0 0 0 0 0 -300")
+
+				local head = Sel.ArrowHead(Vector(0, 0, 0), Vector(100, 0, 0))
+				expect(#head).to.equal(2)
+				for _, q in ipairs(head) do
+					expect(q[1]).to.equal(Vector(100, 0, 0)) -- the tip
+					expect(q[2].x < 100 and q[4].x < 100).to.beTrue()
+				end
+				expect(#Sel.ArrowHead(Vector(1, 1, 1), Vector(1, 1, 1))).to.equal(0)
+			end
+		},
+		{
+			name = "h. the links of an area are changed in place: fewer, more than it had, and back",
+			func = function()
+				local L = Sel.NewLinks()
+				for _, l in ipairs({{1, 2}, {1, 3}, {2, 1}, {3, 1}}) do Sel.AddLink(L, l[1], l[2], false) end
+
+				local function of(i)
+					local out = {}
+					for k = 1, L.n do if L.i[k] == i and L.j[k] ~= i then out[#out + 1] = L.j[k] .. (L.one[k] and "!" or "") end end
+					return table.concat(out, " ")
+				end
+
+				Sel.SetLinks(L, 1, {{3, true}})
+				expect(of(1)).to.equal("3!")
+				Sel.SetLinks(L, 1, {{2, false}, {3, false}, {4, true}, {5, true}})
+				expect(of(1)).to.equal("2 3 4! 5!")
+				expect(L.n).to.equal(6)
+				Sel.SetLinks(L, 1, {})
+				Sel.SetLinks(L, 1, {{2, false}, {3, false}, {6, false}})
+				expect(of(1)).to.equal("2 3 6")
+				expect(L.n).to.equal(6)
+				expect(of(2) .. " " .. of(3)).to.equal("1 1")
+				Sel.SetLinks(L, 9, {{1, true}}) -- an area that had none
+				expect(of(9)).to.equal("1!")
+			end
+		},
+		{
 			name = "d. 60 000 areas and 240 000 links: choosing the blocks sorts a few hundred of them (times printed)",
 			func = function()
 				local S, L = gridMesh(173, 173, {0, 300})

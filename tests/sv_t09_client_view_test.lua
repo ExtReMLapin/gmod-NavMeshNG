@@ -247,6 +247,7 @@ local function useMesh(areas)
 		o.HasAttributes = function(_, f) return bit.band(a.flags or 0, f) ~= 0 end
 		o.IsBlocked = function() return a.blocked == true end
 		o.GetLadders = function() return a.ladders or {} end
+		o.IsConnected = function(_, other) return table.HasValue(o:GetAdjacentAreas(), other) end
 		o.GetCenter = function() return Vector(x + s / 2, y + s / 2, z) end
 		o.GetClosestPointOnArea = function(_, p) return Vector(math.Clamp(p.x, x, x + s), math.Clamp(p.y, y, y + s), z) end
 		list[i] = o
@@ -303,6 +304,57 @@ local WAVE = "PostDrawTranslucentRenderables"
 
 local function bar(phase, pct, state)
 	return record(function() NavMeshNG.NavPrep.NetSend({phase = phase, pct = pct, state = state}, {player1()}) end)
+end
+
+-- a client that has the live mesh; steps = only that many batches of the send, then done() gives the rest
+local function liveView(areas, steps)
+	if areas then useMesh(areas) end
+
+	local NS, t = NavMeshNG.NavShow, nil
+	NS.lastPlayer = player1()
+	replace(NavMeshNG, "SafeTimer", function(name, _, reps, fn) if name:find("send", 1, true) then t = {reps = reps, fn = fn} end end)
+
+	local function run(n) return record(function() for _ = 1, n do t.fn() end end) end
+
+	local ok, why = NS.Send(NS.lastPlayer)
+	if not ok then error(why) end
+
+	local C = newClient({convars = {navmeshng_navshow = 1, navmeshng_navshow_radius = 2450, navmeshng_navshow_max_draw = 1500, navmeshng_navshow_lift = 4, navmeshng_navshow_fast = 0}})
+	C.eye = Vector(50, 50, 0)
+	C.deliver(run(steps or t.reps))
+
+	return NS, C, nil, function() return run(t.reps - steps) end
+end
+
+-- the server looks at the whole mesh once: what it sends
+local function look(NS)
+	return record(function() for _ = 1, 5 do NS.Watch() end end)
+end
+
+-- the links the client draws
+local function shown(V)
+	local out = {}
+
+	for k = 1, V.L.n do
+		if V.L.i[k] ~= V.L.j[k] then out[#out + 1] = V.L.i[k] .. ">" .. V.L.j[k] .. (V.L.one[k] and " one" or "") end
+	end
+
+	table.sort(out)
+
+	return table.concat(out, ", ")
+end
+
+local function ladderOf(l, low, high)
+	local all = navmesh.GetAllNavAreas()
+	l.GetID = function() return 3 end
+	l.IsValid = function() return true end
+	l.GetBottom = function() return Vector(150, 120, 0) end
+	l.GetTop = function() return Vector(150, 120, 200) end
+	l.GetNormal = function() return Vector(0, -1, 0) end
+	l.GetWidth = function() return 32 end
+	l.GetBottomArea = function() return all[low] end
+	l.GetTopForwardArea = function() return all[high] end
+	for _, f in ipairs({"GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}) do l[f] = function() return NULL end end
 end
 
 local function noErrors(C)
@@ -769,6 +821,110 @@ return ({
 				expect(walked > 0 and walked < first).to.beTrue()
 				expect(chosen).to.equal(1)
 				noErrors(C)
+			end
+		},
+		{
+			name = "l5. a link one can take one way only is an arrow, and so is the floor a ladder leads to but does not start from (owner, 2026-12-29)",
+			func = function()
+				local _, C = liveView({{0, 0, 100, links = {2}}, {100, 0, 100, links = {1, 3}}, {200, 0, 100, links = {}}})
+				local V = C.env.NavMeshNG.NavShowView
+				expect(V.L.n).to.equal(3)
+				expect(V.L.one[1]).to.beFalse()
+				expect(V.L.one[2]).to.beFalse()
+				expect(V.L.one[3]).to.beTrue()
+				C.frame(WAVE, false, false)
+				expect(#C.quads).to.equal(3 + 2) -- the head of the arrow: two crossed shapes
+				expect(C.lines).to.equal(3 * 4 + 3)
+				noErrors(C)
+			end
+		},
+		{
+			name = "l6. the mesh changes under the eyes of the player (a link cut, a mark, a height, a ladder no longer taken from the top): only what changed is sent, and drawn; nothing is asked again",
+			func = function()
+				local ladder = {}
+				local areas = {{0, 0, 100, links = {2}}, {100, 0, 100, links = {1, 3}, ladders = {ladder}}, {200, 0, 100, links = {2}}, {100, 150, 100, 200, links = {}, ladders = {ladder}}}
+				useMesh(areas)
+				ladderOf(ladder, 2, 4)
+				local NS, C = liveView()
+				local V = C.env.NavMeshNG.NavShowView
+				C.frame(WAVE, false, false)
+				expect(#look(NS)).to.equal(0) -- nothing has changed: nothing is sent
+
+				local all = navmesh.GetAllNavAreas()
+				areas[1].links = {}
+				areas[3].links = {2, 1}
+				areas[3].blocked = true
+				areas[4].ladders = {}
+				local was = all[1].GetCorner
+				all[1].GetCorner = function(_, c) return was(_, c) + Vector(0, 0, 10) end
+				local msgs = look(NS)
+				expect(#msgs > 0).to.beTrue()
+				local values = 0
+				for _, m in ipairs(msgs) do values = values + #m.ops end
+				expect(values < 120).to.beTrue()
+				C.deliver(msgs)
+
+				expect(#C.asked).to.equal(0)
+				expect(V.S.n).to.equal(4)
+				expect(V.S.zNW[1]).to.equal(10)
+				expect(V.S.kind[3]).to.equal(3)
+				expect(shown(V)).to.equal("2>1 one, 2>3, 3>1 one, 3>2")
+				expect(#V.D).to.equal(1)
+				expect(V.D[1].joins[1].one).to.beFalse()
+				expect(V.D[1].joins[2].one).to.beTrue()
+				C.now = C.now + 1
+				C.frame(WAVE, false, false)
+				expect(C.lines).to.equal(4 * 4 + 4 + 2)
+
+				-- and back
+				areas[1].links, areas[3].links, areas[3].blocked, areas[4].ladders = {2}, {2}, false, {ladder}
+				C.deliver(look(NS))
+				expect(shown(V)).to.equal("1>2, 2>1, 2>3, 3>2")
+				expect(V.S.kind[3]).to.equal(0)
+				expect(V.D[1].joins[2].one).to.beFalse()
+				expect(#look(NS)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "l7. a change while the mesh is still being sent arrives after its end",
+			func = function()
+				local areas = row(30)
+				useMesh(areas)
+				local NS, C, msgs, done = liveView(nil, 3)
+				areas[1].links = {}
+				expect(#look(NS)).to.equal(0) -- not in the middle
+				C.deliver(done())
+				C.deliver(look(NS))
+				local V = C.env.NavMeshNG.NavShowView
+				expect(V.whole).to.beTrue()
+				expect((", " .. shown(V)):find(", 1>2", 1, true)).to.beNil()
+				expect(shown(V)).to.contain("2>1 one")
+				noErrors(C)
+			end
+		},
+		{
+			name = "l8. an area is gone: the whole mesh is sent again; a player whose drawing is off is not sent the changes",
+			func = function()
+				local areas = row(5)
+				useMesh(areas)
+				local NS, C = liveView()
+				C.convars.navmeshng_navshow.value = "0"
+				C.frame(WAVE, false, false)
+				areas[1].links = {}
+				C.deliver(look(NS), true) -- one that was on its way is ignored
+				expect(#C.asked).to.equal(0)
+				NS.lastPlayer.GetInfoNum = function(_, name) expect(name).to.equal("navmeshng_view_mesh") return 0 end
+				NS.holders[NS.lastPlayer].since = CurTime() - 60
+				areas[2].links = {}
+				expect(#look(NS)).to.equal(0)
+				expect(next(NS.holders)).to.beNil()
+
+				NS, C = liveView()
+				navmesh.GetAllNavAreas()[3].IsValid = function() return false end
+				local msgs = look(NS)
+				expect(#msgs).to.equal(1)
+				expect(msgs[1].ops[1].v).to.equal(NS.K_CLEAR)
 			end
 		},
 		{

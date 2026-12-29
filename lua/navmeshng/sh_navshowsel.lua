@@ -52,17 +52,53 @@ function Sel.Unq(q)
 	return q / 2
 end
 
--- one area as sv_navshow.lua writes it, read from the message under way into the flat arrays S as their next one -> its number
-function Sel.ReadArea(S)
+-- one area as sv_navshow.lua writes it, read from the message under way into the flat arrays S as number n (their next one when not given) -> its number
+function Sel.ReadArea(S, n)
 	local x0, y0, x1, y1 = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
 	local zNW, zNE, zSE, zSW = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
-	local n = S.n + 1
-	S.n = n
+	n = n or S.n + 1
+	S.n = math.max(S.n, n)
 	S.x0[n], S.y0[n], S.x1[n], S.y1[n] = x0, y0, x1, y1
 	S.zNW[n], S.zNE[n], S.zSE[n], S.zSW[n] = zNW, zNE, zSE, zSW
 	S.cx[n], S.cy[n], S.cz[n] = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (zNW + zNE + zSE + zSW) * 0.25
 
 	return n
+end
+
+-- The links: rows k = 1 .. n, i[k] -> j[k], one[k] = nobody comes back by it. They arrive area after area; rows[i] = the rows of area i. A row that leads to its own area is not drawn.
+function Sel.NewLinks()
+	return {n = 0, i = {}, j = {}, one = {}, first = {}, count = {}, more = {}}
+end
+
+function Sel.AddLink(L, i, j, one)
+	local n = L.n + 1
+	L.n, L.i[n], L.j[n], L.one[n] = n, i, j, one
+	local first = L.first[i]
+
+	if not first then
+		L.first[i], L.count[i] = n, 1
+	elseif first + L.count[i] == n then
+		L.count[i] = L.count[i] + 1
+	else
+		L.more[i] = L.more[i] or {}
+		table.insert(L.more[i], n)
+	end
+end
+
+-- the links of area i are now those: list = {{j, one}, ...}. Its rows are used again, new ones are added at the end
+function Sel.SetLinks(L, i, list)
+	local rows = {}
+
+	for k = L.first[i] or 1, (L.first[i] or 1) + (L.count[i] or 0) - 1 do rows[#rows + 1] = k end
+
+	table.Add(rows, L.more[i])
+
+	for q, k in ipairs(rows) do
+		local new = list[q]
+		L.j[k], L.one[k] = new and new[1] or i, new ~= nil and new[2]
+	end
+
+	for q = #rows + 1, #list do Sel.AddLink(L, i, list[q][1], list[q][2]) end
 end
 
 function Sel.SizeFor(radius)
@@ -216,6 +252,50 @@ local function facing(i0, i1, j0, j1)
 	if i1 < j0 then return i1, j0, 0 end
 
 	return i0, j1, 0
+end
+
+-- The arrow of a link one can take one way only: ax, ay, az (tail), bx, by, bz (tip). From the border of i to that of j; between two areas that touch, or a step apart, it goes through the border.
+Sel.ARROW = 16 -- u on each side of the border, less in a small area
+Sel.HEAD, Sel.HEAD_HALF = 12, 6
+
+function Sel.Arrow(S, i, j, lift)
+	local ax, bx = facing(S.x0[i], S.x1[i], S.x0[j], S.x1[j])
+	local ay, by = facing(S.y0[i], S.y1[i], S.y0[j], S.y1[j])
+	local az, bz = floorAt(S, i, ax, ay), floorAt(S, j, bx, by)
+
+	if math.abs(bx - ax) + math.abs(by - ay) < 1 and math.abs(bz - az) <= 18 then
+		local dx, dy = S.cx[j] - S.cx[i], S.cy[j] - S.cy[i]
+		local alongX = math.abs(dx) >= math.abs(dy)
+		local lo, hi = alongX and S.x0 or S.y0, alongX and S.x1 or S.y1
+		local s = (alongX and dx or dy) < 0 and -1 or 1
+		local p, q = math.min(Sel.ARROW, (hi[i] - lo[i]) / 2) * s, math.min(Sel.ARROW, (hi[j] - lo[j]) / 2) * s
+
+		if alongX then ax, bx = ax - p, bx + q else ay, by = ay - p, by + q end
+
+		az, bz = floorAt(S, i, ax, ay), floorAt(S, j, bx, by)
+	end
+
+	return ax, ay, az + lift, bx, by, bz + lift
+end
+
+-- the head of an arrow from a to b: two crossed darts, seen from every side, each the four corners of a quad
+function Sel.ArrowHead(a, b)
+	local way = b - a
+	local length = way:Length()
+
+	if length < 0.1 then return {} end
+
+	way = way / length
+	local size = math.min(1, length * 0.6 / Sel.HEAD)
+	local side = math.abs(way.z) > 0.9 and Vector(1, 0, 0) or Vector(-way.y, way.x, 0):GetNormalized()
+	local back, notch, out = b - way * Sel.HEAD * size, b - way * Sel.HEAD * size * 0.7, {}
+
+	for k, s in ipairs({side, way:Cross(side)}) do
+		s = s * Sel.HEAD_HALF * size
+		out[k] = {b, back + s, notch, back - s}
+	end
+
+	return out
 end
 
 function Sel.LinkEnds(S, i, j, lift)

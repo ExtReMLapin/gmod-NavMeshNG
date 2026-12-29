@@ -1,7 +1,6 @@
 -- The navmesh viewer, client half (the server half is sv_navshow.lua; the choice of what to draw is sh_navshowsel.lua). No window, no text: with `sv_cheats 1` and `navmeshng_navshow 1` (or the box of the Q menu) the live
 -- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: LINE below), a ladder of the mesh is drawn in white with a line to each floor it leads to, a link is a yellow line
--- from the border of an area toward the facing edge of its neighbour (a two-way link is one full line, a one-way link one part pointing the way; two areas that touch get a small tick on their
--- shared edge). The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
+-- from the border of an area toward the facing edge of its neighbour (two areas that touch get a small tick on their shared edge), a link one can take one way only is an ARROW. The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
 -- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
 -- chosen again only when the player has moved: standing still costs nothing but the drawing. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
 -- Ported from the 3D view of the old comparison window (one mesh: no before / after, no delta, no legend).
@@ -13,7 +12,7 @@ NavMeshNG.NavShowView = V
 
 local Sel = NavMeshNG.NavShowSel
 local HOOK = "navmeshng_navshow"
-local K_CLEAR, K_BEGIN, K_AREAS, K_LINKS, K_END, K_LADDERS = 0, 1, 2, 3, 4, 5
+local K_CLEAR, K_BEGIN, K_AREAS, K_LINKS, K_END, K_LADDERS, K_CHANGE, K_LADDER = 0, 1, 2, 3, 4, 5, 6, 7
 
 -- [what the area is (sh_navshowsel.lua)] = the line and the fill: green, crouched violet, stairs blue, blocked red, over a deep drop orange
 local LINE, FILL = {}, {}
@@ -32,8 +31,8 @@ local BUDGET = 0.002 -- s a frame: to put what arrives in its blocks, and as muc
 local AGAIN = 1 -- s: a block that still receives areas or links is not written again sooner
 
 V.S = nil -- the areas: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz (flat arrays)
-V.L = nil -- the links: n, i, j
-V.D = nil -- the ladders: {foot, head, normal, width, joins = {{top, to}...}, quads, x0..z1 (its box), meshes}
+V.L = nil -- the links: Sel.NewLinks
+V.D = nil -- the ladders: {foot, head, normal, width, joins = {{top, to, one, head}...}, quads, x0..z1 (its box), meshes}
 V.info = nil -- the begin message: counts, and whether the mesh was cut
 V.whole = false -- the end message has come
 V.drawn = {areas = 0, links = 0, cut = false}
@@ -61,7 +60,7 @@ end
 local function resetData()
 	freeAll()
 	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}, kind = {}}
-	V.L = {n = 0, i = {}, j = {}}
+	V.L = Sel.NewLinks()
 	V.D = {}
 	V.info, V.whole = nil, false
 end
@@ -69,7 +68,7 @@ end
 resetData()
 
 -- MY view, the box of the Q menu (cl_navmenu.lua): a switch and settings of this client only, not saved for the switch. The server's switch works as before.
-local mine = CreateClientConVar("navmeshng_view_mesh", "0", false, false, "1 = draw the live navmesh around you (super admins; the Q menu, Utilities, NavMeshNG)")
+local mine = CreateClientConVar("navmeshng_view_mesh", "0", false, true, "1 = draw the live navmesh around you (super admins; the Q menu, Utilities, NavMeshNG)")
 CreateClientConVar("navmeshng_view_radius", "2500", true, false, "my navmesh view: how far around me, in units", 500, 20000)
 CreateClientConVar("navmeshng_view_max_draw", "1500", true, false, "my navmesh view: most areas drawn at once, the nearest first", 50, 20000)
 CreateClientConVar("navmeshng_view_lift", "4", true, false, "my navmesh view: how many units above the floor the drawing floats", 0, 30)
@@ -113,8 +112,8 @@ local function corners(S, i, lift)
 	setP(p4, S.x0[i], S.y1[i], S.zSW[i] + lift)
 end
 
-local function linkEnds(S, i, j, lift)
-	local ax, ay, az, bx, by, bz = Sel.LinkEnds(S, i, j, lift + LINK_LIFT)
+local function linkEnds(S, L, k, lift)
+	local ax, ay, az, bx, by, bz = (L.one[k] and Sel.Arrow or Sel.LinkEnds)(S, L.i[k], L.j[k], lift + LINK_LIFT)
 	setP(a, ax, ay, az)
 	setP(b2, bx, by, bz)
 end
@@ -151,7 +150,7 @@ end
 local function writeBlock(b)
 	local S, L = V.S, V.L
 	free(b)
-	b.meshes, b.rows, b.writtenAt = {}, #b.areas + #b.links, RealTime()
+	b.meshes, b.rows, b.writtenAt, b.stale = {}, #b.areas + #b.links, RealTime(), false
 
 	writeMeshes(b, MATERIAL_QUADS, 4, #b.areas, function(k)
 		local c = FILL[S.kind[b.areas[k]]]
@@ -181,10 +180,26 @@ local function writeBlock(b)
 		vertex(a, c) vertex(b2, c)
 	end)
 
-	writeMeshes(b, MATERIAL_LINES, 2, #b.links, function(k)
-		local l = b.links[k]
-		linkEnds(S, L.i[l], L.j[l], 0)
+	local links, heads = {}, {}
+
+	for _, l in ipairs(b.links) do
+		if L.i[l] ~= L.j[l] then
+			links[#links + 1] = l
+
+			if L.one[l] then
+				linkEnds(S, L, l, 0)
+				table.Add(heads, Sel.ArrowHead(a, b2))
+			end
+		end
+	end
+
+	writeMeshes(b, MATERIAL_LINES, 2, #links, function(k)
+		linkEnds(S, L, links[k], 0)
 		vertex(a, YELLOW) vertex(b2, YELLOW)
+	end)
+
+	writeMeshes(b, MATERIAL_QUADS, 4, #heads, function(k)
+		for _, p in ipairs(heads[k]) do vertex(p, YELLOW) end
 	end)
 end
 
@@ -202,6 +217,12 @@ local function writeLadder(l)
 		local j = l.joins[k]
 		vertex(j.top and l.head or l.foot, WHITE) vertex(j.to, WHITE)
 	end)
+
+	for _, j in ipairs(l.joins) do
+		writeMeshes(l, MATERIAL_QUADS, 4, #j.head, function(k)
+			for _, p in ipairs(j.head[k]) do vertex(p, WHITE) end
+		end)
+	end
 end
 
 -- the near blocks that are not written yet, or that got more since, the nearest first
@@ -219,7 +240,7 @@ local function writeSome()
 	for k = 1, near.n do
 		local b = near[k]
 
-		if not b.rows or b.rows ~= #b.areas + #b.links and now - b.writtenAt > AGAIN then
+		if not b.rows or b.stale or b.rows ~= #b.areas + #b.links and now - b.writtenAt > AGAIN then
 			writeBlock(b)
 
 			if SysTime() - t0 > BUDGET then return end
@@ -279,7 +300,11 @@ local function drawImmediate()
 
 	for _, l in ipairs(nearLadders) do
 		for _, q in ipairs(l.quads) do render.DrawQuad(q[1] + up, q[2] + up, q[3] + up, q[4] + up, WHITE) end
-		for _, j in ipairs(l.joins) do render.DrawLine((j.top and l.head or l.foot) + up, j.to + up, WHITE, false) end
+
+		for _, j in ipairs(l.joins) do
+			render.DrawLine((j.top and l.head or l.foot) + up, j.to + up, WHITE, false)
+			for _, q in ipairs(j.head) do render.DrawQuad(q[1] + up, q[2] + up, q[3] + up, q[4] + up, WHITE) end
+		end
 	end
 
 	render.CullMode(MATERIAL_CULLMODE_CCW)
@@ -301,8 +326,12 @@ local function drawImmediate()
 		end
 
 		for _, l in ipairs(near[k].links) do
-			linkEnds(S, L.i[l], L.j[l], lift)
-			render.DrawLine(a, b2, YELLOW, false)
+			if L.i[l] ~= L.j[l] then
+				linkEnds(S, L, l, lift)
+				render.DrawLine(a, b2, YELLOW, false)
+
+				for _, q in ipairs(L.one[l] and Sel.ArrowHead(a, b2) or {}) do render.DrawQuad(q[1], q[2], q[3], q[4], YELLOW) end
+			end
 		end
 	end
 end
@@ -434,7 +463,9 @@ local function readLadder()
 
 	for i = 1, net.ReadUInt(3) do
 		local top = net.ReadBool()
-		l.joins[i] = {top = top, to = readPoint()}
+		local one = net.ReadBool()
+		local to = readPoint()
+		l.joins[i] = {top = top, one = one, to = to, head = one and Sel.ArrowHead(top and l.head or l.foot, to) or {}}
 	end
 
 	l.quads = NavMeshNG.RoomMap.LadderQuads(l)
@@ -447,6 +478,29 @@ local function readLadder()
 	l.x0, l.y0, l.z0, l.x1, l.y1, l.z1 = lo.x - 16, lo.y - 16, lo.z, hi.x + 16, hi.y + 16, hi.z
 
 	return l
+end
+
+local function readKind(S, n)
+	S.kind[n] = net.ReadUInt(Sel.KIND_BITS)
+	if not LINE[S.kind[n]] then S.kind[n] = Sel.NORMAL end
+end
+
+-- some areas are not what they were: where they are, their colour, their links
+local function readChanges()
+	for _ = 1, net.ReadUInt(6) do
+		local i, list = net.ReadUInt(Sel.ID_BITS), {}
+		Sel.ReadArea(V.S, i)
+		readKind(V.S, i)
+
+		for q = 1, net.ReadUInt(10) do
+			local j = net.ReadUInt(Sel.ID_BITS)
+			list[q] = {j, net.ReadBool()}
+		end
+
+		Sel.SetLinks(V.L, i, list)
+		local b = blocks and blocks.of[i]
+		if b then b.stale = true end
+	end
 end
 
 local function ask()
@@ -478,9 +532,7 @@ net.Receive("navmeshng_navshow", function()
 		local S = V.S
 
 		for _ = 1, net.ReadUInt(10) do
-			local n = Sel.ReadArea(S)
-			S.kind[n] = net.ReadUInt(Sel.KIND_BITS)
-			if not LINE[S.kind[n]] then S.kind[n] = Sel.NORMAL end
+			readKind(S, Sel.ReadArea(S))
 		end
 	elseif kind == K_LADDERS then
 		for _ = 1, net.ReadUInt(7) do V.D[#V.D + 1] = readLadder() end
@@ -488,9 +540,19 @@ net.Receive("navmeshng_navshow", function()
 		local L = V.L
 
 		for _ = 1, net.ReadUInt(11) do
-			local n = L.n + 1
-			L.n = n
-			L.i[n], L.j[n] = net.ReadUInt(Sel.ID_BITS), net.ReadUInt(Sel.ID_BITS)
+			local i, j = net.ReadUInt(Sel.ID_BITS), net.ReadUInt(Sel.ID_BITS)
+			Sel.AddLink(L, i, j, net.ReadBool())
+		end
+	elseif kind == K_CHANGE or kind == K_LADDER then
+		if not V.whole then
+			return refreshHook() -- the drawing was turned off
+		elseif kind == K_CHANGE then
+			readChanges()
+		else
+			local k = net.ReadUInt(16)
+			if V.D[k] then free(V.D[k]) end
+
+			V.D[k], laddersSeen = readLadder(), -1
 		end
 	elseif kind == K_END then
 		V.whole = V.info ~= nil

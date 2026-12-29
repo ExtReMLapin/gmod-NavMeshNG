@@ -5,6 +5,8 @@
 --   * Who may ask: sv_cheats on, an admin, or a single-player game (Allowed). The switch is a CHEAT convar, replicated: on a dedicated server it is set from the server console.
 --   * The drawing settings are replicated convars the client reads as it draws: navmeshng_navshow_radius (ONE distance for the three axes: a cube then a sphere), _max_draw, _lift, _fast.
 --   * When another mesh is ready (NavMeshNG_MeshReady), those who were sent the old one are told (K_CLEAR) and their client asks again.
+--   * While somebody has the mesh, NS.Watch looks at it again, a few areas every 0.1 s, and sends what is no longer as it was sent: a link cut or given back, a mark, a corner, a ladder, whoever changed it (the
+--     water that moves, a locked door, a repair, another addon). Who knows what it changed says so (NS.Touch) and it goes at once.
 --   * navmeshng_navshow_refresh (server console or an admin) sends the live mesh again to everyone who has the switch on: after a generation, a repair or a navmesh.Reset.
 -- Ported from the 3D view of the old comparison window (one mesh now: no before / after, no delta, no legend, no menu).
 
@@ -20,10 +22,12 @@ if not Sel then
 	Sel = NavMeshNG.NavShowSel
 end
 
-NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END, NS.K_LADDERS = 0, 1, 2, 3, 4, 5
+NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END, NS.K_LADDERS, NS.K_CHANGE, NS.K_LADDER = 0, 1, 2, 3, 4, 5, 6, 7
 NS.AREAS_PER_MSG = 300 -- 300 areas of 8 coordinates of 18 bits: about 5.4 KB a message
 NS.LINKS_PER_MSG = 700 -- 700 links of two 18-bit numbers: about 3.2 KB a message
 NS.LADDERS_PER_MSG = 100 -- 100 ladders of about 250 bits: about 3 KB a message
+NS.CHANGES_PER_MSG = 60 -- 60 areas with their links: about 2.5 KB a message
+NS.LOOK_SECONDS = 0.001 -- of each tenth of a second, to look for what changed
 NS.JOIN = 32 -- u: the line from the end of a ladder goes this far into the area it leads to
 NS.INTERVAL = 0.1 -- seconds between two batches to one player
 
@@ -65,9 +69,10 @@ function NS.ReadArea(snap, a, i)
 	snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = nw.z, ne.z, se.z, sw.z
 end
 
+local CORNERS = {"x0", "y0", "x1", "y1", "zNW", "zNE", "zSE", "zSW"}
 local ENDS = {"GetBottomArea", "GetTopForwardArea", "GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}
 
--- a nav ladder and the floors it leads to: joins = {{top, to = a point in the area}, ...}
+-- a nav ladder and the floors it leads to: joins = {{top, to = a point in the area, one = it leads there and nobody starts from there}, ...}
 function NS.ReadLadder(l)
 	local r = {foot = l:GetBottom(), head = l:GetTop(), normal = l:GetNormal(), width = l:GetWidth(), joins = {}}
 
@@ -78,19 +83,55 @@ function NS.ReadLadder(l)
 			local p = a:GetClosestPointOnArea(i == 1 and r.foot or r.head)
 			local way = a:GetCenter() - p
 			local far = way:Length()
-			r.joins[#r.joins + 1] = {top = i > 1, to = far > NS.JOIN and p + way * (NS.JOIN / far) or a:GetCenter()}
+			local one = true
+
+			for _, has in ipairs(a:GetLadders()) do one = one and has:GetID() ~= l:GetID() end
+
+			r.joins[#r.joins + 1] = {top = i > 1, to = far > NS.JOIN and p + way * (NS.JOIN / far) or a:GetCenter(), one = one}
 		end
 	end
 
 	return r
 end
 
+local function has(list, v)
+	for _, x in ipairs(list) do if x == v then return true end end
+
+	return false
+end
+
+-- the areas one can go to from area i of the snapshot, as numbers
+local function linksOf(snap, i)
+	local out = {}
+
+	for _, b in ipairs(snap.live[i]:GetAdjacentAreas()) do out[#out + 1] = snap.index[b:GetID()] end
+
+	return out
+end
+
+-- the links as flat arrays; one[k]: nobody comes back by it
+local function flatten(snap)
+	local L, k = {n = 0, i = {}, j = {}, one = {}}, 0
+
+	for i = 1, snap.n do
+		for _, j in ipairs(snap.out[i]) do
+			k = k + 1
+			L.i[k], L.j[k], L.one[k] = i, j, not has(snap.out[j], i)
+		end
+	end
+
+	L.n = k
+
+	return L
+end
+
+-- + live[i] = the area, index[its ID] = i, out[i] = the numbers of the areas it leads to, nav[k] = the ladder of ladders[k], known[its ID] = k
 function NS.Snapshot()
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
 	local snap = NS.NewSnapshot(n)
-	local index, seen = {}, {}
-	snap.kind, snap.ladders = {}, {}
+	local index = {}
+	snap.kind, snap.ladders, snap.live, snap.index, snap.out, snap.nav, snap.known = {}, {}, live, index, {}, {}, {}
 
 	for i = 1, n do
 		local a = live[i]
@@ -99,25 +140,16 @@ function NS.Snapshot()
 		snap.kind[i] = Sel.KindOf(a)
 
 		for _, l in ipairs(a:GetLadders()) do
-			if not seen[l:GetID()] then seen[l:GetID()], snap.ladders[#snap.ladders + 1] = true, NS.ReadLadder(l) end
-		end
-	end
-
-	local L = snap.links
-	local k = 0
-
-	for i = 1, n do
-		for _, b in ipairs(live[i]:GetAdjacentAreas()) do
-			local j = index[b:GetID()]
-
-			if j then
-				k = k + 1
-				L.i[k], L.j[k] = i, j
+			if not snap.known[l:GetID()] then
+				local k = #snap.nav + 1
+				snap.known[l:GetID()], snap.nav[k], snap.ladders[k] = k, l, NS.ReadLadder(l)
 			end
 		end
 	end
 
-	L.n = k
+	for i = 1, n do snap.out[i] = linksOf(snap, i) end
+
+	snap.links = flatten(snap)
 
 	return snap
 end
@@ -222,6 +254,7 @@ local function writeLadder(l)
 
 	for _, j in ipairs(l.joins) do
 		net.WriteBool(j.top)
+		net.WriteBool(j.one)
 		writePoint(j.to)
 	end
 end
@@ -239,14 +272,22 @@ function NS.Send(ply)
 	timer.Remove(name) -- a new request restarts the send (the mesh may have changed)
 	sending[name] = nil
 
-	local snap = NS.Snapshot()
+	-- one snapshot for all who draw it: kept up to date by NS.Watch
+	NS.holders[ply] = nil
+	if next(NS.holders) == nil then NS.mesh = nil end
+
+	local snap = NS.mesh or NS.Snapshot()
+	NS.mesh = snap
+	snap.links = flatten(snap)
+	NS.StartWatch()
+
 	local plan, cut = NS.Plan(snap.n, snap.links.n, #snap.ladders)
 
 	if cut then
 		print("[navmeshng] navshow: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
 	end
 
-	NS.holders[ply] = true
+	NS.holders[ply] = {list = {}, set = {}, since = CurTime()} -- what changed since and is still to be sent to them
 
 	NS.Paced(ply, name, #plan, sending, function(step)
 		local b = plan[step]
@@ -283,6 +324,7 @@ function NS.Send(ply)
 
 				net.WriteUInt(math.min(i, NS.MAX_AREAS), Sel.ID_BITS)
 				net.WriteUInt(math.min(j, NS.MAX_AREAS), Sel.ID_BITS)
+				net.WriteBool(snap.links.one[k])
 			end
 		else
 			net.WriteUInt(b.kind, 3)
@@ -292,6 +334,193 @@ function NS.Send(ply)
 	end)
 
 	return true
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------------
+-- What changes in the mesh that was sent
+
+-- to everybody who has the mesh: area number i (-k: ladder number k) is no longer as it was sent
+local function queue(i)
+	for _, q in pairs(NS.holders) do
+		if not q.set[i] then q.set[i], q.list[#q.list + 1] = true, i end
+	end
+end
+
+local function sameList(p, q)
+	if #p ~= #q then return false end
+
+	for k = 1, #p do if p[k] ~= q[k] then return false end end
+
+	return true
+end
+
+local function lookAtLadder(k)
+	local snap = NS.mesh
+	local was, now = snap.ladders[k], NS.ReadLadder(snap.nav[k])
+	local same = was ~= nil and was.foot == now.foot and was.head == now.head and #was.joins == #now.joins
+
+	for i, j in ipairs(same and now.joins or {}) do same = same and was.joins[i].to == j.to and was.joins[i].one == j.one end
+
+	if not same then
+		snap.ladders[k] = now
+		queue(-k)
+	end
+end
+
+local now = NS.NewSnapshot(1)
+
+-- area number i as it is now against what was sent; false: it is gone
+local function lookAt(i)
+	local snap = NS.mesh
+	local a = snap.live[i]
+
+	if not a:IsValid() then return false end
+
+	NS.ReadArea(now, a, 1)
+	local kind, same = Sel.KindOf(a), true
+
+	for _, key in ipairs(CORNERS) do
+		if snap[key][i] ~= now[key][1] then snap[key][i], same = now[key][1], false end
+	end
+
+	if snap.kind[i] ~= kind then snap.kind[i], same = kind, false end
+
+	local was, out = snap.out[i], linksOf(snap, i)
+
+	if not sameList(was, out) then
+		snap.out[i], same = out, false
+
+		-- the links that come from the other side are one-way now, or no longer
+		for _, list in ipairs({was, out}) do
+			for _, j in ipairs(list) do
+				if has(was, j) ~= has(out, j) and has(snap.out[j], i) then queue(j) end
+			end
+		end
+	end
+
+	if not same then queue(i) end
+
+	for _, l in ipairs(a:GetLadders()) do
+		if not snap.known[l:GetID()] then
+			local k = #snap.nav + 1
+			snap.known[l:GetID()], snap.nav[k] = k, l
+			lookAtLadder(k)
+		end
+	end
+
+	return true
+end
+
+-- every ladder; false: one is gone
+local function lookAtLadders()
+	for k, l in ipairs(NS.mesh.nav) do
+		if not l:IsValid() then return false end
+
+		lookAtLadder(k)
+	end
+
+	return true
+end
+
+-- a batch of what changed for one player
+local function sendChanges(ply, q)
+	local snap, areas, ladders = NS.mesh, {}, {}
+
+	while q.list[1] and #areas < NS.CHANGES_PER_MSG and #ladders < 10 do
+		local i = table.remove(q.list)
+		q.set[i] = nil
+		if i < 0 then ladders[#ladders + 1] = -i elseif i <= NS.MAX_AREAS then areas[#areas + 1] = i end
+	end
+
+	if areas[1] then
+		net.Start("navmeshng_navshow")
+		net.WriteUInt(NS.K_CHANGE, 3)
+		net.WriteUInt(#areas, 6)
+
+		for _, i in ipairs(areas) do
+			net.WriteUInt(i, Sel.ID_BITS)
+			writeArea(snap, i)
+			net.WriteUInt(snap.kind[i], Sel.KIND_BITS)
+			local n = math.min(#snap.out[i], 1023)
+			net.WriteUInt(n, 10)
+
+			for k = 1, n do
+				local j = snap.out[i][k]
+				net.WriteUInt(j > NS.MAX_AREAS and i or j, Sel.ID_BITS)
+				net.WriteBool(not has(snap.out[j], i))
+			end
+		end
+
+		net.Send(ply)
+	end
+
+	for _, k in ipairs(ladders) do
+		net.Start("navmeshng_navshow")
+		net.WriteUInt(NS.K_LADDER, 3)
+		net.WriteUInt(k, 16)
+		writeLadder(snap.ladders[k])
+		net.Send(ply)
+	end
+end
+
+local WATCH = "navmeshng_navshow_watch"
+local cursor = 0
+
+-- these areas may have changed: looked at now, with the ladders
+function NS.Touch(areas)
+	if not NS.mesh or next(NS.holders) == nil then return end
+
+	for _, a in ipairs(areas) do
+		local i = a:IsValid() and NS.mesh.index[a:GetID()]
+		if i then lookAt(i) end
+	end
+
+	lookAtLadders()
+end
+
+-- does this player still draw it: by the switch of the server, or by their own box (cl_navshow.lua; the engine tells the server a little later than the request)
+local function draws(ply, q)
+	return switchOn() or CurTime() - q.since < 5 or not ply.GetInfoNum or ply:GetInfoNum("navmeshng_view_mesh", 0) > 0
+end
+
+function NS.Watch()
+	for ply, q in pairs(NS.holders) do
+		if not IsValid(ply) or not draws(ply, q) then NS.holders[ply] = nil end
+	end
+
+	if next(NS.holders) == nil then
+		timer.Remove(WATCH)
+		NS.mesh = nil
+
+		return
+	end
+
+	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
+
+	if not NS.mesh or NP and NP.Busy() or NB and NB.Working() then return end -- the mesh to come says so itself (NavMeshNG_MeshReady)
+
+	local snap, till, n = NS.mesh, SysTime() + NS.LOOK_SECONDS, 0
+
+	while n < snap.n do
+		if cursor >= snap.n then
+			cursor = 0
+			if navmesh.GetNavAreaCount() ~= snap.n or not lookAtLadders() then return NS.MeshChanged() end
+		end
+
+		cursor, n = cursor + 1, n + 1
+
+		if not lookAt(cursor) then return NS.MeshChanged() end
+		if n % 16 == 0 and SysTime() > till then break end
+	end
+
+	for ply, q in pairs(NS.holders) do
+		if q.list[1] and not sending[timerName(ply)] then sendChanges(ply, q) end
+	end
+end
+
+function NS.StartWatch()
+	cursor = 0
+	NavMeshNG.SafeTimer(WATCH, 0.1, 0, NS.Watch)
 end
 
 -- Another mesh is in memory (a generation, a restore): who was sent the old one is told, once; its client asks again when it still draws. Returns how many were told.
@@ -310,6 +539,7 @@ function NS.MeshChanged()
 	end
 
 	NS.holders = setmetatable({}, {__mode = "k"})
+	NS.mesh = nil
 
 	return n
 end
@@ -369,6 +599,8 @@ local function refresh(ply)
 
 		return
 	end
+
+	NS.mesh = nil -- read again
 
 	NS.OnSwitch(1)
 end
