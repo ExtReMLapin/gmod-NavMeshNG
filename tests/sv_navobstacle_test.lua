@@ -293,6 +293,25 @@ return ({
 			end
 		},
 		{
+			name = "NG.TraceWorld, NG.World (engine): a locked door stops a body, except while the doors are open for the ladders (W.OpenDoors); a pane still does",
+			func = function()
+				local at = sky()
+				local crate = make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				local z, kind = at.z - 45, "locked"
+				stub(NO, "KindOf", function(e) return e == crate and kind or nil end)
+				stub(NO, "IsFixed", function() return false end)
+				local W = NG.TraceWorld({entities = 2})
+				expect(W.fits(at.x, at.y, z)).to.beFalse()
+				W.OpenDoors(true)
+				expect(W.fits(at.x, at.y, z)).to.beTrue()
+				kind = "glass"
+				expect(W.fits(at.x, at.y, z)).to.beFalse()
+				kind = "locked"
+				W.OpenDoors(false)
+				expect(W.fits(at.x, at.y, z)).to.beFalse()
+			end
+		},
+		{
 			name = "NG.TraceWorld (engine): a body does not pass a prop_dynamic of the map; it passes one a script made, and with the soldier addon there too (his rule takes any frozen prop)",
 			func = function()
 				local at = sky()

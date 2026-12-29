@@ -526,6 +526,13 @@ local function floorsOf(W, c, sx, sy, lo, hi)
 
 	for _, d in ipairs({30, 40}) do spots[#spots + 1] = {sx + c.nx * d, sy + c.ny * d} end
 
+	-- to the ladder level with that floor, or, in front of it, over a low thing at its foot (d1_trainstation_02: a dumpster)
+	local function reaches(x, y, z)
+		if passes(W, sx, sy, z, x, y, z) then return true end
+
+		return z < c.z0 and z >= c.z0 - NL.FOOT_DROP and (x - sx) * c.nx + (y - sy) * c.ny > 0 and passes(W, x, y, z, x, y, c.z0) and passes(W, sx, sy, c.z0, x, y, c.z0)
+	end
+
 	for i, p in ipairs(spots) do
 		local from = hi
 
@@ -535,7 +542,7 @@ local function floorsOf(W, c, sx, sy, lo, hi)
 			if z and (z < lo or z > from) then break end
 
 			if z then
-				if walkable and stands(W, p[1], p[2], z) and passes(W, sx, sy, z, p[1], p[2], z) then found[#found + 1] = {p[1], p[2], z, i} end
+				if walkable and stands(W, p[1], p[2], z) and reaches(p[1], p[2], z) then found[#found + 1] = {p[1], p[2], z, i} end
 
 				from = z - 8
 			elseif walkable == "solid" then
@@ -735,6 +742,8 @@ function NL.Find(W, opt)
 	boxes = NL.MergeBoxes(boxes)
 	st.brushes = #boxes
 
+	if W.OpenDoors then W.OpenDoors(true) end
+
 	local function refuse(x, y, z, why)
 		st.refused = st.refused + 1
 		st.why[#st.why + 1] = string.format("%d %d %d: %s", x, y, z, why)
@@ -769,6 +778,8 @@ function NL.Find(W, opt)
 
 		if opt.yield then opt.yield() end
 	end
+
+	if W.OpenDoors then W.OpenDoors(false) end
 
 	st.usable = #list
 

@@ -409,7 +409,7 @@ return ({
 			name = "the ladders have a version of their own: theirs moved, not the one of the mesh (its areas did not change, no map is generated again for this)",
 			func = function()
 				expect(NavMeshNG.NavParts.LIST.ladders.version >= 3).to.beTrue()
-				expect(NP.GEN_OLDEST).to.equal(27) -- 27: the planks one can break; 26: owner, 2026-12-29, every floor along a ladder; 25: owner, 2026-12-29, the ducts of 40 u, the areas over a tool box; 24: the shorter borders, the tops of the props, the invisible floor under the terrain, the boats, the ladders of the ducts -- 19 for the areas (the ducts, the invisible floor), not for the ladders
+				expect(NP.GEN_OLDEST).to.equal(28) -- 28: the floors under a locked hatch; 27: the planks one can break; 26: owner, 2026-12-29, every floor along a ladder; 25: owner, 2026-12-29, the ducts of 40 u, the areas over a tool box; 24: the shorter borders, the tops of the props, the invisible floor under the terrain, the boats, the ladders of the ducts -- 19 for the areas (the ducts, the invisible floor), not for the ladders
 			end
 		}
 	}

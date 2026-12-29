@@ -3323,8 +3323,9 @@ end
 -- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a locked func_door*, a named or
 -- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "locked", "breakable", "fixed"), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false / 0 = the world only,
 -- as the engine's generator does (it ignores every entity: that is how a stock .nav comes to cross a glass wall).
+-- seam.doors = true: a locked door stops nothing (W.OpenDoors).
 -- Returns what stops a body and what stops a line (two filters of a trace), or nil: only the world does
-function NG.WallFilters(entMode)
+function NG.WallFilters(entMode, seam)
 	if not entMode or entMode == 0 then return nil end
 
 	local function lineFilter(ent)
@@ -3338,7 +3339,7 @@ function NG.WallFilters(entMode)
 			return entMode == 2
 		end
 
-		return kind ~= nil
+		return kind ~= nil and not (kind == "locked" and seam and seam.doors)
 	end
 
 	-- the lines, which look for the floors, stop at a fixed prop one walks on (a boat); the bodies at any prop the map fixed in place, never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
@@ -3358,7 +3359,8 @@ function NG.TraceWorld(opt)
 	local out = {}
 	local from, to, stay = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
 	local lineT = {start = from, endpos = to, mask = mask, output = out}
-	local entFilter, lineFilter = NG.WallFilters(opt and opt.entities)
+	local seam = {doors = false}
+	local entFilter, lineFilter = NG.WallFilters(opt and opt.entities, seam)
 	local entMode = entFilter ~= nil
 	local entMask = entMode and MASK_NPCSOLID or mask
 
@@ -3381,6 +3383,9 @@ function NG.TraceWorld(opt)
 	local lowStay = Vector(0, 0, 0)
 	local lowStayT = {start = lowStay, endpos = lowStay, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, lowTop + room)}
 	local lowHullT = {start = lowFrom, endpos = lowTo, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, lowTop)}
+
+	-- the ladders: somebody may unlock the hatch over one (rp_downtown_v2; owner, 2026-12-29). The caller shuts them again
+	function W.OpenDoors(on) seam.doors = on end
 
 	function W.floor(x, y, zHint)
 		from:SetUnpacked(x, y, zHint + 20)

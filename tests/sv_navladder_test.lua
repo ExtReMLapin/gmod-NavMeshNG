@@ -340,6 +340,47 @@ return ({
 			end
 		},
 		{
+			name = "a ladder under a locked hatch is one: somebody may open it (rp_downtown_v2, owner, 2026-12-29); the lid is a wall again for the rest of the generation. One behind a dumpster is climbed from the floor in front of it (d1_trainstation_02)",
+			func = function()
+				local lid = {190, 260, 250, 320, 196, 200}
+				local shaft = {{250, 0, 600, 600, 0, 600}, {0, 0, 190, 600, 184, 200}, {190, 0, 250, 260, 184, 200}, {190, 320, 250, 600, 184, 200}, lid}
+				local W = world(shaft)
+				expect(#find(W, {boxes = {BRUSH}})).to.equal(0)
+
+				local calls = {}
+
+				function W.OpenDoors(on)
+					calls[#calls + 1] = tostring(on)
+
+					for k = 1, 6 do lid[k] = on and 99999 or ({190, 260, 250, 320, 196, 200})[k] end
+				end
+
+				local list = find(W, {boxes = {BRUSH}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
+				expect(table.concat(calls, " ")).to.equal("true false")
+
+				-- 28 u deep and 54 u high, 58 u under the first rung
+				local bin, ground = world({BUILDING, {219, 200, 247, 400, 0, 54}}), world({BUILDING})
+				bin.below, bin.floor = ground.below, ground.floor -- a frozen prop_physics stops a body, its top is no floor
+				list = find(bin, {boxes = {{246, 274, 58, 250, 306, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].bottom[1] <= 206).to.beTrue()
+				expect(list[1].drop == true).to.beFalse()
+
+				-- in front of it only: a ledge behind the ladder, under its first rung and shut by a curb, is not on the way (d1_canals_11)
+				list = find(world({{250, 200, 254, 400, 0, 125}, {254, 200, 330, 400, 0, 104}, {330, 0, 600, 600, 0, 200}}), {entities = {{kind = "entity", x = 246, y = 290, sx = 228, sy = 290, wx = 250, wy = 290, nx = -1, ny = 0, z0 = 140, z1 = 200, width = 32}}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
+
+				-- a wall in front of it is no thing to climb over
+				expect(#find(world({BUILDING, {219, 200, 221, 400, 0, 300}}), {boxes = {{246, 274, 58, 250, 306, 200}}})).to.equal(0)
+			end
+		},
+		{
 			name = "the floors along a ladder are joined one to the next, wherever its two ends are: a very long ladder used between two platforms, one that serves three floors (owner, 2026-12-29)",
 			func = function()
 				-- a wall 1600 u high, the ladder from 400 to 1500, a platform beside it at 700 and another at 1200: the ends of the ladder lead nowhere
