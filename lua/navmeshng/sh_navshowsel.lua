@@ -292,7 +292,7 @@ function Sel.ArrowHead(a, b)
 
 	for k, s in ipairs({side, way:Cross(side)}) do
 		s = s * Sel.HEAD_HALF * size
-		out[k] = {b, back + s, notch, back - s}
+		out[k] = {Vector(b.x, b.y, b.z), back + s, notch, back - s} -- a copy: the caller uses b again
 	end
 
 	return out

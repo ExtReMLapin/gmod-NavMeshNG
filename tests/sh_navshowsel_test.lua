@@ -286,6 +286,21 @@ return ({
 			end
 		},
 		{
+			name = "g2. BUG: the head of an arrow is its own: the caller uses its two points again for the next arrow (d1_canals_12: every head was stretched across the canal to the last one)",
+			func = function()
+				local a, b = Vector(0, 0, 0), Vector(40, 0, 0)
+				local heads = Sel.ArrowHead(a, b)
+				b:SetUnpacked(5000, 5000, 5000)
+				a:SetUnpacked(-5000, 0, 0)
+
+				for _, quad in ipairs(heads) do
+					for _, p in ipairs(quad) do expect(p:Distance(Vector(40, 0, 0)) <= 20).to.beTrue() end
+				end
+
+				expect(#heads).to.equal(2)
+			end
+		},
+		{
 			name = "h. the links of an area are changed in place: fewer, more than it had, and back",
 			func = function()
 				local L = Sel.NewLinks()
