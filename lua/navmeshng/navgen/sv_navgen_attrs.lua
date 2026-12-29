@@ -5,7 +5,7 @@
 --   STAIRS   a rise of more than a step along the slope of the area made of STEPS: floor heights read every 2 u along three lines show a jump of 3 u or more between two
 --            samples (steeper than any walkable ramp, whose rise over 2 u is at most 2 u at the slope limit) and none above the step height; a ramp has no jump.
 --   CLIFF    an edge of the area over a drop of NG.CLIFF_DROP (300 u, the engine's CliffHeight) or more, or over nothing at all: a point 32 u past the edge, reached
---            by a clear line at knee height (a wall in between is not a cliff), with no floor within 300 u below.
+--            by a clear line at knee height (a wall in between is not a cliff) and by a body (nor is a railing), with no floor within 300 u below.
 --   NO_JUMP  a ceiling so low that even a jump of one step hits it: less than 72 + 18 u of headroom at the centre and the middle of two edges.
 --   PRECISE  a strip at most 3 cells (39 u of body centres) wide whose two long sides are walls along 80 % of their length (NG.PreciseRect): a corridor the body
 --            barely fits; the engine's path follower does not side-step other bots there.
@@ -109,29 +109,56 @@ local function isStairs(W, a, step)
 	return yes > 0 and no == 0 or yes == 2
 end
 
+-- is there a drop under the point (x, y): NG.CLIFF_DROP or more, or nothing at all (a start in solid is a wall)
+local function dropAt(W, x, y, z)
+	local below, why = W.below(x, y, z + 12)
+
+	if below == nil then return why == "none" end
+
+	return z - below >= NG.CLIFF_DROP
+end
+
 -- an edge point (x, y, z) whose outward point (ox, oy) is over a drop of NG.CLIFF_DROP or more, or over nothing, with a clear line to it at knee height
 -- NAVSPEED2: the drop test comes FIRST and the wall test (`clear`) only runs when the drop test says "cliff". The answer is the same
 -- as with the old order (clear false -> no cliff; below "not a drop" -> no cliff; cliff needs both), but 99.7 % of the points are not a drop, so 538 000 traces of
 -- gm_lakeview (6 % of all) are never made. The traces are pure (the world is static), so the order cannot change a result.
 local function cliffAt(W, x, y, z, ox, oy)
-	local below, why = W.below(ox, oy, z + 12)
-	local drop
+	return dropAt(W, ox, oy, z) and (not W.clear or W.clear(x, y, z + 12, ox, oy, z + 12))
+end
 
-	if below == nil then
-		drop = why == "none" -- nothing below at all is a fall; a start in solid is a wall
-	else
-		drop = z - below >= NG.CLIFF_DROP
+-- does something stop a body before it is over the drop past the edge at (x, y), in the direction (ux, uy): a railing, under whose bar the line at the knee passes (gm_late). It starts a little inside the area, or nearer its middle, where it has room; there is none: nobody can tell, false
+local function heldBack(W, a, x, y, ux, uy)
+	if not W.fits or not W.sweep then return false end
+
+	local cx, cy = (a.x0 + a.x1) / 2, (a.y0 + a.y1) / 2
+	local deep = math.abs(ux) * (a.x1 - a.x0) + math.abs(uy) * (a.y1 - a.y0)
+
+	-- never from further in: a wall inside the area is no railing
+	for _, back in ipairs({math.min(8, deep), math.min(16, deep)}) do
+		for _, aside in ipairs({0, 8}) do
+			-- along the edge, towards the middle
+			local sx = x - ux * back + (ux == 0 and math.Clamp(cx - x, -aside, aside) or 0)
+			local sy = y - uy * back + (uy == 0 and math.Clamp(cy - y, -aside, aside) or 0)
+			local z = surface(a, sx, sy)
+			z = W.floor(sx, sy, z) or z
+			local sweep = W.fits(sx, sy, z) and W.sweep or W.fitsLow and W.sweepLow and W.fitsLow(sx, sy, z) and W.sweepLow
+
+			if sweep then
+				-- each 6 or 7 u from the place where its front is where the line ended to the one where its back is
+				for out = NG.CLIFF_OUT - 13, NG.CLIFF_OUT + 13, 6.5 do
+					local ox, oy = sx + ux * (back + out), sy + uy * (back + out)
+
+					if not sweep(sx, sy, z, ox, oy, z) then break end
+					-- the whole body goes down, not its middle only: a gap narrower than itself holds it
+					if dropAt(W, ox, oy, z) and sweep(ox, oy, z, ox, oy, z - NG.CLIFF_DROP + 18) then return false end
+				end
+
+				return true
+			end
+		end
 	end
 
-	if not drop then
-		return false
-	end
-
-	if W.clear and not W.clear(x, y, z + 12, ox, oy, z + 12) then
-		return false
-	end
-
-	return true
+	return false
 end
 
 local function isCliff(W, a)
@@ -155,7 +182,7 @@ local function isCliff(W, a)
 
 			local z = surface(a, x, y)
 
-			if cliffAt(W, x - e[5] * 4, y - e[6] * 4, z, x + e[5] * out, y + e[6] * out) then
+			if cliffAt(W, x - e[5] * 4, y - e[6] * 4, z, x + e[5] * out, y + e[6] * out) and not heldBack(W, a, x, y, e[5], e[6]) then
 				return true
 			end
 		end

@@ -172,6 +172,31 @@ return ({
 			end
 		},
 		{
+			name = "BUG: behind a railing no body falls: not CLIFF, although a line at the knee passes under its bar (gm_late, -194 388 288); with a gap a body passes, or over a low kerb, it is",
+			func = function()
+				local roof = function(x) return x <= 130 and 0 or -400 end
+				local a = {x0 = 0, y0 = 0, x1 = 104, y1 = 104, zNW = 0, zNE = 0, zSE = 0, zSW = 0}
+				local function cliff(walls) return bit.band(NG.AreaAttributes(world(roof, walls), a, {}), NG.ATTR.CLIFF) ~= 0 end
+
+				expect(cliff({{118, -100, 121, 200, 24, 38}})).to.beFalse()
+				expect(cliff({{118, -100, 121, 20, 24, 38}, {118, 84, 121, 200, 24, 38}})).to.beTrue()
+				expect(cliff({{118, -100, 121, 200, -10, 10}})).to.beTrue()
+				-- a little floor more, then the railing: it stops the body before it is over the drop (gm_late, -4 392 192)
+				expect(cliff({{140, -100, 143, 200, 24, 38}})).to.beFalse()
+				-- a shaft with a wall behind it: a body falls between the two
+				local shaft = world(function(x) return x <= 110 and 0 or -400 end, {{144, -100, 160, 200, -500, 200}})
+				expect(bit.band(NG.AreaAttributes(shaft, a, {}), NG.ATTR.CLIFF)).to.equal(NG.ATTR.CLIFF)
+				-- a gap narrower than the body between the end of the floor and the railing: it stays on the rim (gm_late, -4 392 192)
+				local slit = world(function(x) return x <= 118 and 0 or -400 end, {{-200, -200, 118, 300, -10, 0}, {140, -100, 143, 200, 24, 38}})
+				expect(bit.band(NG.AreaAttributes(slit, a, {}), NG.ATTR.CLIFF)).to.equal(0)
+				-- the same rim with nothing behind it
+				local rim = world(function(x) return x <= 124 and 0 or -400 end, {{-200, -200, 124, 300, -10, 0}})
+				expect(bit.band(NG.AreaAttributes(rim, a, {}), NG.ATTR.CLIFF)).to.equal(NG.ATTR.CLIFF)
+				-- a wall along the side of the area, which the body standing 6 u from the corner would touch, hides no drop
+				expect(cliff({{-100, 116, 300, 140, -400, 200}, {-100, -36, 300, -12, -400, 200}})).to.beTrue()
+			end
+		},
+		{
 			name = "NAVSPEED2: the cliff test asks `below` first and `clear` only on a drop: same CLIFF bit as the old order on 300 worlds, no `clear` call over a floor",
 			func = function()
 				-- the OLD order (clear, then below), kept here as the reference the new code must equal
@@ -227,7 +252,7 @@ return ({
 					return math.floor(seed / 65536) % n
 				end
 
-				local cliffs, nocliffs, drops = 0, 0, {-50, -150, -299, -300, -301, -400, -2000}
+				local cliffs, nocliffs, slits, drops = 0, 0, 0, {-50, -150, -299, -300, -301, -400, -2000}
 
 				for case = 1, 300 do
 					local edgeX = 60 + rnd(120) -- where the floor ends (east side)
@@ -251,7 +276,15 @@ return ({
 					local old = oldIsCliff(W2, a)
 					local new = bit.band(NG.AreaAttributes(W1, a, {}), NG.ATTR.CLIFF) ~= 0
 
-					expect(new).to.equal(old)
+					-- the body (2026-12-30) takes off a cliff in one case only: a gap narrower than itself before a wall; it never adds one
+					local narrow = kind == 2 and wallAt - 10 - edgeX < 26
+
+					if narrow then slits = slits + (old ~= new and 1 or 0) else expect(new).to.equal(old) end
+
+					expect(new and not old).to.beFalse()
+					-- without a body, the same bit everywhere
+					W1.fits, W1.sweep = nil, nil
+					expect(bit.band(NG.AreaAttributes(W1, a, {}), NG.ATTR.CLIFF) ~= 0).to.equal(old)
 
 					if old then cliffs = cliffs + 1 else nocliffs = nocliffs + 1 end
 				end
@@ -259,6 +292,7 @@ return ({
 				-- both outcomes really occur in the table (a table of one answer proves nothing)
 				expect(cliffs > 20).to.equal(true)
 				expect(nocliffs > 20).to.equal(true)
+				expect(slits > 0).to.equal(true)
 
 				-- a flat world whose floor never ends: `below` finds floor everywhere, so `clear` must never be asked
 				local flatW, C = counting(world(function() return 0 end))
