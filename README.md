@@ -62,13 +62,14 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_detour` | 1 | `navmesh.BeginGeneration()` leads here |
 | `navmeshng_zones` | 1 | indoors / outdoors |
 | `navmeshng_rooms` | 1 | buildings and rooms |
+| `navmeshng_navgen_provider` | 1 | read the walls and floors in the map file, about two times faster; 0 = engine traces only, same mesh |
 | `navmeshng_navgen_ladders` | 1 | ladders |
 | `navmeshng_navgen_walkways` | 1 | folding stairs, drawbridges, hatches |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map; 1 = not the glass a shot breaks |
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
 | `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
 
-62 in all; the others are fine tuning, with their help text in the game.
+63 in all; the others are fine tuning, with their help text in the game.
 
 ## Commands
 

@@ -31,6 +31,8 @@ A moving piece one can walk on (folding stairs, a drawbridge, a hatch: a `func_d
 
 The areas and links that no body can use (slivers, ledges as narrow as a railing, steep links into the scenery) are removed during the generation, so the saved `.nav` holds the result. On a mesh that is not ours, the same pass runs in memory after each load.
 
+Where the walls and the floors are is asked millions of times, and a trace costs more in the call from Lua to the engine than in the trace itself. So, at the start of a generation, the map file is read once (its brushes, terrain and static props) and most questions are answered from it, in Lua. In doubt (a prop that is touched, an entity, the edge of a terrain, a point outside the world) the engine is asked, as before: the mesh is the same. When the file cannot be read, the whole generation uses the engine and the console says why. `navmeshng_navgen_provider 0` always uses the engine. `tests/jobs/navprovider_job.lua` generates with both and compares the two meshes.
+
 Players see one progress bar at the top of the screen while it builds, and one chat line at the end. Under the bar, a super admin reads where to turn the automatic generation off. The only menu is [a panel for super admins](#the-panel).
 
 ## What happens at map start
