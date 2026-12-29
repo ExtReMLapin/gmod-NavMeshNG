@@ -30,7 +30,7 @@
 --   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ}, opt.stairEdge(a, b), opt.yield
 --   NSL.Run(opt) -> res     NSL.Start() -> bool, why     NSL.Undo() -> n     NSL.Marked(id) -> bool     NSL.Links() -> list     NSL.Count() -> n     NSL.Result() -> res     NSL.Line() -> string | nil
 --   NSL.Summary(res) -> string     NSL.Reset()
--- Test seams: NSL.State.Areas() -> list, .Source() -> "engine" | ..., .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
+-- Test seams: NSL.State.Areas() -> list, .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -50,7 +50,6 @@ NSL.FEW = 2 -- places of nine: a narrow area the body fits at no more than this 
 NSL.HOPS = 6 -- the way round that lets an isolated area go
 NSL.SIDE = 14 -- u: the perch test looks for floor this far outside the long edges
 NSL.INTO = 12 -- u: the steep test stands the body this far inside each area
-NSL.RISER_MAX = 30 -- u: a stair riser (sv_navstairs.lua)
 NSL.DELAY = 11 -- s after InitPostEntity (the repair of sv_navrepair.lua starts at 8 s)
 NSL.BAKED_GEN = 16 -- issue 1: the meshes of this generator version on hold the pass already (NSL.Bake): a load does not run it again
 NSL.State = {}
@@ -416,12 +415,6 @@ NSL.State.Baked = function()
 	local source, gen = NP.MeshOrigin()
 
 	return source == "generator" and (gen or 0) >= NSL.BAKED_GEN
-end
-
-NSL.State.Source = function()
-	local NP = NavMeshNG.NavPrep
-
-	return NP and NP.MeshSource and NP.MeshSource() or "engine"
 end
 
 NSL.State.Busy = function()
