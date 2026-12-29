@@ -113,7 +113,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 119 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 123 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

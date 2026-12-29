@@ -36,7 +36,8 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | walls made of entities: glass, `func_brush`, breakables, props fixed in place | the way is closed | `rp_downtown_v4c_v2` |
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
 | folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
-| a floor left under the terrain (the concrete of a canal under its earth) | no link goes up through the ground: the game lets a body through a terrain from below | `d1_canals_12` |
+| a floor left under the terrain (the concrete of a canal under its earth) | no mesh: a terrain has one side, what is under its back is the inside of the scenery. A tunnel with a roof of its own keeps its mesh | `d2_coast_12`: 3 779 areas less |
+| round pipes | their top is a floor, although each of its faces is only 4 u wide | `d1_canals_05` |
 | rocks, boats, towers, planks made of props | their top is a floor | |
 | `func_nav_avoid`, `func_nav_prefer`, `func_nav_blocker` of the mapper | their marks are put back on the new mesh | |
 

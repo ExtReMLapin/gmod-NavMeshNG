@@ -25,6 +25,7 @@ NavMeshNG.NavBsp = NB
 
 NB.SPACING = 128 -- u between two seeds on one face (aligned on the world grid, so a face split in pieces gives the same points); every face also gives its centre
 NB.MIN_AREA = 26 * 26 -- a face smaller than a body gives no seed (a window sill, a step's tread split by the BSP still has its neighbours)
+NB.LONG = 64 -- u: one at least this long gives its centre all the same: the top of a round pipe is made of faces 4 u wide, and has no larger neighbour
 NB.SLOPE = 0.7 -- nav_slope_limit
 NB.DISP_STEP = 2 -- every 2nd vertex of a displacement (a power-3 displacement has 9 x 9 vertices over its face)
 NB.MAX_POINTS = 400000
@@ -323,7 +324,7 @@ function NB.FloorPoints(bsp, opt)
 
 				for i = m + 1, #xs do xs[i], ys[i] = nil, nil end
 
-				if math.abs(area) >= minArea then
+				if math.abs(area) >= minArea or math.abs(area) > 1 and math.max(x1 - x0, y1 - y0) >= NB.LONG then
 					st.floorFaces = st.floorFaces + 1
 					st.surface = st.surface + math.abs(area)
 					cx, cy = cx / (6 * area), cy / (6 * area)

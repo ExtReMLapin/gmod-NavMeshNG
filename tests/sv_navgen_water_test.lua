@@ -183,6 +183,60 @@ return ({
 			end
 		},
 		{
+			name = "BUG: no cell under the back of a terrain (W.back), whatever leads there: not from a flood that passes its edge, nor from a seed (d1_canals_05, 384 559 -384)",
+			func = function()
+				local W = world()
+				W.back = function(x) return x >= 200 end
+				local G = NG.Sample(W, {{13, 130, 0}, {455, 130, 0}})
+
+				expect(cellAt(G, 130, 130)).to.exist()
+				expect(cellAt(G, 260, 130)).to.beNil()
+				expect(cellAt(G, 455, 130)).to.beNil()
+				expect(G.backRefused > 0).to.beTrue()
+			end
+		},
+		{
+			name = "NG.TraceWorld offers W.back: a terrain over the floor that stops what comes down and not what goes up; under a roof, or on the terrain itself, it is false",
+			func = function()
+				local roof -- the height of a ceiling, seen from both sides
+				-- a terrain at z 48, over x > 0 only
+				local real = util.TraceLine
+				local function trace(t)
+					local a, b, out = t.start, t.endpos, t.output or {}
+					out.StartSolid, out.Hit, out.HitTexture, out.HitSky, out.HitNoDraw, out.Contents, out.HitPos, out.Fraction = false, false, "**empty**", false, false, 0, b, 1
+
+					local function at(z, name)
+						out.Hit, out.HitTexture, out.Contents, out.HitPos, out.Fraction = true, name, CONTENTS_SOLID, Vector(a.x, a.y, z), (z - a.z) / (b.z - a.z)
+					end
+
+					if b.z > a.z then
+						if roof and roof > a.z and roof < b.z then at(roof, "BRICK") end
+					elseif a.x > 0 and a.z > 48 and b.z < 48 then
+						at(48, "**displacement**")
+					end
+
+					return out
+				end
+
+				local W = NG.TraceWorld({entities = 0})
+				expect(type(W.back)).to.equal("function")
+
+				local function back(x, z, ceiling)
+					roof, util.TraceLine = ceiling, trace
+					local ok, r = pcall(W.back, x, 0, z)
+					util.TraceLine = real
+
+					return ok and r
+				end
+
+				expect(back(100, 0)).to.beTrue()
+				expect(back(-100, 0)).to.beFalse()
+				expect(back(100, 48)).to.beFalse()
+				expect(back(100, 0, 40)).to.beFalse() -- a tunnel under the hill
+				expect(back(100, 0, 200)).to.beTrue() -- the roof is over the terrain
+			end
+		},
+		{
 			name = "convar navmeshng_navgen_water exists and ships ON since NAVWADE1 (the soldier walks straight out of a lake with no mesh: navmeshng_wade_straight), and the plan options carry it; the output changed: GEN_VERSION 11",
 			func = function()
 				expect(GetConVar("navmeshng_navgen_water")).to.exist()

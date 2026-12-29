@@ -295,6 +295,27 @@ return ({
 			end
 		},
 		{
+			name = "S.Over: is a terrain that stops lines and bodies more than 6 u over the point; only there the engine is asked whether it is the back of it (W.back), and a map without any is never asked",
+			func = function()
+				local function far(o) return NS.Load(bsp({{-512, -512, -80, 512, 512, -64}}, {disp = o})) end
+				local function hill(i) return i * 60 end -- it rises 60 u every 64 u along y
+				local S = far({power = 2, lift = hill})
+				expect(S.Over(100, 100, -64)).to.beTrue()
+				expect(S.Over(100, 100, 93.75)).to.beFalse() -- on the hill itself, whose triangle goes higher
+				expect(S.Over(100, 100, 200)).to.beFalse()
+				expect(S.Over(-100, 100, -64)).to.beFalse() -- beside it
+				expect(far({power = 2, lift = hill, flags = 2147483648 + 4}).Over(100, 100, -64)).to.beFalse() -- bodies go through it: what is under it is the floor
+				expect(far({power = 2, lift = hill, flags = 2147483648 + 8}).Over(100, 100, -64)).to.beFalse()
+
+				local asked = 0
+				local W = NS.World({back = function() asked = asked + 1 return true end}, S, {})
+				expect(W.back(-100, 100, -64)).to.beFalse()
+				expect(asked).to.equal(0)
+				expect(W.back(100, 100, -64)).to.beTrue()
+				expect(asked).to.equal(1)
+			end
+		},
+		{
 			name = "a zone (a prop, an obstacle) that is touched is asked, unless the map alone stops the body; lines go through one with line = false; its planes cut its box",
 			func = function()
 				local r = math.sqrt(0.5)

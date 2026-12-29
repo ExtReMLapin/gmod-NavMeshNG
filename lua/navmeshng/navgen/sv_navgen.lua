@@ -539,7 +539,7 @@ function NG.Sample(W, seeds, opt)
 	local tick = opt and opt.tick -- called every 128 cells and every 32 seeds: a lua_job passes `function() job:step() end` so the flood shares the frames
 	local cap = opt and opt.cellCap -- MEM-1: most cells the caller can hold (NM.CellCap of NavMem.CapMB); nil = no cap
 	local G = {cell = cell, layer = (opt and opt.layer) or D.layer, count = 0, ix = {}, iy = {}, zv = {}, dirs = {}, col = {}, nxt = {},
-		seedsUsed = 0, seedsCovered = 0, seedsRejected = 0, stepSweep = not (opt and opt.stepSweep == false), waterRefused = 0, seedsWater = 0, skyRefused = 0, seedsSky = 0, seedsHidden = 0}
+		seedsUsed = 0, seedsCovered = 0, seedsRejected = 0, stepSweep = not (opt and opt.stepSweep == false), waterRefused = 0, backRefused = 0, seedsWater = 0, skyRefused = 0, seedsSky = 0, seedsHidden = 0}
 	local deepAt = opt and opt.water and W.deep or nil -- NAVWATER1: nil = no water rule (off, or a world seam without W.deep)
 	local sky = opt and opt.exclude and #opt.exclude > 0 and opt.exclude or nil -- NAVSKY1: nil = no box
 
@@ -563,7 +563,29 @@ function NG.Sample(W, seeds, opt)
 		end)
 	end
 
-	if deepAt or sky then G.sampleWorld = W end -- NAVSKY1: the world as the flood saw it (water and boxes), for the passes after it
+	-- the back of a terrain (W.back): nobody stands there, whatever is under it. Asked last, of a place where the body fits
+	if W.back then
+		local V, back = setmetatable({}, {__index = W}), W.back
+
+		for _, name in ipairs({"fits", "fitsLow"}) do
+			local ask = W[name]
+
+			if ask then
+				V[name] = function(x, y, z)
+					if not ask(x, y, z) then return false end
+					if not back(x, y, z) then return true end
+
+					G.backRefused = G.backRefused + 1
+
+					return false
+				end
+			end
+		end
+
+		W = V
+	end
+
+	if deepAt or sky or W.back then G.sampleWorld = W end -- NAVSKY1: the world as the flood saw it (water and boxes), for the passes after it
 	-- NM-11: opt.crouch (navmeshng_navgen_crouch) = also accept a cell where only the CROUCHED body fits (the world seam must offer W.fitsLow and W.sweepLow: a seam without them keeps the old behaviour)
 	G.cr, G.crouchCells = {}, 0
 
@@ -2732,6 +2754,28 @@ function NG.TraceWorld(opt)
 		deepV:SetUnpacked(x, y, z + deepUp)
 
 		return band(util.PointContents(deepV), MASK_WATER) ~= 0 and (#moving == 0 or NG.StaticWater(deepV, moving))
+	end
+
+	-- is the point under the back of a terrain (owner, 2026-12-29): a displacement has one side. A line that goes up from under it meets nothing, the same line coming down is stopped: what is there is the inside of
+	-- the scenery, a floor the mapper covered. A roof on the way up ends the look: a tunnel in a hill is a place like any other
+	function W.back(x, y, z)
+		from:SetUnpacked(x, y, z + 3)
+		to:SetUnpacked(x, y, z + 16384)
+		util.TraceLine(lineT)
+		W.traces = W.traces + 1
+
+		if out.StartSolid then return false end
+
+		local top = (out.Hit and out.HitPos.z or z + 16384) - 1
+
+		if top <= z + 6 then return false end
+
+		from:SetUnpacked(x, y, top)
+		to:SetUnpacked(x, y, z + 6)
+		util.TraceLine(lineT)
+		W.traces = W.traces + 1
+
+		return out.Hit and not out.StartSolid and out.HitTexture == "**displacement**"
 	end
 
 	function W.fitsLow(x, y, z)

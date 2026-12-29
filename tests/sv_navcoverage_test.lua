@@ -373,6 +373,23 @@ return ({
 			end
 		},
 		{
+			name = "BUG: the top of a round pipe is made of long faces 4 u wide, each smaller than a body: they give their centre too (d1_canals_05, 4303 3991 -312)",
+			func = function()
+				local s = makeBsp({
+					{verts = square(0, 0, 93, 4, 64), normal = {0, 0, 1}, dist = 64},
+					{verts = square(1000, 0, 1040, 4, 64), normal = {0, 0, 1}, dist = 64} -- the edge of a crate: short
+				})
+				local pts, st = NB.FloorPoints(NB.Parse(reader(s)), {})
+				local long, short = 0, 0
+
+				for _, p in ipairs(pts) do if p[1] < 500 then long = long + 1 else short = short + 1 end end
+
+				expect(long > 0).to.beTrue()
+				expect(short).to.equal(0)
+				expect(st.floorFaces).to.equal(1)
+			end
+		},
+		{
 			name = "NM-15 NavBsp: a face whose plane looks down or is steeper than 0.7 is not a floor",
 			func = function()
 				local s = makeBsp({

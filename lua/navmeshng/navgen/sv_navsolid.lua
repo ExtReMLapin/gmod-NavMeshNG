@@ -7,7 +7,7 @@
 --        a body or a line that touches one is left to the engine (line = false: lines go through it)
 --   NS.Map(opt) -> S | nil, why            the loaded map with its static props and, with opt.entities, what stops a body there (the filters of NG.TraceWorld)
 --   NS.World(W, S, opt) -> W2              W, with floor, below, fits, fitsLow, sweep and sweepLow answered from S when they can be; opt as NG.TraceWorld; W.counts[name] = {calls, asked}
---   S.Rest / S.Move / S.Down               the three questions (below); S.stats = {brushes, triangles, zones, items, mb, seconds}
+--   S.Rest / S.Move / S.Down / S.Over      the questions (below); S.stats = {brushes, triangles, zones, items, mb, seconds}
 
 local NS = {}
 NavMeshNG.NavSolid = NS
@@ -583,6 +583,34 @@ function NS.Load(read, opt)
 		return FREE, best, up, sky
 	end
 
+	-- is a terrain that stops lines and bodies more than 6 u over the point, or perhaps (a triangle on its edge, a place out of the map)
+	function S.Over(x, y, z)
+		local ix, iy = floor((x - GX) / SIZE), floor((y - GY) / SIZE)
+
+		if ix < 0 or iy < 0 or ix >= CX or iy >= CY then return true end
+
+		local k = ix * CY + iy + 1
+
+		for q = LF[k], LF[k + 1] - 1 do
+			local i = LI[q]
+			local t = i - nz
+
+			if t > 0 and TRAY[t] and THULL[t] and Z1[i] > z + 6 and x <= X1[i] + LINE_HAIR and x >= X0[i] - LINE_HAIR and y <= Y1[i] + LINE_HAIR and y >= Y0[i] - LINE_HAIR then
+				local a, b, c = TA[t], TB[t], TC[t]
+				local ax, ay, ux, uy, vx, vy = VX[a], VY[a], VX[b] - VX[a], VY[b] - VY[a], VX[c] - VX[a], VY[c] - VY[a]
+				local det = ux * vy - uy * vx
+
+				if abs(det) < 1 then return true end -- upright
+
+				local v, w = ((x - ax) * vy - (y - ay) * vx) / det, ((y - ay) * ux - (x - ax) * uy) / det
+
+				if v > -0.01 and w > -0.01 and v + w < 1.01 and VZ[a] + v * (VZ[b] - VZ[a]) + w * (VZ[c] - VZ[a]) > z + 5.9 then return true end
+			end
+		end
+
+		return false
+	end
+
 	return S
 end
 
@@ -910,6 +938,20 @@ function NS.World(W, S, opt)
 
 		return z, up >= slope and not sky
 	end)
+
+	if W.back then
+		local b, look = count("back")
+
+		rawset(W2, "back", function(x, y, z)
+			b.calls = b.calls + 1
+
+			if not S.Over(x, y, z) then return false end
+
+			b.asked = b.asked + 1
+
+			return look(x, y, z)
+		end)
+	end
 
 	W.provider, W.counts = "map", counts
 

@@ -431,7 +431,7 @@ function NP.PlanMesh(W, spec, opt)
 	end
 
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
-		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, seedsRejected = G.seedsRejected, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
+		stats = {cells = G.count, waterRefused = G.waterRefused, backRefused = G.backRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, seedsRejected = G.seedsRejected, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
 			quality = quality, borders = borders, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
 		cap = cap}
 end
