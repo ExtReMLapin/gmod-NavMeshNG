@@ -23,10 +23,6 @@ NS.DEFAULTS = {step = 18, riserMin = 6, riserMax = 30, tread = 40, minAreas = 3,
 
 local abs, max, min = math.abs, math.max, math.min
 
-local function depth(A, axis)
-	return axis == "x" and (A.x1 - A.x0) or (A.y1 - A.y0)
-end
-
 local function centre(A)
 	local cx, cy = (A.x0 + A.x1) / 2, (A.y0 + A.y1) / 2
 
@@ -42,6 +38,7 @@ end
 -- the step edges: touching pairs that belong to a staircase
 local function edges(areas, opt)
 	local NL = load()
+	local depth = NL.Depth
 	local P = NL.Pairs(areas, opt)
 	local rmin, rmax, tread = opt.riserMin or NS.DEFAULTS.riserMin, opt.riserMax or NS.DEFAULTS.riserMax, opt.tread or NS.DEFAULTS.tread
 	local E = {}
@@ -261,9 +258,10 @@ end
 -- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). Flat = it climbs less than one riser over the depth of a tread: the mesh may lay
 -- a floor a little aslant (gm_chinatown3, 8 u over 193). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
 local function flatSteps(areas, riserMin, riserMax, tread)
-	local up, down = {}, {}
+	local NL = load()
+	local depth, tilt, up, down = NL.Depth, NL.Tilt, {}, {}
 
-	for _, p in ipairs(load().Pairs(areas, {})) do
+	for _, p in ipairs(NL.Pairs(areas, {})) do
 		local dz = abs(p.dz)
 
 		if dz >= riserMin and dz <= riserMax then
@@ -276,9 +274,7 @@ local function flatSteps(areas, riserMin, riserMax, tread)
 
 	return function(i)
 		local A = areas[i]
-		local alongX = abs(A.zNE + A.zSE - A.zNW - A.zSW) / 2 / (A.x1 - A.x0)
-		local alongY = abs(A.zSW + A.zSE - A.zNW - A.zNE) / 2 / (A.y1 - A.y0)
-		local flat = max(alongX, alongY) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
+		local flat = tilt(A) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
 
 		return not flat or (up[i] and down[i]) == true
 	end

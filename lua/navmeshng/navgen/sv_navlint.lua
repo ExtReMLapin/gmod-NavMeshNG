@@ -174,6 +174,8 @@ local function tilt(A)
 	return max(gx, gy)
 end
 
+NL.Depth, NL.Tilt = depth, tilt -- the staircase reader asks them too (sv_navstairs.lua)
+
 -- the class of a touching pair. drop: the height change is over a step (one way down); stairs: either area is flagged STAIRS, or the step is between treads (both areas
 -- at most 40 u deep across the seam) or onto a sloped area (a stair the generator covered with one plane); tiny: an area with a side <= NL.TINY; flat: |dz| <= 2; step.
 function NL.Classify(p, A, B, opt)
