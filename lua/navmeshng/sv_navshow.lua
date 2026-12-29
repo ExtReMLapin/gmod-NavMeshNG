@@ -105,7 +105,7 @@ function NS.MapLadders()
 	local props = found[1] and NL.Props() or {}
 
 	for _, e in ipairs(found) do
-		local c = NL.FromEntity(e, props)
+		local c = not NL.IsFake(e) and NL.FromEntity(e, props)
 
 		if c then
 			local s = c.face or c

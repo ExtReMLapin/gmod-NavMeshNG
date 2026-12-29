@@ -37,6 +37,8 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | a terrain with the invisible texture (`nodraw`) | a floor like any other: the game draws it all the same | `d2_coast_11`: a heap in a tunnel, bare before |
 | walls made of entities: glass, `func_brush`, breakables, props fixed in place | the way is closed | `rp_downtown_v4c_v2` |
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
+| **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
+| fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |
 | folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
 | a floor left under the terrain (the concrete of a canal under its earth) | no mesh: a terrain has one side, what is under its back is the inside of the scenery. A tunnel with a roof of its own keeps its mesh | `d2_coast_12`: 16 448 areas before, 11 666 now |
 | railings along a drop, whose bar is over the knee | no "cliff" mark: the whole body is pushed over the edge, and it must fall | `gm_late` |
@@ -49,9 +51,9 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 
 | | |
 |---|---|
-| marks of the moment (locked door, flooded floor, danger) | never in a saved mesh |
+| marks of the moment (locked door, flooded floor, danger, ladder turned off) | never in a saved mesh |
 | a mesh that is replaced | the marks a person put on it are kept; the "no jump" and "precise" of an older mesh of ours are not, even when its `.nav` was copied from another server (`gm_lakeview`: 23 false marks) |
-| a map cleanup | the marks of the water, of the dangers and of the doors are right again |
+| a map cleanup | the marks of the water, of the dangers, of the doors and of the ladders are right again |
 | the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
 | the flags of an area (`NAV_MESH_...`) | each one of the game: what it means, whether it is set here and when: [the table](DETAILS.md#the-flags-of-an-area) |
 | a ladder that goes on past what a bot can use, or leads to no floor | drawn whole in the live view: white for the nav ladder, grey for the rest (`d1_canals_03`, `d1_canals_05`) |

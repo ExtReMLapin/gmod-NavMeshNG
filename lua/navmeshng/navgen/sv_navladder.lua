@@ -3,12 +3,16 @@
 -- the "invisible ladder" texture: vbsp leaves a brush, no entity; sv_navbsp.lua reads it from the .bsp).
 -- A ladder is used twice in a build: BEFORE the areas, its two ends (the foot, the landing at the top) are seeds and a link of the generator (NG.LadderLinks), so a roof only a ladder reaches is meshed and
 -- kept; AFTER, the nav ladder is created and joined both ways to the area at each end. A ladder with no area at one end is not made: no path could use it.
+-- One with the spawnflag 1 is no ladder: nobody ever gets on it, it only tells the map that somebody touched it (the seat of the crane, d2_coast_04). One the map has turned off (StartDisabled) is a ladder like the others,
+-- since the map turns it on: sv_navladderoff.lua says when it can be used.
 -- The side a func_useableladder is climbed from is not in the entity: it is read on the ladder one sees (NL.Props, NL.FaceOf), then on the walls, then on the clips.
 -- All the reading goes through the generator's world seam W (NG.TraceWorld; floor, below, fits, sweep), so the tests run it on made-up worlds.
 --   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, drop (true: it begins too high to be climbed from the floor, one only goes down it), x, y (NL.STAND behind the line: a body NL.STAND in front of the ladder is on it; nearer when the wall is), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points;
 --                                         an inclined one: x, y, sx, sy are those of its upper end, bx, by its wall at the lower end
 --                                         A ladder with several floors along it gives one record from each floor to the next (owner, 2026-12-29), however far its own two ends go; they share the table chain
 --   NL.Bridge(list, has) -> list          the same, without the floors of a chain where has(x, y, z) is false: the pieces under and over such a floor become one
+--   NL.IsFake(ent) -> bool                the func_useableladder nobody gets on
+--   NL.LineOf(ent) -> top, bottom | nil   the ends of the line the climber follows
 --   NL.Props(opt) -> {{pos, ang, lo, hi}, ...}      the models of ladders in the map (entities and static props), with the box of the model
 --   NL.FaceOf(a, b, props) -> nx, ny | nil           pure: the side a line is climbed from, by the models
 --   NL.TellLandings(opt) -> number        the landings of the ladders in memory, told to the soldier addon (a .nav does not keep them)
@@ -162,17 +166,38 @@ function NL.FaceOf(a, b, props)
 	if best then return best.x, best.y end
 end
 
--- a func_useableladder: point0 and point1 are the ends of the line the climber's origin follows, local to the entity. props: the models of ladders of the map (NL.Props)
-function NL.FromEntity(ent, props)
-	if not IsValid(ent) then return nil end
+function NL.IsFake(ent)
+	return ent:HasSpawnFlags(1)
+end
 
+-- point0 and point1 are the ends of the line the climber's origin follows, local to the entity. One that is off and fixed to a sliding door is turned on when that door opens (the lower ladder of a crane, that comes down:
+-- d2_coast_04, d1_canals_13): its line is where the open door holds it
+function NL.LineOf(ent)
 	local p0, p1 = ent:GetInternalVariable("point0"), ent:GetInternalVariable("point1")
 
 	if not isvector(p0) or not isvector(p1) then return nil end
 
 	local a, b = ent:LocalToWorld(p0), ent:LocalToWorld(p1)
+	local door = ent:GetParent()
+
+	if IsValid(door) and door:GetClass() == "func_door" and not IsValid(door:GetParent()) and ent:GetInternalVariable("m_bDisabled") == true then
+		local open = door:GetInternalVariable("m_vecPosition2")
+
+		if isvector(open) then a, b = a + open - door:GetPos(), b + open - door:GetPos() end
+	end
 
 	if a.z < b.z then a, b = b, a end
+
+	return a, b
+end
+
+-- a func_useableladder. props: the models of ladders of the map (NL.Props)
+function NL.FromEntity(ent, props)
+	if not IsValid(ent) then return nil end
+
+	local a, b = NL.LineOf(ent)
+
+	if not a then return nil end
 
 	local walls = findWalls(a, b, MASK_SOLID_BRUSHONLY)
 
@@ -713,6 +738,7 @@ end
 function NL.Find(W, opt)
 	opt = opt or {}
 	local entities, boxes, dismounts = opt.entities, opt.boxes, opt.dismounts
+	local fake = 0
 
 	if not entities then
 		entities = {}
@@ -720,7 +746,9 @@ function NL.Find(W, opt)
 		local found = ents.FindByClass("func_useableladder")
 		local props = found[1] and NL.Props(opt)
 
-		for _, e in ipairs(found) do entities[#entities + 1] = NL.FromEntity(e, props) end
+		for _, e in ipairs(found) do
+			if NL.IsFake(e) then fake = fake + 1 else entities[#entities + 1] = NL.FromEntity(e, props) end
+		end
 	end
 
 	if not dismounts then
@@ -732,7 +760,7 @@ function NL.Find(W, opt)
 		end
 	end
 
-	local list, st = {}, {entities = #entities, brushes = 0, usable = 0, same = 0, refused = 0, why = {}}
+	local list, st = {}, {entities = #entities, fake = fake, brushes = 0, usable = 0, same = 0, refused = 0, why = {}}
 
 	if not boxes then
 		local NB = NavMeshNG.Require("NavBsp")

@@ -749,7 +749,7 @@ S.Ladders = S.Ladders or function(list, areas)
 	local out = {}
 
 	for _, e in ipairs(list) do
-		if e:GetClass() == "func_useableladder" then
+		if e:GetClass() == "func_useableladder" and not NavMeshNG.Require("NavLadder").IsFake(e) then
 			local top, foot = e:GetInternalVariable("m_vecPlayerMountPositionTop"), e:GetInternalVariable("m_vecPlayerMountPositionBottom")
 
 			if isvector(top) and isvector(foot) then

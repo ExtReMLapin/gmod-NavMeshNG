@@ -8,7 +8,7 @@
 --   NW.Plan(list) -> {{i, j}, ...}     pure: the links to cut. list[i] = {deep, x, y, z, to = {j, ...}, up = {j, ...} (by a ladder)}
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
---   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh
+--   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, the ladders that are off too (sv_navladderoff.lua)
 --   NW.Watch() / Start() / Pause()     the look of every second; from the beginning; until the next mesh
 -- Test seams: NW.State.
 
@@ -320,10 +320,12 @@ function NW.Pass()
 end
 
 function NW.Whole(fn, ...)
-	if next(NW.S.deep) == nil then return fn(...) end
+	local ladders = NavMeshNG.NavLadderOff.Whole
+
+	if next(NW.S.deep) == nil then return ladders(fn, ...) end
 
 	NW.Lift()
-	local r = {pcall(fn, ...)}
+	local r = {pcall(ladders, fn, ...)}
 	NW.Pass()
 
 	if not r[1] then error(r[2], 0) end
