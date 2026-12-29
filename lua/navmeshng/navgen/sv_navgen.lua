@@ -250,9 +250,9 @@ local function tryTread(W, G, d, x, y, z, nx, ny, step, rise)
 	return nil
 end
 
-local function bend(bent, a, b, d)
-	bent[a] = bor(bent[a] or 0, BIT[d])
-	bent[b] = bor(bent[b] or 0, BIT[OPP[d]])
+local function bend(moves, a, b, d) -- the move from a to b in the direction d, written on both cells (G.dirs or G.bent)
+	moves[a] = bor(moves[a] or 0, BIT[d])
+	moves[b] = bor(moves[b] or 0, BIT[OPP[d]])
 end
 
 -- a cell the crouched body was put in: a CROUCH cell unless there is room to stand
@@ -282,8 +282,7 @@ local function goLow(W, G, step, moves, later, tick)
 
 			if nc then
 				markLow(W, G, nc)
-				G.dirs[c] = bor(G.dirs[c], BIT[d])
-				G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+				bend(G.dirs, c, nc, d)
 			elseif held then
 				later[#later + 1] = c * 8 + d
 			end
@@ -414,14 +413,10 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 
 					-- A4 fix 1: on a flat move (|dz| <= 1) the swept volume of the hull (26 wide, moved by 13) is the union of the two end hulls: `fits` has
 					-- tested the far one, the near one is a cell. No sweep trace there (about 45 % of all the traces).
-					if fz ~= nil and abs(fz - z) <= step and W.fits(wx, wy, fz) and ((skipFlat and not moved and abs(fz - z) <= 1) or levelSweep(W, G, x, y, z, wx, wy, fz)) then
+					if fz ~= nil and ((abs(fz - z) <= step and W.fits(wx, wy, fz) and ((skipFlat and not moved and abs(fz - z) <= 1) or levelSweep(W, G, x, y, z, wx, wy, fz)))
+						or (abs(fz - z) > step and abs(fz - z) <= rise and find(G, nx, ny, fz) == nil and W.fits(wx, wy, fz) and stairMove(W, x, y, z, wx, wy, fz, step))) then
 						nc = addCell(G, nx, ny, fz)
-						G.dirs[head] = bor(G.dirs[head], BIT[d])
-						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
-					elseif fz ~= nil and abs(fz - z) > step and abs(fz - z) <= rise and find(G, nx, ny, fz) == nil and W.fits(wx, wy, fz) and stairMove(W, x, y, z, wx, wy, fz, step) then
-						nc = addCell(G, nx, ny, fz)
-						G.dirs[head] = bor(G.dirs[head], BIT[d])
-						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+						bend(G.dirs, head, nc, d)
 					elseif nudge then
 						-- NM-15: no room at the centre (or no floor there): the same cell with the body moved across the move
 						local held
@@ -429,10 +424,7 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 						if held then later[#later + 1] = head * 8 + d end
 						if nc == nil and fz ~= nil and abs(fz - z) > 1 and abs(fz - z) <= rise and (abs(fz - z) > step or not W.fits(wx, wy, fz)) then nc = tryTread(W, G, d, x, y, z, nx, ny, step, rise) end
 
-						if nc then
-							G.dirs[head] = bor(G.dirs[head], BIT[d])
-							G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
-						end
+						if nc then bend(G.dirs, head, nc, d) end
 					end
 
 					-- NM-11 (navmeshng_navgen_crouch): still nothing, and a move with a crouched end is allowed: the crouched body at the cell's centre (a ceiling too low to stand under, a standing
@@ -450,8 +442,7 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 									G.crouchCells = G.crouchCells + 1
 								end
 
-								G.dirs[head] = bor(G.dirs[head], BIT[d])
-								G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+								bend(G.dirs, head, nc, d)
 							end
 						end
 					end
@@ -466,18 +457,12 @@ local function flood(W, G, step, start, tick, skipFlat, cap)
 						wx, wy, nmoved = wx + (ox[nc] or 0), wy + (oy[nc] or 0), true
 					end
 
-					if abs(G.zv[nc] - z) > step and abs(G.zv[nc] - z) <= rise and stairMove(W, x, y, z, wx, wy, G.zv[nc], step) then
-						-- O3: a known neighbour one stair move away
-						G.dirs[head] = bor(G.dirs[head], BIT[d])
-						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
-					elseif abs(G.zv[nc] - z) <= step and ((skipFlat and not moved and not nmoved and abs(G.zv[nc] - z) <= 1) or levelSweep(W, G, x, y, z, wx, wy, G.zv[nc])) then
-						-- a known neighbour: only the move itself is left to test (it fits there, it has a floor)
-						G.dirs[head] = bor(G.dirs[head], BIT[d])
-						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
-					elseif lowOn and (crHead or cr[nc]) and abs(G.zv[nc] - z) <= step and levelSweepLow(W, G, x, y, z, wx, wy, G.zv[nc]) then
-						-- NM-11: a move with a crouch cell at one end: the crouched body sweeps it
-						G.dirs[head] = bor(G.dirs[head], BIT[d])
-						G.dirs[nc] = bor(G.dirs[nc], BIT[OPP[d]])
+					-- a known neighbour: only the move itself is left to test (it fits there, it has a floor): one stair move away (O3), level, or with a crouch cell at one end, which the
+					-- crouched body sweeps (NM-11)
+					if (abs(G.zv[nc] - z) > step and abs(G.zv[nc] - z) <= rise and stairMove(W, x, y, z, wx, wy, G.zv[nc], step))
+						or (abs(G.zv[nc] - z) <= step and ((skipFlat and not moved and not nmoved and abs(G.zv[nc] - z) <= 1) or levelSweep(W, G, x, y, z, wx, wy, G.zv[nc])))
+						or (lowOn and (crHead or cr[nc]) and abs(G.zv[nc] - z) <= step and levelSweepLow(W, G, x, y, z, wx, wy, G.zv[nc])) then
+						bend(G.dirs, head, nc, d)
 					elseif (moved or nmoved) and abs(G.zv[nc] - z) <= step then
 						later[#later + 1] = head * 8 + d
 					end
@@ -655,34 +640,29 @@ function NG.Sample(W, seeds, opt)
 				-- no flood starts on a floor that the map does not draw (owner, 2026-12-27): the lattice finds the one that closes the map under the terrain (gm_white_forest_valley: 60 % of the surface of the mesh).
 				-- A real floor of this material, hidden under a model, is still reached on foot, or from a spawn or a ground node (sd[4]) that stands on it: a node under the terrain that falls to it (sd[7]) says nothing of it (gm_lakeview)
 				G.seedsHidden = G.seedsHidden + 1
-			elseif z ~= nil and W.fits(x, y, z) then
-				G.seedsUsed = G.seedsUsed + 1
-
-				if not flood(W, G, step, placed(addCell(G, ix, iy, z)), tick, skipFlat, cap) then
-					return nil, "cell cap passed: more than " .. cap .. " cells (" .. G.count .. " sampled when it stopped)"
-				end
-			elseif z ~= nil and G.nudge and NG.NudgeSeed(W, G, ix, iy, sd[3]) then
-				-- NM-15: the seed's cell holds the body off its centre (a seed in a narrow corridor or a doorway)
-				G.seedsUsed = G.seedsUsed + 1
-
-				if not flood(W, G, step, G.count, tick, skipFlat, cap) then
-					return nil, "cell cap passed: more than " .. cap .. " cells (" .. G.count .. " sampled when it stopped)"
-				end
-			elseif z ~= nil and G.crouchOn and W.fitsLow(x, y, z) then
-				-- NM-11: the seed stands where only the crouched body fits (a seed of the loaded mesh in a CROUCH area)
-				G.seedsUsed = G.seedsUsed + 1
-
-				local c = placed(addCell(G, ix, iy, z))
-
-				G.cr[c], G.noMerge[c] = true, true
-				G.crouchCells = G.crouchCells + 1
-
-				if not flood(W, G, step, c, tick, skipFlat, cap) then
-					return nil, "cell cap passed: more than " .. cap .. " cells (" .. G.count .. " sampled when it stopped)"
-				end
 			else
-				G.seedsRejected = G.seedsRejected + 1
-				if opt and opt.diag and not sd[5] then diagPush(opt.diag, "rejected", sd[1], sd[2], sd[3], 3) end -- NM-15: an extra seed (the BSP floor) is not listed -- NAVNOTE: why 3 = the flood's seed had no floor or no room for the body
+				local start -- the cell a flood starts from
+
+				if z ~= nil and W.fits(x, y, z) then
+					start = placed(addCell(G, ix, iy, z))
+				elseif z ~= nil and G.nudge and NG.NudgeSeed(W, G, ix, iy, sd[3]) then
+					start = G.count -- NM-15: the seed's cell holds the body off its centre (a seed in a narrow corridor or a doorway)
+				elseif z ~= nil and G.crouchOn and W.fitsLow(x, y, z) then
+					start = placed(addCell(G, ix, iy, z)) -- NM-11: the seed stands where only the crouched body fits (a seed of the loaded mesh in a CROUCH area)
+					G.cr[start], G.noMerge[start] = true, true
+					G.crouchCells = G.crouchCells + 1
+				end
+
+				if start then
+					G.seedsUsed = G.seedsUsed + 1
+
+					if not flood(W, G, step, start, tick, skipFlat, cap) then
+						return nil, "cell cap passed: more than " .. cap .. " cells (" .. G.count .. " sampled when it stopped)"
+					end
+				else
+					G.seedsRejected = G.seedsRejected + 1
+					if opt and opt.diag and not sd[5] then diagPush(opt.diag, "rejected", sd[1], sd[2], sd[3], 3) end -- NM-15: an extra seed (the BSP floor) is not listed -- NAVNOTE: why 3 = the flood's seed had no floor or no room for the body
+				end
 			end
 		end
 	end
