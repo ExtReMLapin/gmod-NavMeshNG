@@ -26,7 +26,7 @@
 --   NavMeshNG.NavGen.Footprint(G, R, i)        -> x0, y0, x1, y1 in world units: the rectangle dilated by half a body
 --   NavMeshNG.NavGen.Links(G, R)               -> L {adj[a][b] = true}
 --   NavMeshNG.NavGen.Key(ix, iy)               -> the number that names a column
---   NavMeshNG.NavGen.BuildSeeds / GridSeeds / PointSeeds  seeds without an engine mesh (spawns, ground nodes, a lattice of floor probes; W.below is their seam function)
+--   NavMeshNG.NavGen.BuildSeeds / GridSeeds / PointSeeds / PropSeeds  seeds without an engine mesh (spawns, ground nodes, a lattice of floor probes, the tops of the static props; W.below is their seam function)
 --   NavMeshNG.NavGen.Keep(G, R, L, {seeds})    -> keep[], dropped, rescued (a trusted seed or a drop from a kept region keeps a small region)
 --   NavMeshNG.NavGen.StrongComponents / Connectivity  strongly connected parts of the mesh (trap, source, island); Links also gives L.clear / lo / hi / axis (link clearance)
 -- ng5: Links also gives L.lip / lipEnd (the height change across a seam varies along its run: a ramp along a plateau edge; NG.LinkLip, NG.PruneLips, on by default at 16 u),
@@ -64,7 +64,7 @@ local OFFSET = 32768
 -- CheckCrouch: a 55 u box fits, the 71 u one does not), but its 13 areas on gm_construct have ceilings of 45 to 62 u over the floor (measured, tools/crouch_probe_job.lua).
 NG.CROUCH_HEIGHT = 41
 NG.CROUCH_SNAP_DOWN = 4 -- NAV-CROUCHGATE: how far a corner of a CROUCH area is pulled down to a floor under it (u), NG.ToNavMesh
-local floor, abs = math.floor, math.abs
+local floor, abs, ceil, max, min = math.floor, math.abs, math.ceil, math.max, math.min
 local band, bor = bit.band, bit.bor
 
 -- the number that names the column (ix, iy): both indices are small integers (|i| < 32768)
@@ -624,6 +624,8 @@ function NG.Sample(W, seeds, opt)
 		local sd = seeds[s]
 		local ix, iy = floor(sd[1] / cell + 0.5), floor(sd[2] / cell + 0.5)
 
+		if sd[6] and not G.propFrom then G.propFrom = G.count + 1 end -- the cells from this one on are those that only the tops of the props gave (their seeds are the last ones)
+
 		if find(G, ix, iy, sd[3]) ~= nil then
 			-- engine bug (j): a covered seed ends all the later seeds. Here it is only counted.
 			G.seedsCovered = G.seedsCovered + 1
@@ -911,6 +913,42 @@ function NG.PointSeeds(W, points, opt, seen)
 	return seeds, {dropped = dropped, duplicates = dups}
 end
 
+-- The tops of the static props (NavMeshNG.NavBsp.PropBoxes): lines down in each box, from its top. A point every 4 cells, so that one falls on every top of 4 x 4 cells (what NG.Keep keeps), wherever it lies on the
+-- grid; further apart on a large prop, 10 cells at most (the 128 u of the map's own floors). Points on the grid of the cells: NG.Sample finds a top that is walked already with a table look-up, and rocks that
+-- lie on one another do not ask twice as many. What a line finds under the box is the floor of something else: no seed. Returns points {x, y, z} on walkable floors.
+function NG.PropSeeds(W, boxes, opt)
+	local cell = (opt and opt.cell) or D.cell
+	local yield, below = opt and opt.yield, W.below
+	local out, n = {}, 0
+
+	for i = 1, #boxes do
+		local b = boxes[i]
+		local every = max(4, min(10, ceil(max(b[4] - b[1], b[5] - b[2]) / cell / 16)))
+
+		for ix = ceil(b[1] / cell / every) * every, floor(b[4] / cell), every do
+			for iy = ceil(b[2] / cell / every) * every, floor(b[5] / cell), every do
+				local x, y, from = ix * cell, iy * cell, b[6] + 1
+				local z, ok = below(x, y, from)
+
+				-- the top of the box is in a ceiling or in another prop: under it, four times at most
+				for _ = 1, 4 do
+					if z ~= nil or ok ~= "solid" or from - 16 < b[3] then break end
+
+					from = from - 16
+					z, ok = below(x, y, from)
+				end
+
+				if z ~= nil and ok == true and z >= b[3] then out[#out + 1] = {x, y, z} end
+
+				n = n + 1
+				if yield and n % 64 == 0 then yield(0, 1) end
+			end
+		end
+	end
+
+	return out
+end
+
 -- All the seeds of a map with no mesh: spec = {spawns = points, nodes = points, bounds = {x0, y0, x1, y1, top}, spacing, maxFloors}. Order: spawns, nodes, lattice (a spawn is
 -- the most reliable floor, the lattice the least). Returns seeds and {spawns, nodes, grid, dropped, duplicates, probes, rejected} (counts of the seeds each source kept).
 function NG.BuildSeeds(W, spec, opt)
@@ -959,13 +997,11 @@ function NG.BuildSeeds(W, spec, opt)
 	-- their floods did not reach costs a trace (NG.Sample skips a seed already covered with a table look-up). spec.floorPoints = the points, or spec.floorSource(yield)
 	-- -> points, stats (the map's file, read in slices). Not tested here (no trace): one seed per column and floor, marked seed[5] = true (an EXTRA seed: untrusted, not
 	-- counted by the memory estimate as lattice floor, not listed as rejected by the diagnostics).
-	local fp, fst = spec.floorPoints, nil
+	local cell = (opt and opt.cell) or D.cell
+	local layer = (opt and opt.layer) or D.layer
 
-	if not fp and spec.floorSource then fp, fst = spec.floorSource(opt and opt.yield) end
-
-	if fp then
-		local cell = (opt and opt.cell) or D.cell
-		local layer = (opt and opt.layer) or D.layer
+	-- returns how many of the points became seeds; prop: they are tops of static props (seed[6], NG.Keep)
+	local function extra(fp, prop)
 		local n0 = #all
 
 		for i = 1, #fp do
@@ -990,14 +1026,28 @@ function NG.BuildSeeds(W, spec, opt)
 				st.duplicates = st.duplicates + 1
 			else
 				list[#list + 1] = p[3]
-				all[#all + 1] = {p[1], p[2], p[3], false, true}
+				all[#all + 1] = {p[1], p[2], p[3], false, true, prop}
 			end
 
 			if opt and opt.yield and i % 4096 == 0 then opt.yield(0, 1) end
 		end
 
-		st.floor = #all - n0
-		st.floorStats = fst
+		return #all - n0
+	end
+
+	local fp, fst = spec.floorPoints, nil
+
+	if not fp and spec.floorSource then fp, fst = spec.floorSource(opt and opt.yield) end
+
+	if fp then st.floor, st.floorStats = extra(fp), fst end
+
+	-- (5) the tops of the static props, which are in no face of the map: spec.propSource(yield) -> boxes, stats (NavMeshNG.NavBsp.MapPropBoxes). After all the others: the cells they gave are the same
+	if spec.propSource then
+		local boxes, pst = spec.propSource(opt and opt.yield)
+
+		if boxes then st.props = extra(NG.PropSeeds(W, boxes, opt), true) end
+
+		st.propStats = pst
 	end
 
 	return all, st
@@ -2630,6 +2680,8 @@ end
 -- Two rescues (NG2): (1) a small group that holds a TRUSTED seed is kept (opt.seeds = the seed list, a seed is trusted when its fourth
 -- field is true: a spawn, a ground node; a lattice probe is not: it may sit on a prop). A closet with a spawn in it is a place the game puts people. (2) a small group
 -- that a KEPT group DROPS into (L.drop, one-way links) is reachable, so it is kept; a prop top that only drops OUT of itself, with nothing entering it, still goes.
+-- A group that only the seeds on the props found (G.propFrom) is big enough when it holds a square of 4 x 4 cells (the root of minCells), not by its cells alone: the top of a fence, a trunk or a railing is long and
+-- narrow (gm_lakeview: 31 of the 172 groups that the props gave go, 226 areas). The two rescues hold for it too: one that a body climbs or falls on is a way.
 -- Returns keep[i] (boolean per rectangle), the number of rectangles dropped and the number kept only by these two rescues.
 function NG.Keep(G, R, L, opt)
 	local minCells = (opt and opt.minCells) or 16
@@ -2665,9 +2717,46 @@ function NG.Keep(G, R, L, opt)
 	end
 
 	local ok, big = {}, {}
+	local narrow = {} -- the groups of prop cells alone in which no square was found
+
+	if G.propFrom and G.propFrom <= G.count then
+		local id, ix, iy = R.id, G.ix, G.iy
+		local side = floor(minCells ^ 0.5)
+
+		for c = G.propFrom, G.count do
+			if id[c] then narrow[comp[id[c]]] = true end
+		end
+
+		for c = 1, G.propFrom - 1 do
+			if id[c] then narrow[comp[id[c]]] = nil end
+			if yield and c % 65536 == 0 then yield(c, G.count) end
+		end
+
+		-- is there a cell of the group in every column of the square whose low corner is c
+		local function square(c, g)
+			for a = 0, side - 1 do
+				for b = 0, side - 1 do
+					local n = G.col[key(ix[c] + a, iy[c] + b)]
+
+					while n and not (id[n] and comp[id[n]] == g) do n = G.nxt[n] end
+
+					if not n then return false end
+				end
+			end
+
+			return true
+		end
+
+		for c = G.propFrom, G.count do
+			local g = id[c] and comp[id[c]]
+
+			if g and narrow[g] and square(c, g) then narrow[g] = nil end
+			if yield and c % 1024 == 0 then yield(c, G.count) end
+		end
+	end
 
 	for g, cells in pairs(groupCells) do
-		big[g] = cells >= minCells
+		big[g] = cells >= minCells and not narrow[g]
 		ok[g] = big[g]
 	end
 

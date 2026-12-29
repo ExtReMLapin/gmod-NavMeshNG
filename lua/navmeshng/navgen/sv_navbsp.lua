@@ -12,6 +12,7 @@
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
+--   NavMeshNG.NavBsp.PropBoxes(read, opt) / MapPropBoxes(opt)     the boxes of the static props with room for an area on top (seeds: NG.PropSeeds); ModelBox(model)
 --   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
 --   NavMeshNG.NavBsp.ModelBrushes(read, {models}) / MapBrushes({models})                     the solid brushes of brush entities, as planes (sv_navwalkway.lua)
 --   NavMeshNG.NavBsp.WorldBrushes(read, {mask}) / WorldTree(read) / DispGrid(bsp, face) / WithMap(fn, opt)     the brushes of the world and its tree as flat arrays, the vertices of a displacement, the loaded map's file (sv_navsolid.lua)
@@ -623,6 +624,76 @@ function NB.StaticProps(read, opt)
 	end
 
 	return list
+end
+
+-- the box of a model, in its own space (the header of the .mdl: the larger of its two boxes, and 1 u), as two corners {x, y, z}, or nil
+function NB.ModelBox(name)
+	local f = file.Open(name, "rb", "GAME")
+
+	if not f then return nil end
+
+	local h = f:Read(152)
+	f:Close()
+
+	if not h or #h < 152 or sub(h, 1, 4) ~= "IDST" then return nil end
+
+	local lo, hi = {}, {}
+
+	for k = 0, 2 do
+		lo[k + 1] = math.min(f32(h, 105 + k * 4), f32(h, 129 + k * 4)) - 1
+		hi[k + 1] = math.max(f32(h, 117 + k * 4), f32(h, 141 + k * 4)) + 1
+	end
+
+	return lo, hi
+end
+
+NB.PROP_ROOM = 16 * 13 * 13 -- u^2: the floor of the smallest group of areas that is kept (NG.Keep: 16 cells)
+
+-- The solid static props that may carry such a floor, as their boxes in the world {{x0, y0, z0, x1, y1, z1}, ...} and {props = read, boxes = given}, or nil and why. They are in no face of the map, so NB.FloorPoints
+-- does not know their tops (owner, 2026-12-29: a tower and rocks of gm_white_forest_valley with no area). What counts is the shadow of the prop's own box under the sky, not that of the box around it: a fence
+-- set at an angle has none. opt.box(model) -> two corners | nil (NB.ModelBox)
+function NB.PropBoxes(read, opt)
+	local yield, boxOf = opt and opt.yield, opt and opt.box or NB.ModelBox
+	local props, why = NB.StaticProps(read, {find = "", yield = yield})
+
+	if not props then return nil, why end
+
+	local boxes, models = {}, {}
+
+	for _, p in ipairs(props) do
+		if p.solid ~= 0 then
+			local m = models[p.model]
+
+			if not m then
+				local lo, hi = boxOf(p.model)
+				m = {lo = lo, hi = hi}
+				models[p.model] = m
+				if yield then yield() end
+			end
+
+			if m.lo then
+				local ang, s = Angle(p.pitch, p.yaw, p.roll), p.scale or 1
+				local axes = {ang:Forward(), -ang:Right(), ang:Up()}
+				local mid, half, size = Vector(p.x, p.y, p.z), {0, 0, 0}, {}
+
+				for k = 1, 3 do
+					size[k] = (m.hi[k] - m.lo[k]) * s
+					mid = mid + axes[k] * ((m.hi[k] + m.lo[k]) / 2 * s)
+					for i = 1, 3 do half[i] = half[i] + math.abs(axes[k][i]) * size[k] / 2 end
+				end
+
+				local shadow = size[1] * size[2] * math.abs(axes[3].z) + size[2] * size[3] * math.abs(axes[1].z) + size[1] * size[3] * math.abs(axes[2].z)
+
+				if shadow >= NB.PROP_ROOM then boxes[#boxes + 1] = {mid.x - half[1], mid.y - half[2], mid.z - half[3], mid.x + half[1], mid.y + half[2], mid.z + half[3]} end
+			end
+		end
+	end
+
+	return boxes, {props = #props, boxes = #boxes}
+end
+
+function NB.MapPropBoxes(opt)
+	return NB.WithMap(NB.PropBoxes, opt)
 end
 
 -- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)
