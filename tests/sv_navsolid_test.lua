@@ -294,6 +294,16 @@ return ({
 			end
 		},
 		{
+			name = "a body that brushes past the corner of a wall set at an angle (gm_concretecity): the engine leaves a face 1/32 u before it, and misses the wall; never called blocked",
+			func = function()
+				local S = NS.Load(bsp({GROUND, {-121.6, -9.15, 0, 68, 56, 60, planes = {{0.965964, 0.258675, 0, 76.1719}}}}))
+				local mid = 45.03125 + 1
+				expect(S.Move(76, 71, mid, 81.46, 58, mid, 13, 27)).to.equal(NS.ASK)
+				expect(S.Move(75.9, 71, mid, 81.36, 58, mid, 13, 27)).to.equal(NS.BLOCKED)
+				expect(S.Move(76.1, 71, mid, 81.56, 58, mid, 13, 27)).to.equal(NS.FREE)
+			end
+		},
+		{
 			name = "a line that starts in a brush and touches another one: the order of the engine decides, it is asked",
 			func = function()
 				local S = NS.Load(bsp({GROUND, {-64, -64, 176, 64, 64, 240}, {-200, -200, 160, 200, 200, 192}}))
