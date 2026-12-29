@@ -228,6 +228,17 @@ local function compare(P, Q)
 	return d
 end
 
+-- The passes of the map's start (slivers, repair: some 11 s after the load) work on whatever mesh is there: they gave back to the first generation of gm_lakeview the 1 035 links it had taken out.
+-- They know a generation started by NavPrep.Start, not this one: they are waited for. The props of the map come to rest meanwhile.
+local function passes()
+	local HD = NavMeshNG.Require("NavHiding")
+	for _, n in ipairs({"NavSliver", "NavRepair"}) do local m = NavMeshNG[n] if m and m.Running and m.Running() then return true end end
+	return HD and HD.Busy() or NP.Busy()
+end
+
+if CurTime() < 20 then job:sleep_game(20 - CurTime()) end
+job:wait(function() return not passes() end, 300)
+
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The mesh that was loaded, given back at the end (whatever happens in between)
 
@@ -251,10 +262,11 @@ local function giveBack()
 	navmesh.Load()
 	settle()
 
+	local function lost(d) return d.moved + d.shifted + d.onlyFirst + d.onlySecond end
 	local d = compare(before, readMesh())
 
 	-- the mesh in memory was not the file (made by a command, restored): from its copy, which keeps all but the ladders and the spots
-	if d.moved + d.shifted + d.onlyFirst + d.onlySecond + d.linksOnlyFirst + d.linksOnlySecond > 0 then
+	if lost(d) > 0 then
 		navmesh.Reset()
 		job:frames(2)
 		NP.ApplySnapshot(snap)
@@ -262,7 +274,8 @@ local function giveBack()
 		d = compare(before, readMesh())
 	end
 
-	out.givenBack = d.moved + d.shifted + d.onlyFirst + d.onlySecond + d.linksOnlyFirst + d.linksOnlySecond == 0
+	-- the links the passes of the map's start had cut or added are again those of the file: a load of the map runs them again
+	out.givenBack, out.givenBackLinks = lost(d) == 0, d.linksOnlyFirst + d.linksOnlySecond > 0 and {d.linksOnlyFirst, d.linksOnlySecond} or nil
 	if not out.givenBack then problem("the loaded mesh was not given back: reload the map") end
 end
 
