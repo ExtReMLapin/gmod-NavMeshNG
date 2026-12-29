@@ -349,6 +349,27 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a flat area whose middle lies on the foot of a slope too steep to be a floor (the canal bank of d1_canals_12, 1066 x 13 u under the open sky) is not NO_JUMP: the height is measured from the slope, not from inside it",
+			func = function()
+				local a = {x0 = 0, y0 = 0, x1 = 100, y1 = 13, zNW = 0, zNE = 0, zSE = 0, zSW = 0}
+
+				local function bank(ceiling, height)
+					local W = world(function() return height or 3 end, nil, ceiling and function() return ceiling end)
+					local real = W.headroom
+					W.floor = function() return nil end -- too steep
+					W.below = function(x, y, z) return height or 3, false end
+					W.headroom = function(x, y, z, up) return z < (height or 3) and 0 or real(x, y, z, up) end
+
+					return W
+				end
+
+				expect(bit.band(NG.AreaAttributes(bank(), a, {}), NG.ATTR.NO_JUMP)).to.equal(0)
+				expect(bit.band(NG.AreaAttributes(bank(83), a, {}), NG.ATTR.NO_JUMP)).to.equal(NG.ATTR.NO_JUMP)
+				-- nothing near under the area: its own height counts, not the one of a floor far below
+				expect(bit.band(NG.AreaAttributes(bank(80, -100), a, {}), NG.ATTR.NO_JUMP)).to.equal(NG.ATTR.NO_JUMP)
+			end
+		},
+		{
 			name = "AreaAttributes: a ceiling 80 u above the floor is NO_JUMP, one at 120 u is not; a.precise gives PRECISE",
 			func = function()
 				local a = {x0 = 0, y0 = 0, x1 = 52, y1 = 52, zNW = 0, zNE = 0, zSE = 0, zSW = 0}

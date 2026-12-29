@@ -739,7 +739,9 @@ function NP.TakeCarry(opts)
 	if not (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true) then return nil end
 
 	local ours = NP.MeshOrigin() == "generator"
-	local snap = NavMeshNG.NavHurt.Whole(NC.Take, navmesh.GetAllNavAreas(), ours) -- without the AVOID of the moving water and of the damage zones: not a person's
+	local old = navmesh.GetAllNavAreas()
+	-- a mesh of ours with no record here: its NO_JUMP and PRECISE are the marks of an older version of the generator, its faults too, not a person's
+	local snap = NavMeshNG.NavHurt.Whole(NC.Take, old, ours or NC.OnOurGrid(old)) -- without the AVOID of the moving water and of the damage zones: not a person's
 
 	if ours then snap.ladders = {} end
 

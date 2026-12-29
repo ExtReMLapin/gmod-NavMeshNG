@@ -281,6 +281,45 @@ return ({
 				expect(NP.TakeCarry({})).to.beNil()
 				expect(NP.TakeCarry({replace = true, carry = false})).to.beNil()
 			end
+		},
+		{
+			name = "BUG: a mesh our generator made, whose record is not here (its .nav was copied, or comes in an addon), is told by the grid of its corners: its own old NO_JUMP and PRECISE are not a person's (gm_lakeview: 23 false 'no jump')",
+			func = function()
+				local NP = NavMeshNG.NavPrep
+				setCvar("navmeshng_navgen_carry", 1)
+				stub(NP, "MeshSource", function() return "engine" end)
+				stub(NavMeshNG.NavSnap, "Verify", function() return {ours = false} end)
+				stub(NavMeshNG.NavBoot, "last", nil)
+
+				-- 40 areas of 4 cells, a corner every `cell` u from `from`; one in four was moved off the grid, as the strips of a narrow door are
+				local function marks(cell, from, moved)
+					local list = {}
+
+					for i = 1, 40 do
+						local x = from + i * 4 * cell + (moved and i % 4 == 0 and 3.2 or 0)
+						local a = oldArea(Vector(0, from + 50, 0), x, x + 4 * cell, 0, {})
+						local corner = a.GetCorner
+						function a.GetCorner(_, k) local p = corner(a, k) p.y = k < 2 and from or from + 4 * cell return p end
+						function a.GetAttributes() return 128 + 4 + 8 end
+						list[i] = a
+					end
+
+					stub(navmesh, "GetAllNavAreas", function() return list end)
+					stub(navmesh, "GetNavAreaCount", function() return #list end)
+					local snap = NP.TakeCarry({replace = true})
+					expect(#snap.areas).to.equal(40)
+
+					return snap.areas[1].marks
+				end
+
+				expect(marks(NP.FINE_CELL, -6.5 - 13 * 200)).to.equal(128)
+				expect(marks(NP.FINE_CELL, -6.5 - 13 * 200, true)).to.equal(128)
+				expect(marks(NP.COARSE_CELL, 13 + 26 * 70, true)).to.equal(128)
+				-- the grid of the engine, and one a person drew by hand
+				expect(marks(25, -2500)).to.equal(128 + 4 + 8)
+				expect(marks(25, 0, true)).to.equal(128 + 4 + 8)
+				expect(marks(17, 1001)).to.equal(128 + 4 + 8)
+			end
 		}
 	}
 })

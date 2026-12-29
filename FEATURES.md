@@ -41,6 +41,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | railings along a drop, whose bar is over the knee | no "cliff" mark: the whole body is pushed over the edge, and it must fall | `gm_late` |
 | round pipes | their top is a floor, although each of its faces is only 4 u wide | `d1_canals_05` |
 | rocks, boats, towers, planks made of props | their top is a floor | |
+| a bank too steep to walk on along a floor | no false "no jump" where the edge of the floor passes under its foot | `d1_canals_12` |
 | `func_nav_avoid`, `func_nav_prefer`, `func_nav_blocker` of the mapper | their marks are put back on the new mesh | |
 
 ## Around the mesh
@@ -48,6 +49,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | | |
 |---|---|
 | marks of the moment (locked door, flooded floor, danger) | never in a saved mesh |
+| a mesh that is replaced | the marks a person put on it are kept; the "no jump" and "precise" of an older mesh of ours are not, even when its `.nav` was copied from another server (`gm_lakeview`: 23 false marks) |
 | a map cleanup | the marks of the water, of the dangers and of the doors are right again |
 | the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
 | the flags of an area (`NAV_MESH_...`) | each one of the game: what it means, whether it is set here and when: [the table](DETAILS.md#the-flags-of-an-area) |

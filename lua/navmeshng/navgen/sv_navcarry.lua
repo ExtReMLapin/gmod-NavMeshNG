@@ -9,6 +9,7 @@
 -- A new area takes the place and the marks of the old area under its centre (inside its XY rectangle, height within NC.Z_TOL). Behind navmeshng_navgen_carry (default 1: it only acts when
 -- OUR mesh replaces a loaded one, so an engine mesh is never touched, and it gives back data the replacement destroyed).
 --   NC.Take(areas, ours) -> snap              the old mesh (ours: our generator made it), plain numbers, BEFORE navmesh.Reset (only areas with a place or a mark, and the ladders)
+--   NC.OnOurGrid(areas) -> true | false        the mesh is one of our generator by its corners, whatever the records say
 --   NC.Match(snap, x, y, z) -> rec | nil      pure: the old record under a point
 --   NC.GiveAreas(snap, areas) -> {places, marks}, added       SetPlace / AddAttributes on the new areas; added = {[area id] = the NC.SHARED marks it did not have} (NP.SaveCache leaves them out)
 --   NC.GiveLadders(snap, opt) -> {made, skipped, unjoined (made, with no area at one end)}    the ladders, after the areas exist and after the ladder pass (opt.have: the ladders it made; nil: read from the mesh, a walk over every area)
@@ -78,6 +79,24 @@ local function endAt(a, p)
 	local nw, ne, se, sw = a:GetCorner(0), a:GetCorner(1), a:GetCorner(2), a:GetCorner(3)
 
 	return Vector(math.Clamp(p.x, nw.x, se.x), math.Clamp(p.y, nw.y, se.y), math.Clamp(p.z, math.min(nw.z, ne.z, se.z, sw.z), math.max(nw.z, ne.z, se.z, sw.z)))
+end
+
+-- did our generator make this mesh, although no record says so (a .nav copied from another server, or shipped in an addon)? The corners tell: 70 to 90 % of ours are on whole or half cells (8 meshes measured),
+-- 9 % at most of those of the engine, on multiples of 25 (20 meshes). At most 1000 areas are looked at
+function NC.OnOurGrid(areas)
+	local half = NavMeshNG.NavPrep.FINE_CELL / 2 -- the coarse cell is twice the fine one: its halves are among these
+	local on, all = 0, 0
+
+	for i = 1, #areas, math.max(1, math.ceil(#areas / 1000)) do
+		for k = 0, 2, 2 do
+			local x, y = areas[i]:GetCorner(k):Unpack()
+			if math.abs(x / half - math.Round(x / half)) < 0.005 then on = on + 1 end
+			if math.abs(y / half - math.Round(y / half)) < 0.005 then on = on + 1 end
+			all = all + 2
+		end
+	end
+
+	return on > all / 2
 end
 
 function NC.Take(areas, ours)

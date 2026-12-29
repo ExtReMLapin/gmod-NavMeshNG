@@ -204,7 +204,8 @@ local function isNoJump(W, a)
 
 	for _, p in ipairs(pts) do
 		local z = surface(a, p[1], p[2])
-		z = W.floor(p[1], p[2], z) or z -- an area is flat, its floor is not always: measured from under the floor there is no room at all
+		-- an area is flat, its floor is not always: measured from under the floor there is no room at all. A slope too steep to be a floor (the foot of a bank) counts when it comes out over the area
+		z = W.floor(p[1], p[2], z) or math.max(z, W.below(p[1], p[2], z + 20) or z)
 
 		if W.headroom(p[1], p[2], z + 1, 200) >= NG.NOJUMP_HEADROOM then return false end
 	end
