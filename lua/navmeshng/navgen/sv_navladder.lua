@@ -12,6 +12,7 @@
 --   NL.Props(opt) -> {{pos, ang, lo, hi}, ...}      the models of ladders in the map (entities and static props), with the box of the model
 --   NL.FaceOf(a, b, props) -> nx, ny | nil           pure: the side a line is climbed from, by the models
 --   NL.TellLandings(opt) -> number        the landings of the ladders in memory, told to the soldier addon (a .nav does not keep them)
+--   NL.Placed() -> {CNavLadder...}        the nav ladders of the mesh in memory, each once
 --   NL.Make(list, opt) -> stats           the nav ladders, on the areas in memory: {made, same, unjoined, oneWay, ladders}; opt.have = ladders that are there already
 --   NL.Create(top, bottom, width, normal) -> CNavLadder    joined to nothing
 --   NL.Join(ladder, low, high)            joins it both ways to its two areas (either may be nil); drop: down only
@@ -926,11 +927,11 @@ function NL.Make(list, opt)
 end
 
 -- the nav ladders of the mesh in memory: the engine gives them by area only
-local function placed()
+function NL.Placed()
 	local seen, out = {}, {}
 
 	for _, a in ipairs(navmesh.GetAllNavAreas()) do
-		for _, l in ipairs(a:GetLadders()) do
+		for _, l in ipairs(a:GetLadders() or {}) do
 			if not seen[l:GetID()] then seen[l:GetID()], out[#out + 1] = true, l end
 		end
 	end
@@ -954,7 +955,7 @@ function NL.Refresh(opt)
 	if not list[1] then return st end
 
 	-- the nav ladder nearest to the line of each: whatever side it was put on, it was at most this far from it
-	local ladders, pairsOf = opt and opt.ladders or placed(), {}
+	local ladders, pairsOf = opt and opt.ladders or NL.Placed(), {}
 
 	for i, lad in ipairs(ladders) do
 		local r = recordOf(lad)
@@ -1013,7 +1014,7 @@ function NL.TellLandings(opt)
 
 	if not list[1] then return 0 end
 
-	for _, lad in ipairs(opt and opt.ladders or placed()) do
+	for _, lad in ipairs(opt and opt.ladders or NL.Placed()) do
 		local mine = recordOf(lad)
 
 		for _, l in ipairs(list) do

@@ -60,7 +60,7 @@ function V.BuildingColor(id) return colorOf("buildings", id) end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- What the server sends
 
-local pieces, expected
+local read = NavMeshNG.PieceReader()
 local sides = {} -- [opening] = {foot, head, normal, width}: where the ladders are and the side they are climbed from
 local drawing, answered = false, false
 
@@ -75,31 +75,16 @@ end
 function V.OnData(index, count, data)
 	if not drawing then return end
 
-	if count > 0 then
-		if index == 0 then
-			pieces, expected = {data}, count
-		elseif pieces and expected == count and index == #pieces then
-			pieces[#pieces + 1] = data
-		else
-			pieces = nil
+	local done, bytes = read(index, count, data)
 
-			return
-		end
+	if not done then return end
 
-		if #pieces < expected then return end
-	end
-
-	local bytes = count > 0 and util.Decompress(table.concat(pieces)) or nil
-	pieces, answered = nil, true
+	answered = true
 	timer.Remove(ID)
-	keep((NavMeshNG.RoomMap.Decode(bytes)))
+	keep((NavMeshNG.RoomMap.Decode(bytes and util.Decompress(bytes) or nil)))
 end
 
-net.Receive("navmeshng_rooms_data", function()
-	local index, count, length = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
-
-	V.OnData(index, count, length > 0 and net.ReadData(length) or "")
-end)
+NavMeshNG.ReceivePieces("navmeshng_rooms_data", V.OnData)
 
 -- they come after the rooms they belong to
 function V.OnLadders(list)
@@ -511,7 +496,7 @@ function V.Sync()
 
 	if on == drawing then return end
 
-	drawing, answered, pieces = on, false, nil
+	drawing, answered, read = on, false, NavMeshNG.PieceReader()
 
 	if on then
 		NavMeshNG.Fault.Hook("PostDrawTranslucentRenderables", ID, draw3d)

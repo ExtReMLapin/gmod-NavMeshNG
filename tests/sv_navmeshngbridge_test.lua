@@ -8,13 +8,12 @@
 local CVARS = {
 	ladders = "gsol_ladders",
 	ladders_slice_ms = "gsol_ladders_slice_ms",
-	navdata_light = "gsol_navdata_light",
 	navgen_hidespots = "gsol_navgen_hidespots",
 	navfallback_jumps = "gsol_navfallback_jumps"
 }
 
--- the modules of the soldier the bridge asks for (GSOL.<Name> = ... in the soldier addon; all eight exist there). Not NavProps: what a wall of the mesh is, this addon decides alone (sv_navobstacle_test.lua)
-local MODULES = {"Brain", "Ladder", "CoverGeo", "PlaceMemory", "NavObstacle", "NavBad", "NavVis", "NavFallback"}
+-- the modules of the soldier the bridge asks for (GSOL.<Name> = ... in the soldier addon; all six exist there). Not NavProps: what a wall of the mesh is, this addon decides alone (sv_navobstacle_test.lua)
+local MODULES = {"Brain", "Ladder", "CoverGeo", "PlaceMemory", "NavBad", "NavFallback"}
 
 local saved
 
@@ -56,27 +55,13 @@ local function fakeHost()
 
 		function m.BuildNavLadders() return true, 2 end
 
-		function m.FromEntity() end
-
-		function m.FindLanding() end
-
 		function m.KindOf() return "locked" end
-
-		function m.Start() end
-
-		function m.Done() return true end
-
-		function m.Count() return 4 end
 
 		function m.IsFixed() return true end
 
 		function m.Mark() end
 
 		function m.Unmark() end
-
-		function m.Classify() return "nohull" end
-
-		function m.HasLightData() return true end
 
 		return m
 	end
@@ -96,22 +81,15 @@ local function callAll(B)
 	B.CanBuildLadders()
 	B.LadderSliceMs()
 	B.BuildLadders()
-	B.LadderEnds()
-	B.LightEnabled()
 	B.GeometrySpotsWanted()
 	B.JumpEdgesWanted()
 	B.ResetHidingSpots()
 	B.AddHidingSpots({})
 	B.ForgetPlaces()
 	B.ObstacleKind({})
-	B.ObstacleStart()
-	B.ObstacleDone()
-	B.ObstacleCount()
 	B.PropFixed({})
 	B.MarkBad(1, "x")
 	B.UnmarkBad(1, "x")
-	B.ClassifyBad({})
-	B.HasLightData()
 	B.SetJumpEdges({}, 0)
 	B.Fallback()
 end
@@ -159,7 +137,7 @@ return ({
 				local unknown = {}
 
 				for name in pairs(asked) do
-					if not set({CVARS.ladders, CVARS.ladders_slice_ms, CVARS.navdata_light, CVARS.navgen_hidespots, CVARS.navfallback_jumps})[name] then unknown[#unknown + 1] = name end
+					if not set({CVARS.ladders, CVARS.ladders_slice_ms, CVARS.navgen_hidespots, CVARS.navfallback_jumps})[name] then unknown[#unknown + 1] = name end
 				end
 
 				table.sort(unknown)
@@ -167,7 +145,7 @@ return ({
 			end
 		},
 		{
-			name = "a host that owns the soldier's settings switches the bridge on: ladders, slice, light, geometry spots, jump links",
+			name = "a host that owns the soldier's settings switches the bridge on: ladders, slice, geometry spots, jump links",
 			func = function()
 				NavMeshNG.Host = fakeHost()
 
@@ -175,7 +153,6 @@ return ({
 
 				expect(B.CanBuildLadders()).to.beTrue()
 				expect(B.LadderSliceMs()).to.equal(250)
-				expect(B.LightEnabled()).to.beTrue()
 				expect(B.GeometrySpotsWanted()).to.beTrue()
 				expect(B.JumpEdgesWanted()).to.beTrue()
 
@@ -186,7 +163,7 @@ return ({
 			end
 		},
 		{
-			name = "the modules the bridge asks the host for are the eight of the soldier (Brain, Ladder, CoverGeo, PlaceMemory, NavObstacle, NavBad, NavVis, NavFallback)",
+			name = "the modules the bridge asks the host for are the six of the soldier (Brain, Ladder, CoverGeo, PlaceMemory, NavBad, NavFallback)",
 			func = function()
 				local host = fakeHost()
 				NavMeshNG.Host = host
@@ -221,16 +198,10 @@ return ({
 				expect(B.CanBuildLadders()).to.beFalse()
 				expect(B.LadderSliceMs()).to.equal(0)
 				expect(B.BuildLadders()).to.equal(nil)
-				expect(B.LadderEnds()).to.equal(nil)
 				expect(B.ObstacleKind({})).to.equal(nil)
-				expect(B.ObstacleDone()).to.beFalse()
-				expect(B.ObstacleCount()).to.equal(0)
 				expect(B.PropFixed({})).to.beFalse()
-				expect(B.ClassifyBad({})).to.equal(nil)
-				expect(B.LightEnabled()).to.beTrue()
 				expect(B.GeometrySpotsWanted()).to.beFalse()
 				expect(B.JumpEdgesWanted()).to.beFalse()
-				expect(B.HasLightData()).to.beFalse()
 				expect(B.SetJumpEdges({}, 0)).to.beFalse()
 				expect(B.AddHidingSpots({})).to.equal(0)
 				expect(B.Fallback().NavUnreadable()).to.beFalse()
@@ -242,7 +213,6 @@ return ({
 				-- the calls that do something on the soldier's side do nothing, and do not fail
 				B.ResetHidingSpots()
 				B.ForgetPlaces()
-				B.ObstacleStart()
 				B.MarkBad(1, "x")
 				B.UnmarkBad(1, "x")
 				B.Journal("kind", {})

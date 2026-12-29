@@ -8,7 +8,7 @@
 --   NavMeshNG.MapReady.Add(id, fn)           the map-start work, with a timer fallback when another addon's InitPostEntity hook stops the chain
 --   NavMeshNG.Include(path) / Read / exists / Require(name)   loading of the files of this addon (the Lua path, or a folder mounted with lua_mount that carries lua/)
 -- NavMeshNG.Bridge bridge.lua: the ONE place that talks to the soldier addon, when there is one
--- The paced net messages (netpaced.lua), the list of commands (sh_commands.lua) and the list of the files (files.lua) are the other files of this folder. The only menu is the panel of cl_navmenu.lua.
+-- The paced net messages (netpaced.lua) and the list of the files (files.lua) are the other files of this folder. The only menu is the panel of cl_navmenu.lua.
 -- The names of the convars (navmeshng_navgen_*, navmeshng_navprep_*...), of the net messages and of the commands did NOT change: the owner's saved settings and binds keep working.
 -- Research read: (NAVSPLIT1 analysis)
 
@@ -389,6 +389,62 @@ function C.Console(ply, text, prefix)
 
 	for _, piece in ipairs(C.Split(text, budget(prefix))) do
 		ply:PrintMessage(HUD_PRINTCONSOLE, (prefix or "") .. piece .. "\n")
+	end
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------------------------
+-- A file sent in net messages (the in/out map, the rooms): each is its number from 0, how many there are, its length and its bytes
+--   NavMeshNG.SendPieces(name, bytes, size, ply)   size bytes a message at most; nil bytes = "there is none" (a count of 0); nil ply = everyone
+--   NavMeshNG.ReceivePieces(name, fn)              client: fn(index, count, data) at each message
+--   NavMeshNG.PieceReader() -> read(index, count, data) -> false while some are missing (or one was lost), else true and the bytes (nil: there is none)
+
+function G.SendPieces(name, bytes, size, ply)
+	local count = bytes and math.ceil(#bytes / size) or 0
+
+	for i = 1, math.max(1, count) do
+		local piece = bytes and string.sub(bytes, (i - 1) * size + 1, i * size) or ""
+		net.Start(name)
+		net.WriteUInt(i - 1, 16)
+		net.WriteUInt(count, 16)
+		net.WriteUInt(#piece, 16)
+		net.WriteData(piece, #piece)
+
+		if ply then net.Send(ply) else net.Broadcast() end
+	end
+end
+
+function G.ReceivePieces(name, fn)
+	net.Receive(name, function()
+		local index, count, length = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
+
+		fn(index, count, length > 0 and net.ReadData(length) or "")
+	end)
+end
+
+function G.PieceReader()
+	local pieces, expected
+
+	return function(index, count, data)
+		if count == 0 then
+			pieces = nil
+
+			return true
+		end
+
+		if index == 0 then
+			pieces, expected = {data}, count
+		elseif pieces and expected == count and index == #pieces then
+			pieces[#pieces + 1] = data
+		else
+			pieces = nil
+		end
+
+		if not pieces or #pieces < expected then return false end
+
+		local bytes = table.concat(pieces)
+		pieces = nil
+
+		return true, bytes
 	end
 end
 

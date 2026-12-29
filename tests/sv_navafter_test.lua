@@ -79,6 +79,14 @@ return ({
 				NavMeshNG.ZonesServer.Progress(z, 1, 1, true)
 				expect(z.bar).to.exist()
 				expect(sent[#sent].state).to.equal(1)
+
+				-- a failure has its own line, with the bar of the generation up too
+				NA.Begin(job())
+				local n = #sent
+				NavMeshNG.RoomsServer.Progress(r, 0, 100, true, false)
+				expect(r.bar).to.exist()
+				expect(#sent).to.equal(n + 1)
+				expect(sent[#sent].state ~= 1).to.beTrue()
 			end
 		},
 		{
@@ -97,16 +105,21 @@ return ({
 			func = function()
 				expect(NA).to.exist()
 				local NW, NB, ZS, RS = NavMeshNG.NavWave, NavMeshNG.NavBoot, NavMeshNG.ZonesServer, NavMeshNG.RoomsServer
-				local keep = {NB.Working, ZS.Busy, RS.Busy, NW.SendPct, NavMeshNG.ReadyInfo, NW.Working}
-				local b, z, r, w, any = true, true, true, 0.25, true
+				local keep = {NB.Working, ZS.Busy, RS.Busy, NW.SendPct, NavMeshNG.ReadyInfo, NP.Busy}
+				local b, z, r, w, rest = true, true, true, 0.25, true
 				NB.Working, ZS.Busy, RS.Busy = function() return b end, function() return z end, function() return r end
-				NW.SendPct, NavMeshNG.ReadyInfo, NW.Working = function() return w end, function() return {} end, function() return any end
+				NW.SendPct, NavMeshNG.ReadyInfo, NP.Busy = function() return w end, function() return {} end, function() return rest end
 
 				local ok, err = pcall(function()
 					local step = real.Step
+					NA.Step = step -- NW.Working asks it
 					expect((step())).to.equal("saving") b = false
 					expect((step())).to.equal("zones") z = false
-					expect((step())).to.equal("rooms") r, any = false, false
+					expect((step())).to.equal("rooms") r = false
+					expect((step())).to.equal("saving") -- the cover points, the blocked marks
+					expect(NW.Working()).to.beTrue()
+					rest = false
+					expect(NW.Working()).to.beFalse()
 					local phase, done = step()
 					expect(phase).to.equal("sending")
 					expect(done).to.equal(0.25)
@@ -114,7 +127,7 @@ return ({
 					expect((step())).to.beNil()
 				end)
 
-				NB.Working, ZS.Busy, RS.Busy, NW.SendPct, NavMeshNG.ReadyInfo, NW.Working = unpack(keep, 1, 6)
+				NB.Working, ZS.Busy, RS.Busy, NW.SendPct, NavMeshNG.ReadyInfo, NP.Busy = unpack(keep, 1, 6)
 				assert(ok, err)
 			end
 		},

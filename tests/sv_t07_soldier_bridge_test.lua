@@ -88,8 +88,8 @@ return ({
 			name = "every soldier module the bridge asks for has the functions the bridge calls (a missing one is a silent no-op)",
 			func = function()
 				local wants = {
-					Brain = {"ResetHidingSpots"}, CoverGeo = {"Reset", "AddToArea"}, PlaceMemory = {"Reset"}, Ladder = {"BuildNavLadders", "FromEntity", "FindLanding"},
-					NavObstacle = {"Start", "Done", "Count"}, NavBad = {"Mark", "Unmark", "Classify"}, NavVis = {"HasLightData"},
+					Brain = {"ResetHidingSpots"}, CoverGeo = {"Reset", "AddToArea"}, PlaceMemory = {"Reset"}, Ladder = {"BuildNavLadders"},
+					NavBad = {"Mark", "Unmark"},
 					NavFallback = {"PieceSizes", "NavUnreadable", "RetryRead"}
 				}
 				local missing = {}

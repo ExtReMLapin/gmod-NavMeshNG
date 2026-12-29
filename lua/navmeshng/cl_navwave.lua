@@ -199,18 +199,12 @@ net.Receive("navmeshng_navwave", function()
 		if not S then return end -- no begin (or the effect is off here): ignored
 
 		for _ = 1, net.ReadUInt(10) do
-			local n = S.n + 1
-			local x0, y0, x1, y1 = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
-			local zNW, zNE, zSE, zSW = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
+			local n = Sel.ReadArea(S)
 			local q = net.ReadUInt(9) -- the path length from the player, in buckets; 511 = no path
-			S.n = n
 
 			if q < 511 then S.dist[n] = q * M.BUCKET end
 
-			S.x0[n], S.y0[n], S.x1[n], S.y1[n] = x0, y0, x1, y1
-			S.zNW[n], S.zNE[n], S.zSE[n], S.zSW[n] = zNW, zNE, zSE, zSW
-			S.cx[n], S.cy[n], S.cz[n] = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (zNW + zNE + zSE + zSW) * 0.25
-			S.rad[n] = math.sqrt((x1 - x0) ^ 2 + (y1 - y0) ^ 2) * 0.5
+			S.rad[n] = math.sqrt((S.x1[n] - S.x0[n]) ^ 2 + (S.y1[n] - S.y0[n]) ^ 2) * 0.5
 		end
 	elseif kind == K_END then
 		if not S then return end

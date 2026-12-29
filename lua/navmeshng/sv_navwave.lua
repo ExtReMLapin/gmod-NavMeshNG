@@ -93,25 +93,9 @@ local function sendTo(ply, snap, plan, cut, dist)
 	local name = timerName(ply)
 
 	timer.Remove(name) -- a new send restarts the old one
-	sending[name] = true
 
-	local step = 0
-	local steps = #plan
-
-	local delay, reps, due = NS.Pace(ply, steps)
-
-	NavMeshNG.SafeTimer(name, delay, reps, function()
-		if not IsValid(ply) then
-			timer.Remove(name)
-			sending[name] = nil
-
-			return
-		end
-
-		if not due() then return end
-
-		step = step + 1
-		share[name] = step / steps
+	NS.Paced(ply, name, #plan, sending, function(step)
+		share[name] = step / #plan
 		local b = plan[step]
 
 		net.Start("navmeshng_navwave")
@@ -133,11 +117,6 @@ local function sendTo(ply, snap, plan, cut, dist)
 		end
 
 		NW.Transmit(ply)
-
-		if step >= steps then
-			sending[name] = nil
-			timer.Remove(name)
-		end
 	end)
 end
 
@@ -362,18 +341,11 @@ function NW.Start(targets)
 	return true, n
 end
 
--- Is there still work on the fresh mesh? A new part that is computed after a generation (sv_navparts.lua) is added here.
+-- is there still work on the fresh mesh? (NavAfter.Step lists it; the send of the mesh is no work on it)
 function NW.Working()
-	local hiding, blocked = NavMeshNG.Require("NavHiding"), NavMeshNG.Require("NavBlocked")
+	local phase = NavMeshNG.NavAfter.Step()
 
-	return NavMeshNG.NavPrep ~= nil and NavMeshNG.NavPrep.Busy()
-		or NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.Working() -- the save
-		or NavMeshNG.ReadyInfo() == nil
-		or NavMeshNG.ZonesServer ~= nil and NavMeshNG.ZonesServer.Busy()
-		or NavMeshNG.RoomsServer ~= nil and NavMeshNG.RoomsServer.Busy()
-		or hiding ~= nil and hiding.Busy()
-		or blocked ~= nil and blocked.Busy()
-		or false
+	return phase ~= nil and phase ~= "sending"
 end
 
 -- the end of a generation (sv_navprep.lua): the wave is played once nothing works any more -> 1 when it will come, 0 with the switch at 0

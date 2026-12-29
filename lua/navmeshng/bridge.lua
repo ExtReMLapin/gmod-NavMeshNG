@@ -17,18 +17,14 @@
 --   B.ForgetPlaces()                       the soldier's memory of places (a link was added or removed)
 --   B.CanBuildLadders() -> bool            the soldier has a ladder pass and its setting asks for it (the end of a build tests this first)
 --   B.BuildLadders() -> ok, n | nil        the ladder links of the loaded map, when the soldier's setting asks for them
---   B.LadderEnds() -> Ladder | nil         the soldier's ladder reader (FromEntity, FindLanding)
 --   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
 --   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
---   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier (it prices the links on HIS paths: nothing in this addon asks for it)
 --   B.PropFixed(ent) -> bool               a solid prop the map made and nobody moves: the same rule
 --   B.PropFloor(ent) -> bool               such a prop that is walked on: a prop_dynamic nothing can move, take away or break, or a plank
---   B.MarkBad(id, why) / B.UnmarkBad(id, why) / B.ClassifyBad(area) -> "nohull" | ...    the soldier's set of bad areas
+--   B.MarkBad(id, why) / B.UnmarkBad(id, why)    the soldier's set of bad areas
 --   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead()): the soldier's, or an empty one
 --   B.SetJumpEdges(edges, n) -> bool       the climb links the soldier's follower jumps at
---   B.LightEnabled() -> bool               the soldier's switch for the stored light (on without a soldier)
 --   B.GeometrySpotsWanted() / B.JumpEdgesWanted() -> bool   the soldier's switches for the hiding spots by geometry and the jump links (off without a soldier)
---   B.HasLightData() -> bool               the soldier's own light data (a mesh made by the engine)
 --   B.SoldierCvar(name) -> value | nil
 --   B.SoldierDirs() -> {{dir, kind}}       the data/ folders of the soldier addon that the cleanup command may list ("cache" | "file", like NM.OUR_DIRS): none without a soldier; Host.Dirs() when the host gives one
 -- Research read: (NAVSPLIT1 analysis)
@@ -166,14 +162,6 @@ function B.BuildLadders()
 	return pcall(module("Ladder").BuildNavLadders, ms > 0 and {sliceMs = ms} or nil)
 end
 
-function B.LadderEnds()
-	local ladder = module("Ladder")
-
-	if ladder and ladder.FromEntity and ladder.FindLanding then return ladder end
-
-	return nil
-end
-
 -- somebody reads them
 function B.WantsLandings()
 	local ladder = module("Ladder")
@@ -190,24 +178,6 @@ end
 -- the walls of the mesh: this addon's own rule (navgen/sv_navobstacle.lua), whoever is there
 function B.ObstacleKind(ent)
 	return NavMeshNG.Require("NavObstacle").KindOf(ent)
-end
-
-function B.ObstacleStart()
-	local o = module("NavObstacle")
-
-	if o and o.Start then o.Start() end
-end
-
-function B.ObstacleDone()
-	local o = module("NavObstacle")
-
-	return o ~= nil and o.Done ~= nil and o.Done() == true
-end
-
-function B.ObstacleCount()
-	local o = module("NavObstacle")
-
-	return o and o.Count and o.Count() or 0
 end
 
 function B.PropFixed(ent)
@@ -230,19 +200,6 @@ function B.UnmarkBad(id, why)
 	if b and b.Unmark then b.Unmark(id, why) end
 end
 
-function B.ClassifyBad(area)
-	local b = module("NavBad")
-
-	return b and b.Classify and b.Classify(area) or nil
-end
-
--- the soldier's switch "use the stored light where the mesh has none" (its setting, on by default; no soldier: on)
-function B.LightEnabled()
-	local v = B.SoldierCvar("gsol_navdata_light")
-
-	return v == nil or v == 1
-end
-
 -- the soldier's switches that shape what the generator adds for HIM (his settings; without a soldier: off)
 function B.GeometrySpotsWanted()
 	return B.SoldierCvar("gsol_navgen_hidespots") == 1
@@ -250,12 +207,6 @@ end
 
 function B.JumpEdgesWanted()
 	return B.SoldierCvar("gsol_navfallback_jumps") == 1
-end
-
-function B.HasLightData()
-	local v = module("NavVis")
-
-	return v ~= nil and v.HasLightData ~= nil and v.HasLightData() == true
 end
 
 function B.SetJumpEdges(edges, n)

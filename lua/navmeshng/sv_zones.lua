@@ -188,18 +188,7 @@ end
 
 -- the file in pieces; nil bytes = "there is no map any more"
 function S.Send(target, bytes)
-	local count = bytes and math.ceil(#bytes / S.CHUNK) or 0
-
-	for i = 1, math.max(1, count) do
-		local piece = bytes and string.sub(bytes, (i - 1) * S.CHUNK + 1, i * S.CHUNK) or ""
-		net.Start("navmeshng_zones_data")
-		net.WriteUInt(i - 1, 16)
-		net.WriteUInt(count, 16)
-		net.WriteUInt(#piece, 16)
-		net.WriteData(piece, #piece)
-
-		if target then net.Send(target) else net.Broadcast() end
-	end
+	NavMeshNG.SendPieces("navmeshng_zones_data", bytes, S.CHUNK, target)
 end
 
 local asked = setmetatable({}, {__mode = "k"})
@@ -219,21 +208,7 @@ local job
 
 -- the bar at the top of the screen, the generator's
 function S.Progress(j, done, total, finished)
-	local NP = NavMeshNG.NavPrep
-
-	if not (NP and NP.SendProgress) or NavMeshNG.NavAfter and NavMeshNG.NavAfter.Progress("zones", done, total) then return end
-
-	if not j.bar then
-		j.bar = {progress = NavMeshNG.NavProgress.New({zones = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}
-	end
-
-	if finished then
-		j.bar.progress:Finish(true)
-		NP.SendProgress(j.bar, true)
-	else
-		j.bar.progress:Update("zones", done, total, SysTime())
-		NP.SendProgress(j.bar)
-	end
+	NavMeshNG.NavAfter.Bar(j, "zones", done, total, finished, true)
 end
 
 local function publish(bytes, map, source)

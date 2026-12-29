@@ -67,31 +67,10 @@ end
 
 -- the file, packed and in pieces; nil bytes = "there are no rooms"
 function S.Send(ply, bytes)
-	local data = bytes and util.Compress(bytes)
-	local count = data and math.ceil(#data / S.CHUNK) or 0
-
-	for i = 1, math.max(1, count) do
-		local piece = data and string.sub(data, (i - 1) * S.CHUNK + 1, i * S.CHUNK) or ""
-		net.Start("navmeshng_rooms_data")
-		net.WriteUInt(i - 1, 16)
-		net.WriteUInt(count, 16)
-		net.WriteUInt(#piece, 16)
-		net.WriteData(piece, #piece)
-		net.Send(ply)
-	end
+	NavMeshNG.SendPieces("navmeshng_rooms_data", bytes and util.Compress(bytes), S.CHUNK, ply)
 end
 
-S.NavLadders = function()
-	local seen, out = {}, {}
-
-	for _, area in ipairs(navmesh.GetAllNavAreas()) do
-		for _, l in ipairs(area:GetLadders()) do
-			if not seen[l:GetID()] then seen[l:GetID()], out[#out + 1] = true, l end
-		end
-	end
-
-	return out
-end
+S.NavLadders = function() return NavMeshNG.Require("NavLadder").Placed() end
 
 -- The rooms know the line the climber follows, not the side the ladder is on: the nav ladder of the mesh knows it. Only the drawing needs it, so it is not in the file.
 -- -> {{id (of the opening), foot, head, normal (to the climber), width}, ...}, without the ladders the mesh has not
@@ -397,21 +376,7 @@ end
 
 -- the bar at the top of the screen, the generator's
 function S.Progress(j, done, total, finished, ok)
-	local NP = NavMeshNG.NavPrep
-
-	if not (NP and NP.SendProgress) or ok ~= false and NavMeshNG.NavAfter and NavMeshNG.NavAfter.Progress("rooms", done, total) then return end
-
-	if not j.bar then
-		j.bar = {progress = NavMeshNG.NavProgress.New({rooms = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}
-	end
-
-	if finished then
-		j.bar.progress:Finish(ok)
-		NP.SendProgress(j.bar, true)
-	else
-		j.bar.progress:Update("rooms", done, total, SysTime())
-		NP.SendProgress(j.bar)
-	end
+	NavMeshNG.NavAfter.Bar(j, "rooms", done, total, finished, ok)
 end
 
 local function pathOf(level)
@@ -694,9 +659,3 @@ concommand.Add("navmeshng_rooms_rebuild", function(ply)
 
 	if IsValid(ply) then ply:ChatPrint(text) else MsgN(text) end
 end, nil, "Works out the rooms, the openings and the buildings of the level again (superadmin or console)")
-
-if NavMeshNG.Commands then
-	NavMeshNG.Commands.Add({name = "navmeshng_rooms_rebuild", group = "navigation", exec = "server", danger = "none", title = "Make the rooms again",
-		desc = "Works out again the rooms, the openings and the buildings of the level, writes data/navmeshng_rooms and sends them to the super admins who draw them.",
-		sees = "A bar at the top of the screen, for a minute at most; the drawings (navmeshng_rooms_show 1) then show the new rooms."})
-end

@@ -23,7 +23,7 @@ local edges = CreateClientConVar("navmeshng_zones_show_edges", "1", true, false,
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The file
 
-local pieces, expected
+local read = NavMeshNG.PieceReader()
 local bounds -- one {mins, maxs, state} a box, made at the first drawing
 
 local function drop()
@@ -31,27 +31,11 @@ local function drop()
 end
 
 function V.OnData(index, count, data)
-	if count == 0 then
-		pieces = nil
-		drop()
+	local done, bytes = read(index, count, data)
 
-		return
-	end
+	if not done then return end
 
-	if index == 0 then
-		pieces, expected = {data}, count
-	elseif pieces and expected == count and index == #pieces then
-		pieces[#pieces + 1] = data
-	else
-		pieces = nil
-
-		return
-	end
-
-	if #pieces < expected then return end
-
-	local map = NavMeshNG.ZoneMap.Decode(table.concat(pieces))
-	pieces = nil
+	local map = bytes and NavMeshNG.ZoneMap.Decode(bytes)
 	drop()
 
 	if map then
@@ -63,11 +47,7 @@ function V.OnData(index, count, data)
 	end
 end
 
-net.Receive("navmeshng_zones_data", function()
-	local index, count, length = net.ReadUInt(16), net.ReadUInt(16), net.ReadUInt(16)
-
-	V.OnData(index, count, length > 0 and net.ReadData(length) or "")
-end)
+NavMeshNG.ReceivePieces("navmeshng_zones_data", V.OnData)
 
 -- asked until the map is there, ten times at most: the first ones may leave before the server knows this client
 timer.Create(HOOK, 3, 10, function()
