@@ -341,9 +341,11 @@ function NW.Start(targets)
 	return true, n
 end
 
--- is there still work on the fresh mesh? (the list: NavAfter.Working)
+-- is there still work on the fresh mesh? (NavAfter.Step lists it; the send of the mesh is no work on it)
 function NW.Working()
-	return NavMeshNG.NavAfter.Working() ~= nil
+	local phase = NavMeshNG.NavAfter.Step()
+
+	return phase ~= nil and phase ~= "sending"
 end
 
 -- the end of a generation (sv_navprep.lua): the wave is played once nothing works any more -> 1 when it will come, 0 with the switch at 0

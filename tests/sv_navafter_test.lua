@@ -112,6 +112,7 @@ return ({
 
 				local ok, err = pcall(function()
 					local step = real.Step
+					NA.Step = step -- NW.Working asks it
 					expect((step())).to.equal("saving") b = false
 					expect((step())).to.equal("zones") z = false
 					expect((step())).to.equal("rooms") r = false
