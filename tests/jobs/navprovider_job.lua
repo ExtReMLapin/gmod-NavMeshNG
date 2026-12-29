@@ -4,6 +4,8 @@
 -- "trace" against "trace" is the noise floor: what differs there is no fault of a provider.
 -- args:
 --   runs      {"trace", "map"} by default; {"trace", "trace"} the noise floor, {"map", "trace"} the other order, {"map"} one alone; the first is the reference
+--             "mirror" = the engine's traces with the error of the map's heights the other way round: where the map gives a floor 0.0001 u higher (single precision against double), 0.0001 u lower. What it changes
+--             in the mesh is what an error of that size changes, whoever makes it: the map provider is not at fault when it does no worse
 --   check     true: one generation on the engine's answers where both providers are asked EVERY question; the disagreements are counted by function and by what the engine met (brush, displacement, prop, entity, void)
 --   selftest  true: no generation; the comparison is given altered copies of the loaded mesh and must see each change (a judge that sees nothing proves nothing)
 --   list      differences listed with their coordinates (40), keep = examples per kind of disagreement (5), slice = seconds of work per frame (0.1), entities / headroom = as NP.Generate
@@ -36,11 +38,10 @@ local function readMesh()
 
 		local spots = {}
 
-		for f = 0, 3 do for _, p in ipairs(a:GetHidingSpots(2 ^ f) or {}) do spots[#spots + 1] = 2 ^ f .. ": " .. vec(p) end end
+		for f = 0, 3 do for _, p in ipairs(a:GetHidingSpots(2 ^ f) or {}) do spots[#spots + 1] = {2 ^ f, p.x, p.y, p.z} end end
 
-		table.sort(spots)
 		M.spots = M.spots + #spots
-		M.areas[i] = {c = c, attr = a:GetAttributes(), blocked = a:IsBlocked(), place = a:GetPlace() or "", spots = table.concat(spots, ", "), to = {}}
+		M.areas[i] = {c = c, attr = a:GetAttributes(), blocked = a:IsBlocked(), place = a:GetPlace() or "", spots = spots, to = {}}
 		at[a:GetID()] = i
 		if i % 200 == 0 then job:step() end
 	end
@@ -75,6 +76,32 @@ local function name(a)
 	local c = a.c
 
 	return string.format("(%.1f %.1f) (%.1f %.1f) z %.2f %.2f %.2f %.2f", c[1], c[2], c[7], c[8], c[3], c[6], c[9], c[12])
+end
+
+local function spotText(list)
+	local t = {}
+	for i, s in ipairs(list) do t[i] = string.format("%d: %.2f %.2f %.2f", s[1], s[2], s[3], s[4]) end
+	return table.concat(t, ", ")
+end
+
+-- the same hiding spots, in any order
+local function sameSpots(a, b)
+	if #a ~= #b then return false end
+
+	local used = {}
+
+	for _, s in ipairs(a) do
+		local found
+
+		for j, t in ipairs(b) do
+			if not used[j] and s[1] == t[1] and math.abs(s[2] - t[2]) <= NEAR and math.abs(s[3] - t[3]) <= NEAR and math.abs(s[4] - t[4]) <= NEAR then found = j break end
+		end
+
+		if not found then return false end
+		used[found] = true
+	end
+
+	return true
 end
 
 -- P, Q = two meshes of readMesh, P the reference. Returns the counts of what differs and the first LIST differences in words.
@@ -176,7 +203,7 @@ local function compare(P, Q)
 			if a.attr ~= b.attr then d.attributes = d.attributes + 1 say("attributes %d, %d of %s", a.attr, b.attr, name(a)) end
 			if a.blocked ~= b.blocked then d.blocked = d.blocked + 1 say("blocked %s, %s: %s", tostring(a.blocked), tostring(b.blocked), name(a)) end
 			if a.place ~= b.place then d.places = d.places + 1 say("place %s, %s of %s", a.place, b.place, name(a)) end
-			if a.spots ~= b.spots then d.spotAreas = d.spotAreas + 1 say("hiding spots [%s], [%s] of %s", a.spots, b.spots, name(a)) end
+			if not sameSpots(a.spots, b.spots) then d.spotAreas = d.spotAreas + 1 say("hiding spots [%s], [%s] of %s", spotText(a.spots), spotText(b.spots), name(a)) end
 		end
 
 		if i % 500 == 0 then job:step() end
@@ -296,7 +323,7 @@ local function selftest()
 		{"attributes", function(M) M.areas[2].attr = M.areas[2].attr + 1 end},
 		{"blocked", function(M) M.areas[2].blocked = not M.areas[2].blocked end},
 		{"places", function(M) M.areas[2].place = "elsewhere" end},
-		{"spotAreas", function(M) M.areas[2].spots = "1: 0 0 0" end},
+		{"spotAreas", function(M) M.areas[2].spots = {{1, 0, 0, 0}} end},
 		{"linksOnlyFirst", function(M) for _, a in ipairs(M.areas) do if #a.to > 0 then table.remove(a.to) return end end end},
 		{"linksOnlySecond", function(M) for _, a in ipairs(M.areas) do if #a.to > 0 then local t = a.to[1] table.insert(a.to, {t[1], (t[2] + 1) % 4}) return end end end},
 		{"laddersOnlySecond", function(M) M.ladders[#M.ladders + 1] = {text = "made up", ends = {1, 2, 0, 0, 0}} end},
@@ -444,6 +471,20 @@ local function generate(provider, K)
 			o = table.Copy(opt)
 			o.provider = "trace"
 			W = checking(world(o), M, opt, K)
+		elseif provider == "mirror" then
+			local o = table.Copy(opt)
+			o.provider = "map"
+			local M = world(o)
+			if M.provider ~= "map" then problem("mirror: no map provider: %s", tostring(M.providerWhy)) end
+			W = world(opt)
+			local f, g = W.floor, M.floor
+
+			W.floor = function(x, y, z)
+				local a = f(x, y, z)
+				local b = a and g(x, y, z)
+
+				return b and math.abs(a - b) <= NEAR and 2 * a - b or a
+			end
 		else
 			W = world(opt)
 		end
@@ -452,7 +493,7 @@ local function generate(provider, K)
 	end
 
 	local phase, last, since, sliceEnd, mem = {}, "start", SysTime(), 0, 0
-	local opts = {provider = provider, replace = true, cell = NP.FINE_CELL, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, entities = A.entities, headroom = A.headroom, say = function() end}
+	local opts = {provider = provider == "mirror" and "trace" or provider, replace = true, cell = NP.FINE_CELL, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, entities = A.entities, headroom = A.headroom, say = function() end}
 
 	opts.tick = function(_, _, ph)
 		local now = SysTime()
@@ -488,7 +529,7 @@ local function generate(provider, K)
 	if not res then r.refused = tostring(why) problem("%s: no mesh: %s", provider, r.refused) return r end
 
 	r.used, r.why, r.cells, r.engineTraces = res.provider, W and W.providerWhy, res.cells, W and W.traces
-	if res.provider ~= provider and not K then problem("asked for %s, the mesh was made with %s (%s)", provider, tostring(res.provider), tostring(r.why)) end
+	if res.provider ~= opts.provider and not K then problem("asked for %s, the mesh was made with %s (%s)", provider, tostring(res.provider), tostring(r.why)) end
 
 	local M = r.mapWorld or W
 	r.mapWorld = nil
