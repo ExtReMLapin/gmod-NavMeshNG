@@ -37,21 +37,21 @@ local function packed(s)
 	return "LZMA" .. i32(#s) .. i32(#c - 13) .. c:sub(1, 5) .. c:sub(14)
 end
 
--- brushes: {x0, y0, z0, x1, y1, z1, contents = , planes = more planes {nx, ny, nz, d, bevel}}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
+-- brushes: {x0, y0, z0, x1, y1, z1, contents = , sky = its top is sky, planes = more planes {nx, ny, nz, d, bevel}}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
 -- void: what is over z = 512 is out of the map
 local function bsp(brushes, opt)
 	opt = opt or {}
 	local planes, sides, list, leafBrushes, np = {}, {}, {}, {}, 0
 
-	local function plane(a, b, c, d, bevel)
+	local function plane(a, b, c, d, bevel, texture)
 		planes[#planes + 1] = f32(a) .. f32(b) .. f32(c) .. f32(d) .. i32(0)
-		sides[#sides + 1] = u16(np) .. u16(0) .. u16(-1) .. u16(bevel and 1 or 0)
+		sides[#sides + 1] = u16(np) .. u16(texture or 0) .. u16(-1) .. u16(bevel and 1 or 0)
 		np = np + 1
 	end
 
 	for i, b in ipairs(brushes) do
 		local first = np
-		plane(1, 0, 0, b[4]) plane(-1, 0, 0, -b[1]) plane(0, 1, 0, b[5]) plane(0, -1, 0, -b[2]) plane(0, 0, 1, b[6], b.planes ~= nil) plane(0, 0, -1, -b[3])
+		plane(1, 0, 0, b[4]) plane(-1, 0, 0, -b[1]) plane(0, 1, 0, b[5]) plane(0, -1, 0, -b[2]) plane(0, 0, 1, b[6], b.planes ~= nil, b.sky and 1 or 0) plane(0, 0, -1, -b[3])
 
 		for _, p in ipairs(b.planes or {}) do plane(p[1], p[2], p[3], p[4], p[5]) end
 
@@ -59,7 +59,7 @@ local function bsp(brushes, opt)
 		leafBrushes[i] = u16(i - 1)
 	end
 
-	local lumps = {[14] = string.rep("\0", 36) .. i32(opt.void and 0 or -1) .. i32(0) .. i32(opt.disp and 1 or 0), [17] = table.concat(leafBrushes), [18] = table.concat(list), [19] = table.concat(sides),
+	local lumps = {[6] = string.rep("\0", 144 - 8) .. i32(4) .. i32(0), [14] = string.rep("\0", 36) .. i32(opt.void and 0 or -1) .. i32(0) .. i32(opt.disp and 1 or 0), [17] = table.concat(leafBrushes), [18] = table.concat(list), [19] = table.concat(sides),
 		[10] = i32(0) .. string.rep("\0", 20) .. u16(0) .. u16(#brushes) .. string.rep("\0", 4)}
 
 	if opt.void then
@@ -294,12 +294,47 @@ return ({
 			end
 		},
 		{
+			name = "a line that starts in a brush and touches another one: the order of the engine decides, it is asked",
+			func = function()
+				local S = NS.Load(bsp({GROUND, {-64, -64, 176, 64, 64, 240}, {-200, -200, 160, 200, 200, 192}}))
+				expect((S.Down(0, 0, 192.03125, 100))).to.equal(NS.ASK)
+				expect((S.Down(0, 0, 200, 100))).to.equal(NS.BLOCKED)
+			end
+		},
+		{
+			name = "W.below is answered from the map: a floor, a roof of sky, a slope, a start in a brush, nothing; a doubt is asked",
+			func = function()
+				local W = {}
+
+				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow", "below"}) do W[name] = function() return "engine" end end
+
+				local S = NS.Load(bsp({GROUND, {-200, -200, 0, -100, 200, 8, sky = true}, {100, -200, 0, 200, 200, 100, planes = {{0.8, 0, 0.6, 120}}}}))
+				local M = NS.World(W, S, {})
+
+				local function is(x, y, from, z, ok)
+					local a, b = M.below(x, y, from)
+					expect(z == nil and a == nil or z ~= nil and math.abs(a - z) < 0.001).to.beTrue()
+					expect(b).to.equal(ok)
+				end
+
+				is(0, 0, 300, 0.03125, true)
+				is(-150, 0, 300, 8.03125, false)
+				is(120, 0, 300, 40 + 0.03125 / 0.6, false)
+				is(0, 0, -10, nil, "solid")
+				is(-150, 0, -200, nil, "none")
+				expect(M.counts.below.asked).to.equal(0)
+				expect(M.below(-200, 0, 300)).to.equal("engine")
+				expect(M.counts.below.calls).to.equal(6)
+				expect(M.counts.below.asked).to.equal(1)
+			end
+		},
+		{
 			name = "NS.World answers like the world it is given, asks it only in doubt, counts both, and leaves it the other questions",
 			func = function()
 				local asked = {}
-				local W = {traces = 7, below = function() return "below" end}
+				local W = {traces = 7, hidden = function() return "hidden" end}
 
-				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow"}) do
+				for _, name in ipairs({"floor", "below", "fits", "fitsLow", "sweep", "sweepLow"}) do
 					W[name] = function(...)
 						asked[#asked + 1] = {name, ...}
 
@@ -321,7 +356,7 @@ return ({
 				expect(#asked).to.equal(0)
 				expect(M.fits(86.995, 0, 0.03125)).to.equal("engine")
 				expect(table.concat(asked[1], " ")).to.equal("fits 86.995 0 0.03125")
-				expect(M.below()).to.equal("below")
+				expect(M.hidden()).to.equal("hidden")
 				expect(M.traces).to.equal(7)
 				expect(M.provider).to.equal("map")
 				expect(M.counts.fits.calls).to.equal(4)
@@ -335,7 +370,7 @@ return ({
 			func = function()
 				local W = {}
 
-				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow"}) do W[name] = function() return "engine" end end
+				for _, name in ipairs({"floor", "fits", "fitsLow", "sweep", "sweepLow", "below"}) do W[name] = function() return "engine" end end
 
 				local r = math.sqrt(0.5)
 				local S = NS.Load(bsp({GROUND, {-100, -100, 73, 0, 100, 80}, {100, -64, 0, 164, 64, 64, planes = {{r, 0, r, 164 * r}}}}))
@@ -437,6 +472,14 @@ return ({
 						same("floor", z, M.floor(x, y, p[3]), x, y, p[3])
 
 						if z then
+
+							for _, from in ipairs({z + math.random(1, 2000), z - math.random(1, 100)}) do
+								local a, ok = T.below(x, y, from)
+								local b, ok2 = M.below(x, y, from)
+								same("below", a, b, x, y, from)
+								same("below: walkable", ok, ok2, x, y, from)
+							end
+
 							same("fits", T.fits(x, y, z), M.fits(x, y, z), x, y, z)
 							same("fitsLow", T.fitsLow(x, y, z), M.fitsLow(x, y, z), x, y, z)
 

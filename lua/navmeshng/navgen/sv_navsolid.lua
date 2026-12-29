@@ -6,7 +6,7 @@
 --   NS.Load(read, opt) -> S | nil, why     read(offset, length) -> string, as in sv_navbsp.lua; opt = {mask, zones, yield}. zones = {{x0, y0, z0, x1, y1, z1, planes = {{nx, ny, nz, d}, ...}, line = false}, ...}:
 --        a body or a line that touches one is left to the engine (line = false: lines go through it)
 --   NS.Map(opt) -> S | nil, why            the loaded map with its static props and, with opt.entities, what stops a body there (the filters of NG.TraceWorld)
---   NS.World(W, S, opt) -> W2              W, with floor, fits, fitsLow, sweep and sweepLow answered from S when they can be; opt as NG.TraceWorld; W.counts[name] = {calls, asked}
+--   NS.World(W, S, opt) -> W2              W, with floor, below, fits, fitsLow, sweep and sweepLow answered from S when they can be; opt as NG.TraceWorld; W.counts[name] = {calls, asked}
 --   S.Rest / S.Move / S.Down               the three questions (below); S.stats = {brushes, triangles, zones, items, mb, seconds}
 
 local NS = {}
@@ -29,6 +29,7 @@ local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops, an
 local PAD = STOP + NS.HAIR
 local STEEP = 0.1 -- a triangle that looks up less than this is left to the engine: its height is not precise, or it is seen from behind
 local SKIN = 0.05 -- u: a triangle and a body closer than this, or less deep in one another, are left to the engine
+local LIFT = 0.0012 -- a triangle this part of a line's length over its start is still met by the engine (it takes 0.001)
 local FLAT = 0.001 -- a side whose axis is that of the face says nothing more than the face
 local floor, ceil, abs, max, min, sqrt, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.sqrt, math.huge
 local band, rshift, tobit = bit.band, bit.rshift, bit.tobit
@@ -183,7 +184,7 @@ function NS.Load(read, opt)
 	if not V then return nil, noTree end
 
 	-- the items: 1 .. nb the brushes, .. nz the zones, .. ni the triangles
-	local FIRST, COUNT, NX, NY, NZ, ND, BEVEL = B.first, B.count, B.nx, B.ny, B.nz, B.nd, B.bevel
+	local FIRST, COUNT, NX, NY, NZ, ND, BEVEL, SKY = B.first, B.count, B.nx, B.ny, B.nz, B.nd, B.bevel, B.sky
 	local X0, Y0, Z0, X1, Y1, Z1, noLine = {}, {}, {}, {}, {}, {}, {}
 	local nb = B.n
 	local g = {x = huge, y = huge}
@@ -208,7 +209,7 @@ function NS.Load(read, opt)
 
 		for _, p in ipairs(z.planes or {}) do
 			local q = #NX + 1
-			NX[q], NY[q], NZ[q], ND[q], BEVEL[q] = p[1], p[2], p[3], p[4], false
+			NX[q], NY[q], NZ[q], ND[q], BEVEL[q], SKY[q] = p[1], p[2], p[3], p[4], false, false
 		end
 	end
 
@@ -230,7 +231,7 @@ function NS.Load(read, opt)
 
 	-- the memory: 8 bytes a number, and an array that grows is copied to one twice its size
 	local share = (opt.memMB or NavMeshNG.NavMem and NavMeshNG.NavMem.CapMB() / NS.MEM_SHARE or 1024) * 1048576
-	local held = (ni * 6 + nz * 2 + #NX * 5 + T.n * 5 + T.nv * 3 + g.nx * g.ny * 2 + #V.nx * 6) * 8
+	local held = (ni * 6 + nz * 2 + #NX * 6 + T.n * 5 + T.nv * 3 + g.nx * g.ny * 2 + #V.nx * 6) * 8
 	g.most = floor((share - held) / 32)
 
 	local function each(fn)
@@ -394,7 +395,7 @@ function NS.Load(read, opt)
 	end
 
 	-- a line straight down (x, y, start, and way < 0 below it) and the triangle t: the height where they meet, or -huge; the z of its normal; the height from which the engine must be asked, or -huge
-	local function meet(t, x, y, start, way)
+	local function meet(t, x, y, start, way, over)
 		local a, b, c = TA[t], TB[t], TC[t]
 		local ax, ay, az, bx, by, bz, cx, cy, cz = VX[a], VY[a], VZ[a], VX[b], VY[b], VZ[b], VX[c], VY[c], VZ[c]
 		local ux, uy, vx, vy, wx, wy = bx - ax, by - ay, cx - bx, cy - by, ax - cx, ay - cy
@@ -420,36 +421,37 @@ function NS.Load(read, opt)
 		local z = single(start + single(way * part))
 		local bottom = start + way
 
-		-- near a side the height is that of the next triangle; the engine meets one that is a little over the start
-		if abs(e0) <= g0 or abs(e1) <= g1 or abs(e2) <= g2 then return -huge, 0, z < start + 1 and z > bottom - 1 and z + 1 or -huge end
-		if z >= start + 1 or z <= bottom - LINE_HAIR then return -huge, 0, -huge end
+		-- near a side the height is that of the next triangle; the engine meets one that is a little over the start (LIFT)
+		if abs(e0) <= g0 or abs(e1) <= g1 or abs(e2) <= g2 then return -huge, 0, z < start + over and z > bottom - 1 and z + 1 or -huge end
+		if z >= start + over or z <= bottom - LINE_HAIR then return -huge, 0, -huge end
 		if z > start - LINE_HAIR or z < bottom + LINE_HAIR or n < 0 then return -huge, 0, z end
 
 		return z, n, -huge
 	end
 
-	-- what a line straight down from (x, y, top) to bottom meets first: FREE, its height and the z of its normal; FREE and nil: nothing; BLOCKED: it starts in a brush; ASK
+	-- what a line straight down from (x, y, top) to bottom meets first: FREE, its height, the z of its normal and whether it is sky; FREE and nil: nothing; BLOCKED: it starts in a brush; ASK
 	function S.Down(x, y, top, bottom)
 		local ix, iy = floor((x - GX) / SIZE), floor((y - GY) / SIZE)
 
 		if ix < 0 or iy < 0 or ix >= CX or iy >= CY then return ASK end
 
 		local k = ix * CY + iy + 1
-		local best, up = -huge, 0
+		local best, up, sky, solid = -huge, 0, false, false
 		local ask = -huge -- the height from which the engine must be asked: what is under the first floor does not count
 		local start = single(top)
 		local way = single(single(bottom) - start)
+		local over = 1 - way * LIFT
 
 		for q = LF[k], LF[k + 1] - 1 do
 			local i = LI[q]
-			local z, nz1 = -huge, 0
+			local z, nz1, roof = -huge, 0, false
 
-			if bottom > Z1[i] + LINE_HAIR or top + 1 < Z0[i] or x > X1[i] + LINE_HAIR or x < X0[i] - LINE_HAIR or y > Y1[i] + LINE_HAIR or y < Y0[i] - LINE_HAIR then
+			if bottom > Z1[i] + LINE_HAIR or top + over < Z0[i] or x > X1[i] + LINE_HAIR or x < X0[i] - LINE_HAIR or y > Y1[i] + LINE_HAIR or y < Y0[i] - LINE_HAIR then
 				-- far from it
 			elseif i > nz then
 				if TRAY[i - nz] then
 					local doubt
-					z, nz1, doubt = meet(i - nz, x, y, start, way)
+					z, nz1, doubt = meet(i - nz, x, y, start, way, over)
 					ask = max(ask, doubt)
 				end
 			else
@@ -482,27 +484,30 @@ function NS.Load(read, opt)
 
 				if not miss and (not out or enter0 >= leave1) then
 					if doubt or out and enter1 <= leave0 then ask = max(ask, from + 1)
-					elseif not out then return BLOCKED
+					elseif not out then solid = true
 					else
 						-- the engine's own steps again: how far over the plane it starts and ends, the part of the way, the height
 						local flat, c = single(single(NX[at] * x) + single(NY[at] * y)), NZ[at]
 						local d1, d2 = single(single(flat + single(c * start)) - ND[at]), single(single(flat + single(c * single(bottom))) - ND[at])
 						z, nz1 = single(start + single(single(single(d1 - STOP) * single(1 / single(d1 - d2))) * way)), c
+						roof = SKY[at]
 					end
 				end
 			end
 
 			if z > -huge then
-				-- two floors at one height, one of them too steep: the order of the engine decides
-				if abs(z - best) < LINE_HAIR and abs(nz1 - up) > 0.001 then ask = max(ask, z) end
-				if z > best then best, up = z, nz1 end
+				-- two floors at one height that are not alike: the order of the engine decides
+				if abs(z - best) < LINE_HAIR and (abs(nz1 - up) > 0.001 or roof ~= sky) then ask = max(ask, z) end
+				if z > best then best, up, sky = z, nz1, roof end
 			end
 		end
 
+		-- it starts in a brush; another one met there may be told instead
+		if solid then return max(ask, best) > top - 1 and ASK or BLOCKED end
 		if ask > -huge and ask >= best or not open(x, y, top) then return ASK end
 		if best == -huge then return FREE end
 
-		return FREE, best, up
+		return FREE, best, up, sky
 	end
 
 	return S
@@ -783,6 +788,24 @@ function NS.World(W, S, opt)
 		if r == BLOCKED or z == nil or up < slope then return nil end
 
 		return z
+	end)
+
+	local m, engine = count("below")
+
+	rawset(W2, "below", function(x, y, zFrom)
+		m.calls = m.calls + 1
+		local r, z, up, sky = Down(x, y, zFrom, zFrom - 16384)
+
+		if r == ASK then
+			m.asked = m.asked + 1
+
+			return engine(x, y, zFrom)
+		end
+
+		if r == BLOCKED then return nil, "solid" end
+		if z == nil then return nil, "none" end
+
+		return z, up >= slope and not sky
 	end)
 
 	W.provider, W.counts = "map", counts
