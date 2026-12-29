@@ -24,8 +24,6 @@
 -- THE FILE IS WRITTEN TWICE: just before the areas are made, a tiny .nav goes to maps/ and is loaded, so that the engine sizes its lookup grid for the new mesh (NG.FitGrid, Facepunch issue 7196); the file that was
 -- there is copied and verified before that (NB.KeepOriginal), and the final save records its mesh beside that copy. With navmeshng_navboot_save 0 nothing is written, the grid is the one of the old mesh.
 --
--- The verdict carries `gma`, the judge of the GMA scan (sv_navgma.lua, navmeshng_navgen_gma_scan): it names the addon that ships a nav in the console line, it decides nothing.
---
 -- No permanent hook: the run is armed by a timer that removes itself at its first call, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
 -- Research read: (all of it), lua/navmeshng/sv_navsnap.lua, sv_navsave.lua, sv_navprep.lua (NP.Start, NP.StartFallback, NP.CacheAllowed), navmeshng/core.lua (MapReady, SafeTimer, SliceSeconds).
 

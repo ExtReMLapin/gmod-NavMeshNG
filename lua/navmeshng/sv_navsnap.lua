@@ -6,7 +6,6 @@
 --   NS.HashFrom(read, opt) -> hash | nil, why     the same over read(offset, length) (the tests build a small BSP in memory)
 --   NS.Judge(input) -> result                     PURE: the verdict of the boot check over its inputs (the tests use made-up files)
 --   NS.Verify(opt) -> result                      the boot check on the real server: reads what the engine loads, the list of meshes this addon saved, the map's hash;
---                                                 NAVGMA1: result.gma = NavMeshNG.NavGma.Judge (which mounted addon ships maps/<map>.nav, does the live mesh look like it), nil when navmeshng_navgen_gma_scan is 0; opt.scan replaces the scan
 --
 -- THE VERDICTS (result.verdict; result.action is "keep" or "regenerate"; result.reason says why in words):
 --   ours_saved    the SHA-256 of the file the engine loaded is that of a mesh this addon saved itself on this server (data/navmeshng_navbackup/*.json, `saved`), on this version of the map (`mapHash`): keep it
@@ -233,23 +232,6 @@ function NS.Verify(opt)
 	end
 
 	local r = NS.Judge(inp)
-
-	-- NAVGMA1: the GMA files of the mounted addons say which addon ships maps/<map>.nav and whether the live mesh looks like it (navmeshng_navgen_gma_scan, the head of each GMA only)
-	local NG = NavMeshNG.NavGma
-
-	if NG and NavMeshNG.Cvar("navmeshng_navgen_gma_scan") ~= 0 then
-		local scan = opt.scan or NG.Scan(map, {yield = opt.yield})
-		local live = {areas = inp.liveAreas, modSha = r.sha256, modSize = r.size, saved = inp.saved}
-
-		if r.sha256 and NavMeshNG.NavRead and NavMeshNG.NavRead.Header then
-			local h = NavMeshNG.NavRead.Header(inp.nav)
-			live.modAreas = h and h.areas
-		end
-
-		r.gma = NG.Judge(scan, live)
-
-		if r.gma.verdict ~= "none_shipped" then r.reason = r.reason .. "; " .. r.gma.reason end
-	end
 
 	return r
 end

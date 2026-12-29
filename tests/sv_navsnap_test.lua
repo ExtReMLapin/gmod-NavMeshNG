@@ -340,50 +340,6 @@ return ({
 				expect(isstring(real.reason) and #real.reason > 10).to.beTrue()
 				print("[navsnap] Verify(" .. game.GetMap() .. ") = " .. real.verdict .. ": " .. real.reason)
 			end
-		},
-		{
-			name = "NAVGMA1, Verify gets a field `gma`: the judge of the GMA scan over the live facts (area count, the file read through the MOD path, the meshes this addon saved); the reason line names it; none_shipped adds nothing to the reason",
-			func = function()
-				local nav, other = navFile(3), navFile(5)
-				local map = game.GetMap()
-
-				-- the map's own addon ships a mesh of 5 areas, the folders hold nothing, the live mesh has 5 areas: the engine read it inside the addon
-				local scan = {map = map, hits = {{title = "The map", wsid = "77", ours = false, areas = 5, size = #other, sha256 = util.SHA256(other)}}, errors = {}}
-				local r = NS.Verify({nav = "", saved = {}, mapHash = HASH_A, liveAreas = 5, scan = scan})
-				expect(r.gma).to.exist()
-				expect(r.gma.verdict).to.equal("loaded_from_addon")
-				expect(r.gma.mapAddon.title).to.equal("The map")
-				expect(r.reason).to.contain("The map")
-				expect(r.reason).to.contain("inside the addon")
-
-				-- the file of the folders is the shipped one (same bytes)
-				scan.hits[1].sha256 = util.SHA256(nav)
-				scan.hits[1].areas = 3
-				r = NS.Verify({nav = nav, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = scan})
-				expect(r.gma.verdict).to.equal("loaded_from_folder")
-
-				-- shipped and not what is loaded: the verdict says so, the boot check's own verdict is unchanged
-				r = NS.Verify({nav = other, saved = {}, mapHash = HASH_A, liveAreas = 5, scan = {map = map, hits = {{title = "T", ours = true, areas = 9, sha256 = "ab"}}, errors = {}}})
-				expect(r.verdict).to.equal("foreign")
-				expect(r.gma.verdict).to.equal("shipped_not_loaded")
-
-				-- no shipped nav: a field, no words added
-				r = NS.Verify({nav = nav, saved = {}, mapHash = HASH_A, liveAreas = 3, scan = {map = map, hits = {}, errors = {}}})
-				expect(r.gma.verdict).to.equal("none_shipped")
-				expect(r.reason).toNot.contain("; ")
-
-				-- navmeshng_navgen_gma_scan 0: no scan at all, no field
-				GetConVar("navmeshng_navgen_gma_scan"):SetString("0")
-				local touched = false
-				local real = NavMeshNG.NavGma.Scan
-				NavMeshNG.NavGma.Scan = function() touched = true return {hits = {}} end
-				r = NS.Verify({nav = nav, saved = {util.SHA256(nav)}, mapHash = HASH_A, liveAreas = 3})
-				NavMeshNG.NavGma.Scan = real
-				GetConVar("navmeshng_navgen_gma_scan"):SetString("1")
-				expect(touched).to.beFalse()
-				expect(r.gma).to.beNil()
-				expect(r.verdict).to.equal("ours_saved")
-			end
 		}
 	}
 })

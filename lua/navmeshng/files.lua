@@ -64,7 +64,6 @@ NavMeshNG.LISTS = {
 		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",
-		"navmeshng/sv_navgma.lua", -- NAVGMA1: the file table of the mounted addons' GMA files, which one ships maps/<map>.nav (navmeshng_navgen_gma_scan)
 		"navmeshng/sv_navsnap.lua", -- NAVSNAP1: the shipped-mesh snapshot (hash of the map, write, restore), navmeshng_navgen_shipped
 		"navmeshng/sv_navgaplinks.lua", -- fstairs1620: the upward links of a stair flight the engine linked down only, navmeshng_navrepair_stairgap (run by sv_navrepair.lua)
 		"navmeshng/sv_navrepair.lua", -- NM-18: the links the map's own navmesh lacks between touching areas, in memory, navmeshng_navrepair

@@ -550,11 +550,9 @@ return ({
 			end
 		},
 		{
-			name = "navmeshng_navboot_force is gone (2026-12-22: one rule, no force mode); navmeshng_navgen_gma_scan stays, default 1, saved between sessions",
+			name = "navmeshng_navboot_force is gone (2026-12-22: one rule, no force mode)",
 			func = function()
 				expect(NavMeshNG.CvarFlagsOf.navmeshng_navboot_force).to.beNil()
-				expect(GetConVar("navmeshng_navgen_gma_scan"):GetDefault()).to.equal("1")
-				expect(NavMeshNG.CvarFlagsOf.navmeshng_navgen_gma_scan).to.equal(bit.bor(FCVAR_ARCHIVE, FCVAR_NOTIFY))
 			end
 		},
 		{
