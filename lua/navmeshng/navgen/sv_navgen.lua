@@ -1996,7 +1996,7 @@ end
 
 local LINK_KEYS = {"clear", "lo", "hi", "axis", "lip", "lipEnd"}
 
--- NM-16: L.cut[a][b] = why ("portal", "lip", "riser") the pruning passes cut it, for the mesh lint (NG.WhyUnlinked); nothing reads it back
+-- NM-16: L.cut[a][b] = why ("portal", "lip", "riser") the pruning passes cut it: NG.TouchLinks and NG.Relink leave it cut (the lint job asks why too, tests/lib/navlint.lua)
 local function cutLink(L, a, b, why)
 	L.adj[a][b], L.adj[b][a] = nil, nil
 	L.cut = L.cut or {}

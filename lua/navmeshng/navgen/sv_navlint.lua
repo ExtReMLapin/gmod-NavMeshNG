@@ -1,17 +1,13 @@
 -- NM-16 MESH LINT (agent fmesh, 2026-11-27; the owner: "the areas that are generated, close but not linked, often in the stairs" and "on the base one it is one big
 -- rectangle for the corridor, and on the generated one it is several small ones"). A PURE measure of a navigation mesh, any mesh: the engine's .nav or the one our generator builds.
--- It takes the areas as plain tables (the job tests/jobs/navmesh_lint_job.lua reads them from navmesh.GetAllNavAreas(); the pure tests build them by hand or from a plan
--- of the generator through NL.FromPlan), so the same code judges the engine's gm_construct, our gm_lakeview and a made-up corridor.
+-- It takes the areas as plain tables (NavRepair.Read reads them from the engine's areas; the pure tests build them by hand), so the same code judges the engine's gm_construct, our
+-- gm_lakeview and a made-up corridor. What only the tests and the jobs ask (sizes, a plan as areas, why the generator left a pair unlinked) is in tests/lib/navlint.lua.
 --
 -- An area: {id, x0, y0, x1, y1, zNW, zNE, zSE, zSW, attr (NAV_MESH_* bits, 0), to = {[index] = true} (the areas it links TO, one way)}.
---   NL.Size(areas)                 -> {areas, surface (u^2), m2, per1000m2, median, min, max, tiny (a side <= NL.TINY), tinyShare, sides...}
 --   NL.Pairs(areas, opt)           -> touching pairs {a, b, axis, seam {x, y}, width (u of shared edge), gap, dz (b - a at the seam), za, zb} and overlaps {a, b, dz, ox, oy}
---   NL.Lint(areas, opt)            -> {size, pairs = n, linked, unlinked = list, byClass = {flat, step, stairs, drop, tiny = {pairs, unlinked, defect}}, overlaps, ...}
+--   NL.Lint(areas, opt)            -> {size = {areas = n}, pairs = n, linked, unlinked = list, byClass = {flat, step, stairs, drop, tiny = {pairs, unlinked, defect}}, overlaps, ...}
 --      opt.walk(ax, ay, az, bx, by, bz) -> nil (the body walks from a to b) or a reason ("wall", "entity:<class>"): the job's hull traces, a test's made-up world
 --   NL.Classify(p, A, B, opt)      -> "flat" | "step" | "stairs" | "drop" | "tiny"
---   NL.FromPlan(G, R, L, keep)     -> areas (the kept rectangles of a plan of the generator, with NG.Bounds and NG.CornerHeights, links walk + drop + jump), rectOf[index]
---   NL.WhyUnlinked(G, R, L, ra, rb) -> why the generator left two of its rectangles unlinked: "cut:portal" | "cut:lip" | "cut:riser" | "refused" | "apart" | "linked"
---      (with opt.whyGen, a pair a stall rule cut on purpose is explained as "pruned:<rule>", apart from the walls)
 -- A pair TOUCHES when their footprints are at most opt.gap (2 u) apart along one axis and share at least opt.minWidth (1 u) of edge along the other; the height change
 -- at the middle of the shared edge decides what a soldier can do there: within opt.step (18 u, the engine's StepHeight) he walks both ways, lower by up to opt.maxDz (30 u) he
 -- steps / drops down (one way). A pair whose walkable direction(s) have no link is UNLINKED; opt.walk then says whether the body really crosses there (a defect) or a wall,
@@ -24,7 +20,6 @@ NavMeshNG.NavLint = NL
 
 NL.TINY = 30 -- an area with a side this short or shorter is "tiny" (the owner's 10 x 25 pieces; the 26 u grid makes 26 u strips)
 NL.STAIRS = 4096 -- NAV_MESH_STAIRS
-NL.U2_PER_M2 = 1 / (0.0254 * 0.0254) -- 1550 u^2 in a square metre (1 u = 1 inch)
 NL.DEFAULTS = {gap = 2, minWidth = 1, step = 18, maxDz = 30, overlap = 2, overlapDz = 40, bucket = 128, into = 16}
 
 local abs, min, max, floor = math.abs, math.min, math.max, math.floor
@@ -45,29 +40,6 @@ local function zAt(A, x, y)
 end
 
 NL.ZAt = zAt
-
-function NL.Size(areas)
-	local n = #areas
-	local sizes, surface, tiny = {}, 0, 0
-
-	for i = 1, n do
-		local A = areas[i]
-		local sx, sy = A.x1 - A.x0, A.y1 - A.y0
-		local s = sx * sy
-
-		sizes[i] = s
-		surface = surface + s
-
-		if sx <= NL.TINY or sy <= NL.TINY then tiny = tiny + 1 end
-	end
-
-	table.sort(sizes)
-
-	local m2 = surface / NL.U2_PER_M2
-
-	return {areas = n, surface = surface, m2 = m2, per1000m2 = m2 > 0 and n / (m2 / 1000) or 0, median = sizes[floor((n + 1) / 2)] or 0, min = sizes[1] or 0,
-		max = sizes[n] or 0, p10 = sizes[max(1, floor(n * 0.1))] or 0, p90 = sizes[max(1, floor(n * 0.9))] or 0, tiny = tiny, tinyShare = n > 0 and tiny / n or 0}
-end
 
 -- every pair of areas whose footprints touch (or overlap) near the same height; a bucket grid keeps it near linear. opt.yield(done, total) every 256 areas.
 function NL.Pairs(areas, opt)
@@ -216,8 +188,7 @@ function NL.Lint(areas, opt)
 	local step = opt.step or NL.DEFAULTS.step
 	local into = opt.into or NL.DEFAULTS.into
 	local P, overlaps = NL.Pairs(areas, opt)
-	local res = {size = opt.size ~= false and NL.Size(areas) or {areas = #areas}, -- NM-18: opt.size = false skips the sort of every area's size (a runtime repair does not need it)
-		pairs = #P, linked = 0, unlinked = {}, overlaps = #overlaps, overlapList = overlaps, byClass = {}, defects = 0, explained = 0}
+	local res = {size = {areas = #areas}, pairs = #P, linked = 0, unlinked = {}, overlaps = #overlaps, overlapList = overlaps, byClass = {}, defects = 0, explained = 0}
 
 	for _, c in ipairs({"flat", "step", "stairs", "drop", "tiny"}) do
 		res.byClass[c] = {pairs = 0, unlinked = 0, defect = 0, explained = 0, why = {}}
@@ -262,17 +233,6 @@ function NL.Lint(areas, opt)
 			local u = {a = p.a, b = p.b, ida = A.id, idb = B.id, class = cls, x = p.x, y = p.y, z = (p.za + p.zb) / 2, dz = p.dz, width = p.width, gap = p.gap, axis = p.axis,
 				missAB = missAB, missBA = missBA, why = why}
 
-			if opt.whyGen then
-				u.gen = opt.whyGen(p.a, p.b)
-
-				-- a link one of the stall rules cut on purpose (ng4 narrow portal, ng5 lip, ng6 riser), with a way round through at most navmeshng_navgen_prune_local
-				-- areas: explained as "pruned:<rule>", counted apart from the walls (the report shows both)
-				if why == nil and type(u.gen) == "string" and u.gen:sub(1, 4) == "cut:" then
-					why = "pruned:" .. u.gen:sub(5)
-					u.why = why
-				end
-			end
-
 			res.unlinked[#res.unlinked + 1] = u
 
 			if why == nil and opt.walk then
@@ -289,78 +249,6 @@ function NL.Lint(areas, opt)
 	end
 
 	return res
-end
-
--- The kept rectangles of a plan (NP.PlanMesh) as lint areas: NG.Bounds and NG.CornerHeights (no world snap: the plan's own heights), the links of L (walk, drop, jump).
--- rectOf[index] = the rectangle number, index[rect] = the area index.
-function NL.FromPlan(G, R, L, keep)
-	local NG = NavMeshNG.Require("NavGen")
-	local areas, rectOf, index = {}, {}, {}
-
-	for r = 1, R.count do
-		if keep == nil or keep[r] then
-			local x0, y0, x1, y1 = NG.Bounds(G, R, L, r)
-			local zNW, zNE, zSE, zSW = NG.CornerHeights(G, R, r, L)
-			local k = #areas + 1
-
-			areas[k] = {id = r, x0 = x0, y0 = y0, x1 = x1, y1 = y1, zNW = zNW, zNE = zNE, zSE = zSE, zSW = zSW, attr = 0, to = {}}
-			rectOf[k], index[r] = r, k
-		end
-	end
-
-	for k = 1, #areas do
-		local r = rectOf[k]
-
-		for _, T in ipairs({L.adj, L.drop or false, L.jump or false}) do
-			if T and T[r] then
-				for b in pairs(T[r]) do
-					if index[b] then areas[k].to[index[b]] = true end
-				end
-			end
-		end
-	end
-
-	return areas, rectOf, index
-end
-
--- Why the generator left rectangles ra and rb without a walking link: a pruning pass cut it (L.cut, NG.PrunePortals / PruneLips / PruneRisers), the flood refused every move
--- between their cells ("refused": a cell of one is next to a cell of the other, at its floor, but no move bit), or no cell of one is next to a cell of the other ("apart": the
--- footprints meet only because a side was pushed out, NG.EdgeReach, A4 I1 or NG.NudgeShift).
-function NL.WhyUnlinked(G, R, L, ra, rb)
-	if L.adj[ra] and L.adj[ra][rb] then return "linked" end
-
-	local cut = L.cut and ((L.cut[ra] and L.cut[ra][rb]) or (L.cut[rb] and L.cut[rb][ra]))
-
-	if cut then return "cut:" .. cut end
-
-	local NG = NavMeshNG.Require("NavGen")
-	local DX, DY = {1, -1, 0, 0}, {0, 0, 1, -1}
-	local id = R.id
-	local adjacent = false
-
-	for ix = R.x0[ra], R.x1[ra] do
-		for iy = R.y0[ra], R.y1[ra] do
-			local c = G.col[NG.Key(ix, iy)]
-
-			while c do
-				if id[c] == ra then
-					for d = 1, 4 do
-						local nc = NG.Find(G, ix + DX[d], iy + DY[d], G.zv[c])
-
-						if nc and id[nc] == rb then
-							adjacent = true
-
-							if bit.band(G.dirs[c], bit.lshift(1, d - 1)) ~= 0 then return "linked-cells" end
-						end
-					end
-				end
-
-				c = G.nxt[c]
-			end
-		end
-	end
-
-	return adjacent and "refused" or "apart"
 end
 
 return NL

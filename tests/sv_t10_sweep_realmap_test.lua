@@ -2,7 +2,7 @@
 -- engine alone (util.TraceLine / TraceHull on the world), as tests/jobs/t10_sweep_job.lua judges a whole map. Nothing is created: NP.PlanMesh is a plan. Over the 70 maps of the sweep at most
 -- 1 % of the areas of a map had one of these faults; the limits here are 2 %. GLuaTest format, server realm.
 
-local NG, NP, NL
+local NG, NP, X -- X = tests/lib/navlint.lua
 local RADIUS, STEP = 800, 18
 local list, plan, origin, W
 
@@ -41,7 +41,7 @@ return {
 	beforeAll = function()
 		if not NavMeshNG.NavGen then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") end
 
-		NG, NP, NL = NavMeshNG.Require("NavGen"), NavMeshNG.NavPrep, NavMeshNG.Require("NavLint")
+		NG, NP, X = NavMeshNG.Require("NavGen"), NavMeshNG.NavPrep, CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 
 		local spawn = NP.SpawnPoints()[1]
 		if not spawn then return end
@@ -57,7 +57,7 @@ return {
 
 		local spec = {spawns = {spawn}, nodes = {}, doors = NP.DoorBoxes()}
 		plan = NP.PlanMesh(W, spec, NP.PlanOptions({cell = 13}, {links = false}))
-		list = plan and NL.FromPlan(plan.G, plan.R, plan.L, plan.keep)
+		list = plan and X.FromPlan(plan.G, plan.R, plan.L, plan.keep)
 	end,
 	cases = {
 		{

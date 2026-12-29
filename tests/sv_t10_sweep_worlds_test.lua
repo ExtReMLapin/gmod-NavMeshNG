@@ -4,7 +4,7 @@
 --   a world = a square floor at height 0 with holes, raised pads (a step, a ledge, a roof), walls, low ceilings, in a ring of walls
 -- GLuaTest format, server realm.
 
-local NG, NP, NL
+local NG, NP, X -- X = tests/lib/navlint.lua
 local HALF, STEP = 13, 18
 local SIZE = 780
 local WORLDS = 12 -- the first case plans them all, and the runner stops a case at 10 s (20 worlds took 8.9 s on a busy machine)
@@ -144,7 +144,7 @@ local function build1(n)
 
 	if not plan then return nil, why, W, seeds end
 
-	return NL.FromPlan(plan.G, plan.R, plan.L, plan.keep), plan, W, seeds
+	return X.FromPlan(plan.G, plan.R, plan.L, plan.keep), plan, W, seeds
 end
 
 -- the plan of a world is made once and read by every case (the runner gives a case 10 s)
@@ -197,7 +197,7 @@ return {
 	beforeAll = function()
 		if not NavMeshNG.NavGen then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") end
 
-		NG, NP, NL = NavMeshNG.Require("NavGen"), NavMeshNG.NavPrep, NavMeshNG.Require("NavLint")
+		NG, NP, X = NavMeshNG.Require("NavGen"), NavMeshNG.NavPrep, CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 	end,
 	cases = {
 		{

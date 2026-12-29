@@ -25,7 +25,8 @@ NavMeshNG.Include("navmeshng/navgen/sv_navlint.lua")
 NavMeshNG.Include("navmeshng/navgen/sv_navstairs.lua")
 
 local args = job.args or {}
-local U, NR, NL, NS, NP = NavMeshNG.JobUtil, NavMeshNG.NavRepair, NavMeshNG.NavLint, NavMeshNG.NavStairs, NavMeshNG.NavPrep
+local U, NR, NL, NP = NavMeshNG.JobUtil, NavMeshNG.NavRepair, NavMeshNG.NavLint, NavMeshNG.NavPrep
+local X = CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 local cvars = U.Cvars()
 local errors = 0
 local watch = U.WatchErrors(function() errors = errors + 1 end)
@@ -196,7 +197,7 @@ end
 local function measure(label)
 	local list = navmesh.GetAllNavAreas()
 	local areas = NR.Read(list, {yield = yield})
-	local flights, lint = NS.Analyse(areas, {walk = NR.State.Walk(), yield = yield})
+	local flights, lint = X.Analyse(areas, {walk = NR.State.Walk(), yield = yield})
 	local centers = {}
 
 	for i, x in ipairs(list) do centers[i] = x:GetCenter() end

@@ -407,8 +407,13 @@ local function body()
 
 		if ok then
 			lint = res2
+
+			-- the sizes are not in the shipped lint: nil when the mount has no tools/
+			local src = file.Read("tools/lint_size.lua", "MOD")
+			local size = src and CompileString(src, "tools/lint_size.lua")()(areas) or {}
+
 			out.lint = {areas = #areas, pairs = lint.pairs, linked = lint.linked, defects = lint.defects, explained = lint.explained, overlaps = lint.overlaps,
-				tiny_share = lint.size and lint.size.tinyShare, per1000m2 = lint.size and lint.size.per1000m2, m2 = lint.size and lint.size.m2, seconds = SysTime() - t1,
+				tiny_share = size.tinyShare, per1000m2 = size.per1000m2, m2 = size.m2, seconds = SysTime() - t1,
 				timed_out = (SysTime() - t1) > limit}
 		else
 			out.lint = {error = tostring(res2)}
