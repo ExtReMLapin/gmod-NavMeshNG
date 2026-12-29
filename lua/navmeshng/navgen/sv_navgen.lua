@@ -693,7 +693,6 @@ end
 -- The one sort of the column keys (a table.sort of up to millions of numbers: one block) is done by rows of x (the keys of one row sorted together, the rows in order): the
 -- same order, in pieces.
 NG.YIELD_EVERY = 1024
-NG.BLOCKED_MAX = 10000 -- O3: the engine's nav_update_blocked (one console command, one frame) is asked after a build only up to this many areas
 
 function NG.CellOrder(G, opt)
 	local yield = opt and opt.yield
@@ -2520,12 +2519,11 @@ function NG.BodyOf(opt)
 	return (opt.body or D.body) / 2, opt.step or D.step, opt.height or 72, opt.slope or 0.7, opt.headroom or D.headroom or 0, opt.crouchHeight or NG.CROUCH_HEIGHT
 end
 
--- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a locked func_door*, a named or
--- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "locked", "breakable", "fixed"), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false / 0 = the world only,
+-- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a named or
+-- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "breakable", "fixed"; never a door), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false / 0 = the world only,
 -- as the engine's generator does (it ignores every entity: that is how a stock .nav comes to cross a glass wall).
--- seam.doors = true: a locked door stops nothing (W.OpenDoors).
 -- Returns what stops a body and what stops a line (two filters of a trace), or nil: only the world does
-function NG.WallFilters(entMode, seam)
+function NG.WallFilters(entMode)
 	if not entMode or entMode == 0 then return nil end
 
 	local function lineFilter(ent)
@@ -2539,7 +2537,7 @@ function NG.WallFilters(entMode, seam)
 			return entMode == 2
 		end
 
-		return kind ~= nil and not (kind == "locked" and seam and seam.doors)
+		return kind ~= nil
 	end
 
 	-- the lines, which look for the floors, stop at a fixed prop one walks on (a boat); the bodies at any prop the map fixed in place, never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
@@ -2575,8 +2573,7 @@ function NG.TraceWorld(opt)
 	local out = {}
 	local from, to, stay = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
 	local lineT = {start = from, endpos = to, mask = mask, output = out}
-	local seam = {doors = false}
-	local entFilter, lineFilter = NG.WallFilters(opt and opt.entities, seam)
+	local entFilter, lineFilter = NG.WallFilters(opt and opt.entities)
 	local entMode = entFilter ~= nil
 	local entMask = entMode and MASK_NPCSOLID or mask
 
@@ -2599,9 +2596,6 @@ function NG.TraceWorld(opt)
 	local lowStay = Vector(0, 0, 0)
 	local lowStayT = {start = lowStay, endpos = lowStay, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, lowTop + room)}
 	local lowHullT = {start = lowFrom, endpos = lowTo, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, lowTop)}
-
-	-- the ladders: somebody may unlock the hatch over one (rp_downtown_v2; owner, 2026-12-29). The caller shuts them again
-	function W.OpenDoors(on) seam.doors = on end
 
 	-- the top of a wall that keeps the NPCs out of a place is no floor (ep2_outland_10a: areas 110 u and 430 u over the grass): is the floor the line has just met one of them
 	local under, bare = Vector(0, 0, 0), {}
@@ -3063,19 +3057,10 @@ function NG.NewExtent()
 end
 
 -- The "blocked" marks of a mesh the addon just made (NG.ToNavMesh with opt.updateBlocked, and NP.GenerateFromCache for a mesh read back from the cache).
--- (measured: on 39 561 areas, gm_construct world seeds 26 u, the command froze the game 6.6 s in one frame: it runs only up to NG.BLOCKED_MAX areas; stats.blockedSkipped says so)
+-- stats.blockedSliced: found over the next frames; blockedSkipped: not at all
 function NG.MarkBlocked(stats)
-	if NavMeshNG.NavBlocked and NavMeshNG.NavBlocked.AfterMesh then NavMeshNG.NavBlocked.AfterMesh("generate") end -- NM-14: the func_nav_* brushes mark the new areas (the engine marks only when a brush spawns or gets an input)
-
-	if navmesh.GetNavAreaCount() <= NG.BLOCKED_MAX then
-		RunConsoleCommand("nav_update_blocked")
-	elseif NavMeshNG.NavBlocked and NavMeshNG.NavBlocked.Wanted() then
-		-- NM-13: the same hull test as the engine's, a few hundred areas a frame (sv_navblocked.lua)
-		stats.blockedSliced = NavMeshNG.NavBlocked.Schedule("generate") == true
-		stats.blockedSkipped = not stats.blockedSliced
-	else
-		stats.blockedSkipped = true
-	end
+	local how = NavMeshNG.Require("NavBlocked").Ask("generate")
+	stats.blockedSliced, stats.blockedSkipped = how == "sliced", how == nil
 end
 
 -- the box of an engine area: {x0, y0, x1, y1, then the heights NW, NE, SE, SW}

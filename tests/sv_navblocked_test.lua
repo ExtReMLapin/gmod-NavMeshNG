@@ -200,6 +200,134 @@ return ({
 			end
 		},
 		{
+			name = "what is a wall for the red marks: a door never is, nor what is fixed to one (gm_late: the window of a door made its floor red for ever); a window in a wall is",
+			func = function()
+				local function ent(class, parent)
+					local e = {IsValid = function() return true end}
+					for _, f in ipairs({"IsWorld", "IsPlayer", "IsNPC", "IsNextBot"}) do e[f] = function() return false end end
+					e.GetClass = function() return class end
+					e.GetParent = function() return parent or NULL end
+
+					return e
+				end
+
+				for _, door in ipairs({"prop_door_rotating", "func_door", "func_door_rotating"}) do
+					expect(NB.IsWall(ent(door))).to.beFalse()
+					expect(NB.IsWall(ent("func_reflective_glass", ent(door)))).to.beFalse()
+					expect(NB.IsWall(ent("func_brush", ent("func_brush", ent(door))))).to.beFalse()
+				end
+
+				expect(NB.IsWall(ent("func_reflective_glass"))).to.beTrue()
+				expect(NB.IsWall(ent("func_brush", ent("func_brush")))).to.beTrue()
+				expect(NB.IsWall(game.GetWorld())).to.beTrue()
+			end
+		},
+		{
+			name = "the marks of a new mesh are found by our own test, whatever its size; the engine's command, which takes the window of a door for a wall, only when that test is off; a run over the mesh before is stopped",
+			func = function()
+				local asked, started, stopped = {}, {}, 0
+				local command, schedule, after, cancel, count = RunConsoleCommand, NB.Schedule, NB.AfterMesh, NB.Cancel, navmesh.GetNavAreaCount
+				local ok, err = pcall(function()
+					RunConsoleCommand = function(c) asked[#asked + 1] = c end
+					NB.Schedule = function(why) if not NB.Wanted() then return false end started[#started + 1] = why return true end
+					NB.AfterMesh = function() end
+					NB.Cancel = function() stopped = stopped + 1 end
+
+					for _, n in ipairs({50, 20000}) do
+						navmesh.GetNavAreaCount = function() return n end
+						local stats = {}
+						NavMeshNG.Require("NavGen").MarkBlocked(stats)
+						expect(stats.blockedSliced).to.beTrue()
+						expect(stats.blockedSkipped).to.beFalse()
+						NB.Ask("restore")
+					end
+
+					expect(table.concat(started, " ")).to.equal("generate restore generate restore")
+					expect(stopped).to.equal(4)
+					expect(#asked).to.equal(0)
+
+					setConvar("navmeshng_navgen_blocked_slice", "0")
+					local stats = {}
+					NavMeshNG.Require("NavGen").MarkBlocked(stats)
+					expect(#asked).to.equal(0) -- too big for one frame
+					expect(stats.blockedSkipped).to.beTrue()
+					navmesh.GetNavAreaCount = function() return 50 end
+					NavMeshNG.Require("NavGen").MarkBlocked(stats)
+					expect(table.concat(asked, " ")).to.equal("nav_update_blocked")
+				end)
+				RunConsoleCommand, NB.Schedule, NB.AfterMesh, NB.Cancel, navmesh.GetNavAreaCount = command, schedule, after, cancel, count
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "after a new mesh the locked prop_door_rotating get the red of the game back (it marks when the lock turns, not when a mesh comes); the others are left alone",
+			func = function()
+				local log = {}
+
+				local function door(name, locked, valid)
+					return {IsValid = function() return valid ~= false end, GetInternalVariable = function(_, k) return k == "m_bLocked" and locked end, Fire = function(_, input) log[#log + 1] = name .. " " .. input end}
+				end
+
+				local was, timerWas = NB.State.Doors, NavMeshNG.SafeTimer
+				local ok, err = pcall(function()
+					NB.State.Doors = function(class) return class ~= "prop_door_rotating" and {} or {door("a", true), door("b", false), door("c", true, false), door("d", true)} end
+					expect(NB.LockedDoors()).to.equal(2)
+					expect(table.concat(log, ", ")).to.equal("a Lock, d Lock")
+
+					-- with the func_nav_* marks off too
+					setConvar("navmeshng_navgen_func_nav", "0")
+					log = {}
+					NavMeshNG.SafeTimer = function(_, _, _, fn) fn() end
+					NB.AfterMesh("generate")
+					expect(table.concat(log, ", ")).to.equal("a Lock, d Lock")
+				end)
+				NB.State.Doors, NavMeshNG.SafeTimer = was, timerWas
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "a mesh read by the game when the map loads: the red the window of a door left is taken off, any other stays (a wall, a locked door, an addon), and the locked doors get theirs; not for a mesh we made, nor with the convar at 0",
+			func = function()
+				local function area(id, blocked, attrs) local a = fakeArea(id, {blocked = blocked, attrs = attrs}) a.MarkAsUnblocked = function(s) s.freed = true end return a end
+
+				local areas = {area(1, true), area(2, true), area(3, true, 268435456), area(4, true, 65536), area(5, false)}
+				local fired = 0
+				local function ent(class, children)
+					return {IsValid = function() return true end, GetClass = function() return class end, GetChildren = function() return children or {} end, GetInternalVariable = function() return true end,
+						WorldSpaceAABB = function() return Vector(0, 0, 0), Vector(10, 10, 10) end, Fire = function() fired = fired + 1 end}
+				end
+
+				local looked = 0
+				local wasDoors, wasAreas, timerWas = NB.State.Doors, NB.State.AreasIn, NavMeshNG.SafeTimer
+				local wait
+				local ok, err = pcall(function()
+					NavMeshNG.SafeTimer = function(_, delay, _, fn) wait = delay fn() end
+					NB.State.Doors = function(class) return class == "prop_door_rotating" and {ent(class, {ent("func_brush", {ent("func_reflective_glass")})}), ent(class)} or {} end
+					NB.State.AreasIn = function() looked = looked + 1 return areas end
+					NB.State.Test = function(a) return a:GetID() == 2 end
+
+					for _, source in ipairs({"generated", "cache", "restored"}) do hook.GetTable().NavMeshNG_MeshReady.navmeshng_navblocked({source = source}) end
+					setConvar("navmeshng_navgen_blocked_slice", "0")
+					hook.GetTable().NavMeshNG_MeshReady.navmeshng_navblocked({source = "loaded"})
+					expect(looked + fired).to.equal(0)
+
+					setConvar("navmeshng_navgen_blocked_slice", "1")
+					hook.GetTable().NavMeshNG_MeshReady.navmeshng_navblocked({source = "loaded"})
+					expect(wait).to.equal(2) -- the game marks 1.02 s after a cleanup
+					expect(looked).to.equal(2) -- the brush and the glass it carries; a door with nothing on it asks for nothing
+					expect(fired).to.equal(2)
+					hook.GetTable().PostCleanupMap.navmeshng_navblocked() -- the doors are made again, and the marks with them
+					expect(looked).to.equal(4)
+					expect(fired).to.equal(4)
+					local freed = {}
+					for _, a in ipairs(areas) do freed[#freed + 1] = tostring(a.freed == true) end
+					expect(table.concat(freed, " ")).to.equal("true false false false false")
+				end)
+				NB.State.Doors, NB.State.AreasIn, NavMeshNG.SafeTimer = wasDoors, wasAreas, timerWas
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
 			name = "NM-13 Mark: an area given a mark by hand keeps working; an invalid area is skipped without an error",
 			func = function()
 				local a = fakeArea(1)

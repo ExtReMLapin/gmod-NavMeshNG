@@ -110,7 +110,7 @@ return ({
 	end,
 	cases = {
 		{
-			name = "a func_door follows its lock: Lock and Unlock (the map's own inputs) change it, and the traces with it; with entities 0 it is a wall either way",
+			name = "a func_door is no wall whatever its lock: Lock and Unlock (the map's own inputs) change nothing for the traces; with entities 0 it is a wall either way",
 			skip = noBrush(),
 			func = function()
 				local d = make("func_door", brushModel())
@@ -120,9 +120,10 @@ return ({
 				expect(fits(d, 0)).to.beFalse()
 
 				d:Input("Lock")
-				expect(NO.KindOf(d)).to.equal("locked")
-				expect(fits(d, 2)).to.beFalse()
-				expect(fits(d, 1)).to.beFalse()
+				expect(d:GetInternalVariable("m_bLocked")).to.beTrue()
+				expect(NO.KindOf(d)).to.equal(nil)
+				expect(fits(d, 2)).to.beTrue()
+				expect(fits(d, 1)).to.beTrue()
 				expect(fits(d, 0)).to.beFalse()
 
 				d:Input("Unlock")
@@ -131,12 +132,13 @@ return ({
 			end
 		},
 		{
-			name = "a func_door_rotating with the spawn flag 'Starts Locked' (2048) is a wall from the start; without it, not",
+			name = "a func_door_rotating with the spawn flag 'Starts Locked' (2048) is no wall, as without it",
 			skip = noBrush(),
 			func = function()
 				local d = make("func_door_rotating", brushModel(), {spawnflags = "2048"})
-				expect(NO.KindOf(d)).to.equal("locked")
-				expect(fits(d, 2)).to.beFalse()
+				expect(d:GetInternalVariable("m_bLocked")).to.beTrue()
+				expect(NO.KindOf(d)).to.equal(nil)
+				expect(fits(d, 2)).to.beTrue()
 				away(d)
 
 				local open = make("func_door_rotating", brushModel())
@@ -209,7 +211,7 @@ return ({
 			end
 		},
 		{
-			name = "BUG: a breakable that a door or a lift carries is what its carrier is, as a func_brush is: a glass door that opens is no wall (gm_pinkhouse: 29 panes on func_doors), a locked one is",
+			name = "BUG: a breakable that a door or a lift carries is what its carrier is, as a func_brush is: a glass door that opens is no wall (gm_pinkhouse: 29 panes on func_doors), nor a locked one",
 			skip = noBrush(),
 			func = function()
 				for _, class in ipairs({"func_door", "func_door_rotating", "prop_door_rotating", "func_tracktrain", "func_movelinear"}) do
@@ -227,7 +229,7 @@ return ({
 
 				local locked = make("func_door", brushModel(), {spawnflags = "2048"})
 				local pane = make("func_breakable", brushModel(), {material = "0", health = "10"}, function(e) e:SetParent(locked) end)
-				expect(NO.KindOf(pane)).to.equal("locked")
+				expect(NO.KindOf(pane)).to.equal(nil)
 			end
 		},
 		{

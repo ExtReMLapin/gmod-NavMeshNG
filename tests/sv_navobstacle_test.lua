@@ -76,10 +76,10 @@ return ({
 	end,
 	cases = {
 		{
-			name = "the doors: a locked func_door / func_door_rotating is a wall; an unlocked one is not, nor a prop_door_rotating, locked or not (it is opened)",
+			name = "the doors: none is a wall, locked or not: a lock is a state, somebody may open it (owner, 2026-12-29)",
 			func = function()
-				expect(NO.KindOf(fake("func_door", {locked = true}))).to.equal("locked")
-				expect(NO.KindOf(fake("func_door_rotating", {locked = true}))).to.equal("locked")
+				expect(NO.KindOf(fake("func_door", {locked = true}))).to.equal(nil)
+				expect(NO.KindOf(fake("func_door_rotating", {locked = true}))).to.equal(nil)
 				expect(NO.KindOf(fake("func_door"))).to.equal(nil)
 				expect(NO.KindOf(fake("func_door_rotating"))).to.equal(nil)
 				expect(NO.KindOf(fake("prop_door_rotating"))).to.equal(nil)
@@ -93,7 +93,7 @@ return ({
 
 				expect(NO.KindOf(fake("func_brush", {parent = fake("func_door_rotating")}))).to.equal(nil)
 				expect(NO.KindOf(fake("func_brush", {parent = fake("prop_door_rotating")}))).to.equal(nil)
-				expect(NO.KindOf(fake("func_brush", {parent = fake("func_door", {locked = true})}))).to.equal("locked")
+				expect(NO.KindOf(fake("func_brush", {parent = fake("func_door", {locked = true})}))).to.equal(nil)
 				expect(NO.KindOf(fake("func_brush", {parent = fake("func_brush")}))).to.equal("fixed")
 				expect(NO.KindOf(fake("func_brush", {parent = fake("func_brush", {parent = fake("func_door_rotating")})}))).to.equal(nil) -- gm_lakeview: the steps of a stair that is a door
 				expect(NO.KindOf(fake("func_brush", {parent = fake("func_tracktrain")}))).to.equal(nil) -- gm_lakeview: the cage of a lift
@@ -198,7 +198,7 @@ return ({
 			end
 		},
 		{
-			name = "a breakable that something carries: a wall like any other when the carrier stays where it is (a frame that is a fixed prop or a func_brush), and still glass there; what its carrier is when that one moves or is locked",
+			name = "a breakable that something carries: a wall like any other when the carrier stays where it is (a frame that is a fixed prop or a func_brush), and still glass there; no wall when that one moves, locked or not",
 			func = function()
 				local pane = function(parent) return NO.KindOf(fake("func_breakable", {parent = parent})) end
 				expect(pane(fake("prop_dynamic"))).to.equal("glass")
@@ -207,7 +207,7 @@ return ({
 				expect(NO.KindOf(fake("func_brush", {parent = fake("prop_dynamic")}))).to.equal("fixed")
 				expect(pane(fake("prop_dynamic", {parent = fake("func_door")}))).to.equal(nil)
 				expect(pane(fake("func_door"))).to.equal(nil)
-				expect(pane(fake("func_door", {locked = true}))).to.equal("locked")
+				expect(pane(fake("func_door", {locked = true}))).to.equal(nil)
 			end
 		},
 		{
@@ -293,22 +293,15 @@ return ({
 			end
 		},
 		{
-			name = "NG.TraceWorld, NG.World (engine): a locked door stops a body, except while the doors are open for the ladders (W.OpenDoors); a pane still does",
+			name = "NG.WallFilters: a locked hatch stops neither a body nor a line, for the floors and for the ladders under it (rp_downtown_v2); a pane does",
 			func = function()
-				local at = sky()
-				local crate = make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
-				local z, kind = at.z - 45, "locked"
-				stub(NO, "KindOf", function(e) return e == crate and kind or nil end)
-				stub(NO, "IsFixed", function() return false end)
-				local W = NG.TraceWorld({entities = 2})
-				expect(W.fits(at.x, at.y, z)).to.beFalse()
-				W.OpenDoors(true)
-				expect(W.fits(at.x, at.y, z)).to.beTrue()
-				kind = "glass"
-				expect(W.fits(at.x, at.y, z)).to.beFalse()
-				kind = "locked"
-				W.OpenDoors(false)
-				expect(W.fits(at.x, at.y, z)).to.beFalse()
+				local body, line = NG.WallFilters(2)
+
+				for want, e in pairs({[false] = fake("func_door_rotating", {locked = true}), [true] = fake("func_breakable")}) do
+					e.IsWorld = function() return false end
+					expect(body(e) == true).to.equal(want)
+					expect(line(e) == true).to.equal(want)
+				end
 			end
 		},
 		{

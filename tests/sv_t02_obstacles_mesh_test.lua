@@ -170,14 +170,14 @@ return ({
 	end,
 	cases = {
 		{
-			name = "the empty doorway joins the rooms; a func_brush, a locked func_door and a locked func_door_rotating close it, and no floor of the rooms is lost",
+			name = "the empty doorway joins the rooms; a func_brush closes it, a locked func_door and a locked func_door_rotating do not, and no floor of the rooms is lost",
 			skip = missing(),
 			func = function()
 				check("nothing", 2, true)
 
 				for what, v in pairs({func_brush = {}, func_door = {spawnflags = "2048"}, func_door_rotating = {spawnflags = "2048"}}) do
 					local e = put(what, wallModel(), origin.x, origin.y, slabTop, v)
-					check(what, 2, false)
+					check(what, 2, what ~= "func_brush")
 					away(e)
 				end
 			end

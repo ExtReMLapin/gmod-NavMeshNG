@@ -340,27 +340,8 @@ return ({
 			end
 		},
 		{
-			name = "a ladder under a locked hatch is one: somebody may open it (rp_downtown_v2, owner, 2026-12-29); the lid is a wall again for the rest of the generation. One behind a dumpster is climbed from the floor in front of it (d1_trainstation_02)",
+			name = "a ladder behind a dumpster is climbed from the floor in front of it (d1_trainstation_02)",
 			func = function()
-				local lid = {190, 260, 250, 320, 196, 200}
-				local shaft = {{250, 0, 600, 600, 0, 600}, {0, 0, 190, 600, 184, 200}, {190, 0, 250, 260, 184, 200}, {190, 320, 250, 600, 184, 200}, lid}
-				local W = world(shaft)
-				expect(#find(W, {boxes = {BRUSH}})).to.equal(0)
-
-				local calls = {}
-
-				function W.OpenDoors(on)
-					calls[#calls + 1] = tostring(on)
-
-					for k = 1, 6 do lid[k] = on and 99999 or ({190, 260, 250, 320, 196, 200})[k] end
-				end
-
-				local list = find(W, {boxes = {BRUSH}})
-				expect(#list).to.equal(1)
-				expect(list[1].bottom[3]).to.equal(0)
-				expect(list[1].top[3]).to.equal(200)
-				expect(table.concat(calls, " ")).to.equal("true false")
-
 				-- 28 u deep and 54 u high, 58 u under the first rung
 				local bin, ground = world({BUILDING, {219, 200, 247, 400, 0, 54}}), world({BUILDING})
 				bin.below, bin.floor = ground.below, ground.floor -- a frozen prop_physics stops a body, its top is no floor

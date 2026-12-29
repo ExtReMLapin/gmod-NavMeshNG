@@ -739,7 +739,8 @@ return ({
 				local ladder
 				navmesh = {
 					Reset = function() calls[#calls + 1] = "reset" end,
-					GetNavAreaCount = function() return #made end, -- NM-13: NavMeshNG.NavBlocked.Ask (called by Rebuild) counts the areas
+					GetNavAreaCount = function() return #made end, -- NM-13: NavMeshNG.NavBlocked.Ask (called by Rebuild) counts the areas and tests them later
+					GetAllNavAreas = function() return {} end,
 					CreateNavArea = newArea,
 					FindInBox = function() return {} end, -- NL.Create takes off the joins the engine made by itself: this one makes none
 					CreateNavLadder = function(top, bottom, width, normal, kind)

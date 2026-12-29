@@ -240,7 +240,7 @@ return ({
 			end
 		},
 		{
-			name = "the two positions of a door that turns or slides; none for a lift, a locked door, any other thing",
+			name = "the two positions of a door that turns or slides; a locked one too; none for a lift, any other thing",
 			func = function()
 				local turn = NW.Poses(mover("func_door_rotating", {m_vecAngle1 = Vector(0, 0, 0), m_vecAngle2 = Vector(90, 0, 0)}, Vector(1, 2, 3)))
 				expect(#turn).to.equal(2)
@@ -250,7 +250,7 @@ return ({
 				expect(#slide).to.equal(2)
 				expect(slide[2].pos.x).to.equal(200)
 				expect(#NW.Poses(mover("func_door", {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 0, 300)}))).to.equal(0)
-				expect(#NW.Poses(mover("func_door", {m_bLocked = true, m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(0)
+				expect(#NW.Poses(mover("func_door", {m_bLocked = true, m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(2)
 				expect(#NW.Poses(mover("func_tracktrain", {}))).to.equal(0)
 			end
 		},

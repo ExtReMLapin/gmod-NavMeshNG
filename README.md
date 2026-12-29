@@ -21,7 +21,7 @@ A better way to solve this problem would be a native multithreaded generator but
 | **Crouch areas** | low passages are in the mesh and marked as such |
 | **Ladders** | found by itself, on the right side, joined at the foot and at the top |
 | **Stairs and moving walkways** | stairs are marked; folding stairs, drawbridges and hatches have their floor in the mesh |
-| **Real walls** | locked doors, glass, breakables and props fixed by the map block the way |
+| **Real walls** | glass, breakables and props fixed by the map block the way; a door never does, even locked |
 | **Water that rises** | while moving water covers a floor, no path leads into it, and a bot caught there finds the way out |
 | **No useless areas** | the 3D skybox, deep water and the invisible floors under the map are left out |
 | **Indoors or outdoors** | one fast call for other addons, on the server and on the client |
@@ -111,7 +111,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 097 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 101 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

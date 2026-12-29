@@ -18,7 +18,7 @@
 --   B.CanBuildLadders() -> bool            the soldier has a ladder pass and its setting asks for it (the end of a build tests this first)
 --   B.BuildLadders() -> ok, n | nil        the ladder links of the loaded map, when the soldier's setting asks for them
 --   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
---   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
+--   B.ObstacleKind(ent) -> kind | nil      "breakable", "glass", "fixed" for a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
 --   B.PropFixed(ent) -> bool               a solid prop the map made and nobody moves: the same rule
 --   B.PropFloor(ent) -> bool               such a prop that is walked on: a prop_dynamic nothing can move, take away or break, or a plank
 --   B.MarkBad(id, why) / B.UnmarkBad(id, why)    the soldier's set of bad areas

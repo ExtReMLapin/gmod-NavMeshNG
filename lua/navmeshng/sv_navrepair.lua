@@ -1,11 +1,11 @@
 -- NM-18 RUNTIME REPAIR OF A LOADED ENGINE MESH (agent fmeshfix, 2026-11-27). The owner's gm_lakeview ships its OWN mesh (maps/gm_lakeview.nav, 2 174 areas, made by the map's author): the lint
--- of NM-16 (NavMeshNG.NavLint) found in it 30 pairs of areas that TOUCH, are at a walkable height difference, have no wall, pane or locked door between them and are NOT linked in either
+-- of NM-16 (NavMeshNG.NavLint) found in it 30 pairs of areas that TOUCH, are at a walkable height difference, have no wall or pane between them and are NOT linked in either
 -- direction (the owner's pair: areas 3365 (-320 338 72) and 3245 (-320 363 72), 10 x 25 u each, same level, gap 0); gm_funkis has 19 such pairs, gm_construct 1. Soldiers can neither plan
 -- through them nor use them. NM-16 fixed OUR generator; the maps' own meshes were left as they are. This file links those pairs IN MEMORY, when the map has loaded:
 --   - the pairs are the lint's: footprints that touch within 2 u, a height change a soldier walks (within 18 u both ways, down to 30 u one way), no link in a walkable direction, and the
 --     body (the generator's hull, 26 x 26 x 18..72) walks across the shared edge at the connection height (NM-16's NG.TouchLinks test): NavLint.Lint with opt.walk, `why == nil`;
 --   - STRICT: when in doubt it does not link (the mapper may have cut it on purpose). Every pair it leaves is counted under its reason: wall (the world), entity (a pane of glass, a
---     breakable, a locked door, a func_wall: the soldier's obstacle kinds, glass included), nofloor (no solid floor within 48 u of the area under the seam: the mesh floats there), oneway (a step pair with one way linked already: a mapper's choice), avoid
+--     breakable, a func_wall: the soldier's obstacle kinds, glass included), nofloor (no solid floor within 48 u of the area under the seam: the mesh floats there), oneway (a step pair with one way linked already: a mapper's choice), avoid
 --     (NAV_MESH_AVOID), blocked (the engine's blocked or underwater areas), isolated (two areas that have no link with anything), and the ORPHANS (an area with no link at all that nothing can be joined to) are listed and marked unusable for goals;
 --   - a flat or step pair is linked both ways, a drop above 18 u one way (down);
 --   - IN MEMORY ONLY: CNavArea:ConnectTo. navmesh.Save is never called, nothing is written to maps/. Every link is recorded so that navmeshng_navrepair_undo takes it back (CNavArea:Disconnect);
@@ -26,7 +26,7 @@
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_navrepair", "1", "NM-18: 1 = when the map has loaded, the areas of the map's OWN navmesh that touch, are at a walkable height, have no wall, pane or locked door between them and are not linked get a link (in memory only, nothing is saved; strict: when in doubt no link; time-sliced by navmeshng_navprep_ms_per_frame). 0 = never. navmeshng_navrepair_undo takes the links back")
+NavMeshNG.AddCvar("navmeshng_navrepair", "1", "NM-18: 1 = when the map has loaded, the areas of the map's OWN navmesh that touch, are at a walkable height, have no wall or pane between them and are not linked get a link (in memory only, nothing is saved; strict: when in doubt no link; time-sliced by navmeshng_navprep_ms_per_frame). 0 = never. navmeshng_navrepair_undo takes the links back")
 
 local NR = {}
 NavMeshNG.NavRepair = NR
@@ -254,7 +254,7 @@ NR.State.Print = function(line)
 end
 
 -- The body's walk a -> b, as the generator's own sweep (NG.TraceWorld: one hull trace between the two points, one body wide, 18 u over the floor to 72), with the entities the soldier
--- cannot pass (the obstacle kinds: a locked door, a named or non-glass breakable, a func_wall, a PANE of glass too; a prop the map fixed in place), and the floor looked at under each end. A drop: across at the high
+-- cannot pass (the obstacle kinds: a named or non-glass breakable, a func_wall, a PANE of glass too; a prop the map fixed in place), and the floor looked at under each end. A drop: across at the high
 -- floor, then straight down (the straight line would clip the ledge). Returns nil (the body walks), "wall", "entity:<class>" or "nofloor".
 NR.State.Walk = function()
 	local out = {}

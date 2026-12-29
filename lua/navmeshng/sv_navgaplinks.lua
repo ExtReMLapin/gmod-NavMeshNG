@@ -21,7 +21,7 @@
 --     * the GROUND sampled every SAMPLE (6 u) along the segment from the end of B to the end of A is continuous: no hole, no change over STEP (20 u: the soldier's StepHeight)
 --       between two samples (a ledge or the flank of a flight, where the ground falls at once, is NOT a stair and is left one way);
 --     * that ground is the areas' own: at each end within STEP of the area's height (an upper area that hangs over the low floor is a ledge, and its gap is all flat ground);
---     * the body's sweep (the repair's own walk: a wall, a locked door, a pane, a breakable) passes between every two samples, at the height of the higher one;
+--     * the body's sweep (the repair's own walk: a wall, a pane, a breakable) passes between every two samples, at the height of the higher one;
 --     * neither area is blocked, underwater or NAV_MESH_AVOID;
 --     * the gap is a clean strip: the areas are apart on ONE axis (at least MIN_GAP 4 u) and overlap on the other by at least MIN_WIDTH (26 u, the body): a corner or a narrow
 --       overlap is left alone.

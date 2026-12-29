@@ -743,8 +743,6 @@ function NL.Find(W, opt)
 	boxes = NL.MergeBoxes(boxes)
 	st.brushes = #boxes
 
-	if W.OpenDoors then W.OpenDoors(true) end
-
 	local function refuse(x, y, z, why)
 		st.refused = st.refused + 1
 		st.why[#st.why + 1] = string.format("%d %d %d: %s", x, y, z, why)
@@ -779,8 +777,6 @@ function NL.Find(W, opt)
 
 		if opt.yield then opt.yield() end
 	end
-
-	if W.OpenDoors then W.OpenDoors(false) end
 
 	st.usable = #list
 

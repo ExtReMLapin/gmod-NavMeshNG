@@ -2,10 +2,10 @@
 -- navmeshng_navgen_entities), the repair and the sliver pass ask through the bridge (B.ObstacleKind, B.PropFixed). It decides with the soldier addon there too: the mesh is saved and cached, it must not
 -- depend on who is installed. Taken from his sv_navobstacle.lua and sv_navprops.lua (GLASS-1, FPROPS): the rule alone, not his path costs nor his pass over the links of a loaded mesh.
 --
---   NO.KindOf(ent) -> "glass" | "breakable" | "locked" | "fixed" | nil
+--   NO.KindOf(ent) -> "glass" | "breakable" | "fixed" | nil
 --        glass      a pane a shot breaks (navmeshng_navgen_entities 1 lets a body through)      breakable  any other func_breakable: a named window, wood, unbreakable glass
---        locked     a locked func_door / func_door_rotating                                     fixed      a func_wall, func_brush, mirror, monitor...: a brush that stays where it is
---        nil        no wall: a door that opens (a prop_door_rotating always does, its lock is a matter of the game: who owns the house), a mover, a player, a prop (below)
+--        fixed      a func_wall, func_brush, mirror, monitor...: a brush that stays where it is
+--        nil        no wall: a door, locked or not (a lock is a state: a key, a button or the scenario opens it; the way behind it is in the mesh, and what to do there is the NPC's affair; owner, 2026-12-29), a mover, a player, a prop (below)
 --   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze. Never one that a player or a script spawned
 --        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
@@ -17,7 +17,6 @@ NavMeshNG.NavObstacle = NO
 
 local BRUSH = {func_wall = true, func_wall_toggle = true, func_brush = true, func_reflective_glass = true, func_monitor = true, func_lod = true, func_conveyor = true}
 local BREAKABLE = {func_breakable = true, func_breakable_surf = true}
-local DOOR = {func_door = true, func_door_rotating = true}
 local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true}
 -- the spawn flag "motion disabled" of each: the mapper froze it
 local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768}
@@ -34,8 +33,6 @@ function NO.KindOf(ent)
 	if not IsValid(ent) then return nil end
 
 	local class = ent:GetClass()
-
-	if DOOR[class] then return ent:GetInternalVariable("m_bLocked") == true and "locked" or nil end
 
 	local kind = BRUSH[class] and "fixed" or BREAKABLE[class] and (breaks(ent, class) and "glass" or "breakable") or nil
 	local parent = kind and ent:GetParent()

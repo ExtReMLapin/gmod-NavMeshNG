@@ -3,26 +3,29 @@
 -- item 8 (the same expression in three copies of the SDK)
 --
 -- WHY. A mesh built in memory (NG.ToNavMesh, the snapshot / cache readers) starts with none of the engine's "blocked" marks: an area whose centre is in solid is walkable for every
--- path until the engine's own test has run. The engine's test is the console command `nav_update_blocked` (one frame, every area: 6.6 s on a mesh of 39 561 areas, measured), so the
--- generator only asked for it up to NG.BLOCKED_MAX (10 000) areas and a bigger mesh kept NO mark (stats.blockedSkipped): a path could cross a wall there.
+-- path until the engine's own test has run. The engine's test is the console command `nav_update_blocked` (one frame, every area: 6.6 s on a mesh of 39 561 areas, measured), and it
+-- takes the window fixed to a door for a wall: the floor of an open door stays red (gm_late; owner, 2026-12-29). So it is only used when this test is off.
 -- WHAT. The same test in Lua, a few hundred areas a frame (the budget `navmeshng_navprep_ms_per_frame`, a timer that exists only while it runs): the hull the engine uses
 -- (half width MIN(size / 2 - 5, 16) on each axis, NB.BOTTOM to NB.TOP u over the centre, calibrated on the engine's marks) is traced in place against the world and the solid entities
--- except doors and breakables (what the engine ignores); an area it does not fit in gets `MarkAsBlocked()`, and the attribute bit NAV_MESH_NAV_BLOCKER that call also sets (the engine's own
+-- except breakables, doors (what the engine ignores) and what is fixed to a door; an area it does not fit in gets `MarkAsBlocked()`, and the attribute bit NAV_MESH_NAV_BLOCKER that call also sets (the engine's own
 -- marks never carry it: FIX-4 of sv_jobutil.lua) is taken off again unless the area had it. Marks only: nothing is written to maps/.
 --
 --   NB.Wanted() -> bool                       navmeshng_navgen_blocked_slice
 --   NB.Hull(area) -> halfX, halfY             (pure) the half widths of the hull
 --   NB.Start(areas, opts, onDone) -> true | false, why    the sliced run (opts.every: areas between two looks at the clock, default 25); onDone(result | nil, why)
 --                                             result = {tested, marked, skipped, frames, worstMs, ms}
---   NB.Schedule(reason, opts) -> true | false, why        the run over the mesh in memory (what NG.ToNavMesh calls above NG.BLOCKED_MAX areas)
---   NB.Ask(reason)                            what the mesh readers (a snapshot, a restored backup) call after laying a mesh down: the engine's command up to NB.MAX_COMMAND areas, the sliced run above it
+--   NB.Schedule(reason, opts) -> true | false, why        the run over the mesh in memory that lives now
+--   NB.Ask(reason) -> "sliced" | "command" | nil   what whoever laid a mesh down calls: every mark that a new mesh lacks
+--   NB.LockedDoors() -> n                     gives the locked prop_door_rotating the game's own red again
+--   NB.Loaded()                               the same for a mesh the game read as the map loaded, and takes off the red a window of a door left
+--   NB.IsWall(ent) -> bool                    does it make the area it stands on red
 --   NB.Step() / NB.Busy() / NB.Cancel() / NB.Mark(area)
 --   NB.FuncNav(reason) -> {avoid, prefer, blocker} | nil   NM-14: puts back the marks of the map's func_nav_* brushes on a mesh that replaced the old one (navmeshng_navgen_func_nav)
 -- Test seams: NB.State.Test(area) -> bool, NB.State.Mark(area), NB.State.Clock() -> s, NB.State.Count() -> areas in the mesh, NB.State.FuncNavEntities() -> the func_nav_* brushes.
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_navgen_blocked_slice", "1", "NM-13: the engine's 'blocked' marks (an area whose centre is inside solid) of a navmesh the addon made itself are found over several frames by the same hull test as the engine's (a few hundred areas a frame, navmeshng_navprep_ms_per_frame) when the mesh has more than 10 000 areas, where the engine's own command nav_update_blocked froze the game 6.6 s in one frame and was skipped (a path could cross a wall there). 0 = skipped as before")
+NavMeshNG.AddCvar("navmeshng_navgen_blocked_slice", "1", "NM-13: the engine's 'blocked' marks (an area whose centre is inside solid) of a navmesh the addon made itself are found over several frames by the same hull test as the engine's (a few hundred areas a frame, navmeshng_navprep_ms_per_frame), which knows that the window of a door is the door; as a map loads, the marks its doors got wrong in the mesh the game read are put right. 0 = the engine's own command nav_update_blocked, up to 10 000 areas (it does them in one frame: 6.6 s for 39 561), nothing above: the floor of a door with a window stays blocked")
 
 NavMeshNG.AddCvar("navmeshng_navgen_func_nav", "1", "NM-14: after our generator (or a snapshot / cache reader) laid a new mesh down, the map's func_nav_avoid, func_nav_prefer and func_nav_blocker brushes mark its areas again (the engine only marks when a brush spawns or gets an input: measured on gm_lakeview, a brush that existed before the replacement left 0 marks on the 13 610 new areas). The engine's own code does it: Enable (avoid, prefer) or BlockNav (blocker) is fired once per brush that did not start disabled. 0 = the new mesh keeps no func_nav_* mark")
 
@@ -35,7 +38,7 @@ NB.BOTTOM = 30 -- u over the centre: CALIBRATED against the engine's own command
 NB.TOP = 40 -- every pair bottom 26 to 35 / top 33 to 44 gives exactly the engine's marks on both meshes (gm_construct 10 of 10, 0 extra; gm_lakeview 4 of 4, 0 extra): the middle of that range
 NB.NAV_BLOCKER = 65536
 NB.EVERY = 25
-NB.MAX_COMMAND = 10000 -- NG.BLOCKED_MAX: the engine's command is one frame of work for every area
+NB.MAX_COMMAND = 10000 -- areas: the engine's command does them all in one frame (6.6 s for 39 561)
 NB.State = {}
 
 local MASK = MASK_NPCSOLID_BRUSHONLY
@@ -59,19 +62,21 @@ local to = Vector(0, 0, 0)
 local mins, maxs = Vector(0, 0, NB.BOTTOM), Vector(0, 0, NB.TOP)
 
 -- the world and the solid entities the engine's test does not skip: players, NPCs, doors and breakables are no wall
-local function filter(ent)
-	if ent:IsWorld() then
-		return true
-	end
+-- What is fixed to a door is the door: the engine's own test does not know that, and the window of a door (gm_late, a func_reflective_glass) made its floor red for ever.
+function NB.IsWall(ent)
+	if ent:IsWorld() then return true end
+	if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() then return false end
 
-	if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() or IGNORED[ent:GetClass()] then
-		return false
+	while IsValid(ent) do
+		if IGNORED[ent:GetClass()] then return false end
+
+		ent = ent:GetParent()
 	end
 
 	return true
 end
 
-local tr = {start = from, endpos = to, mask = MASK, output = res, mins = mins, maxs = maxs, filter = filter}
+local tr = {start = from, endpos = to, mask = MASK, output = res, mins = mins, maxs = maxs, filter = NB.IsWall}
 
 NB.State.Test = function(area)
 	if not IsValid(area) then
@@ -263,32 +268,90 @@ local function report(result, why)
 	end
 end
 
--- NM-14: a second after a mesh was laid down (the engine's blocked command has run by then) the func_nav_* brushes mark it
-function NB.AfterMesh(reason)
-	if (NavMeshNG.Cvar("navmeshng_navgen_func_nav") or 0) > 0 then
-		NavMeshNG.SafeTimer("navmeshng_navgen_func_nav", 1, 1, function()
-			local r = NB.FuncNav(reason)
+NB.State.Doors = function(class) return ents.FindByClass(class) end
+NB.State.AreasIn = function(lo, hi) return navmesh.FindInBox(lo, hi) end
 
-			NB.lastFuncNav = r -- what the last run did (the tools and the tests read it)
+-- The game itself marks the floor of a prop_door_rotating when it is locked and takes the mark off when it is unlocked, never when a mesh comes. Lock again: it marks the new areas. Returns how many
+function NB.LockedDoors()
+	local n = 0
 
-			if r and r.avoid + r.prefer + r.blocker > 0 then
-				print(string.format("[NavMeshNG] func_nav_* marks put back on the new mesh (navmeshng_navgen_func_nav): %d avoid, %d prefer, %d blocker", r.avoid, r.prefer, r.blocker))
+	for _, door in ipairs(NB.State.Doors("prop_door_rotating")) do
+		if IsValid(door) and door:GetInternalVariable("m_bLocked") == true then
+			door:Fire("Lock")
+			n = n + 1
+		end
+	end
+
+	return n
+end
+
+local GIVEN = bit.bor(NB.NAV_BLOCKER, 268435456, 0x80000000) -- the marks somebody asked for: MarkAsBlocked, a locked prop_door_rotating, a func_nav_blocker
+local ROUND, OVER = Vector(NB.HALF_WIDTH, NB.HALF_WIDTH, 0), Vector(0, 0, NB.TOP)
+
+local function freeUnder(ent)
+	for _, child in ipairs(ent:GetChildren()) do
+		if IsValid(child) then
+			if not IGNORED[child:GetClass()] then
+				local lo, hi = child:WorldSpaceAABB()
+
+				for _, area in ipairs(NB.State.AreasIn(lo - ROUND - OVER, hi + ROUND)) do
+					if area:IsBlocked() and bit.band(area:GetAttributes(), GIVEN) == 0 and not NB.State.Test(area) then area:MarkAsUnblocked() end
+				end
 			end
-		end)
+
+			freeUnder(child)
+		end
 	end
 end
 
--- After a reader laid a mesh down: the engine's own command while it is cheap, the sliced run for a big mesh (a reader called the command at any size before NM-13).
+-- A mesh the game read itself as the map loaded has the marks of the game's own test, false under the window of a door, and none of a locked prop_door_rotating (gm_late, rp_downtown_v2, without
+-- this addon too). Only the doors are looked at
+function NB.Loaded()
+	for _, class in ipairs({"prop_door_rotating", "func_door", "func_door_rotating"}) do
+		for _, door in ipairs(NB.State.Doors(class)) do
+			if IsValid(door) then freeUnder(door) end
+		end
+	end
+
+	NB.LockedDoors()
+end
+
+-- the game marks a little after the mesh is there, and again 1.02 s (measured) after a cleanup has made the doors anew
+local function soon()
+	if NB.Wanted() then NavMeshNG.SafeTimer("navmeshng_navblocked_loaded", 2, 1, NB.Loaded) end
+end
+
+hook.Add("NavMeshNG_MeshReady", "navmeshng_navblocked", function(info)
+	if info.source == "loaded" then soon() end
+end)
+
+hook.Add("PostCleanupMap", "navmeshng_navblocked", function() soon() end)
+
+-- NM-14: a second after a mesh was laid down the locked doors and the func_nav_* brushes mark it
+function NB.AfterMesh(reason)
+	NavMeshNG.SafeTimer("navmeshng_navgen_func_nav", 1, 1, function()
+		NB.LockedDoors()
+		local r = NB.FuncNav(reason)
+
+		NB.lastFuncNav = r -- what the last run did (the tools and the tests read it)
+
+		if r and r.avoid + r.prefer + r.blocker > 0 then
+			print(string.format("[NavMeshNG] func_nav_* marks put back on the new mesh (navmeshng_navgen_func_nav): %d avoid, %d prefer, %d blocker", r.avoid, r.prefer, r.blocker))
+		end
+	end)
+end
+
+-- After a mesh was laid down (a build, a cache, a snapshot, a backup): "sliced" = our own test, over the next frames; "command" = the engine's, when ours is off and the mesh is small enough for one frame; nil = neither
 function NB.Ask(reason)
 	NB.AfterMesh(reason)
+	NB.Cancel() -- a run over the mesh before
 
-	if navmesh.GetNavAreaCount() > NB.MAX_COMMAND and NB.Wanted() then
-		return NB.Schedule(reason)
-	end
+	if NB.Schedule(reason) then return "sliced" end
+	if NB.Wanted() or navmesh.GetNavAreaCount() > NB.MAX_COMMAND then return nil end
 
 	RunConsoleCommand("nav_update_blocked")
 
-	return true
+	return "command"
 end
 
 -- Starts the run over the mesh in memory.

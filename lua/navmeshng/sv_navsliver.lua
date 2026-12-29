@@ -458,7 +458,7 @@ NSL.State.Print = function(line)
 	print(line)
 end
 
--- the body's three questions to the world: it stops at the world and at the entities the mesh treats as obstacles (a locked door, a pane, a fixed prop: window bars, a machine), as navmeshng_navgen_entities
+-- the body's three questions to the world: it stops at the world and at the entities the mesh treats as obstacles (a pane, a fixed prop: window bars, a machine), as navmeshng_navgen_entities
 -- says for the generation (1: not at a pane; 0: at no prop): the pass must not take away what the generation just made
 NSL.State.World = function()
 	local out = {}

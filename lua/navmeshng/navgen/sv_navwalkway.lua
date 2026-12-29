@@ -4,7 +4,7 @@
 -- Nothing is moved: the shape of the piece is read in the map file (its brushes) and set down in the two positions of its door by calculation. A position counts when a body crosses the void on it from one
 -- floor to another; there the generator's world seam W has one more floor, and the areas and the links come out like those of any floor.
 -- A gap narrower than a body between the piece and the floor (14 u at the foot of those stairs) stops nobody: the floor goes on over it (NW.LIP on each side).
--- Not here: lifts and trains (the way is not there, it carries you), a locked door (it stays the wall it is).
+-- Not here: lifts and trains (the way is not there, it carries you).
 --   NW.Find(W, opt) -> list, stats     the pieces that are a way: {name, class, solids}; stats = {pieces (that move and are large enough), ways, why (the map file could not be read)}; opt.yield
 --   NW.Shapes(opt) -> list, stats      every moving piece in both positions, a way or not: for who has the mesh to tell them apart (sv_roomscan.lua)
 --   NW.World(W, list) -> W             the same world with the floor of these pieces
@@ -42,8 +42,6 @@ end
 
 function NW.Poses(ent)
 	local class = ent:GetClass()
-
-	if ent:GetInternalVariable("m_bLocked") == true then return {} end
 
 	if class == "func_door_rotating" then
 		local a, b = ent:GetInternalVariable("m_vecAngle1"), ent:GetInternalVariable("m_vecAngle2")
