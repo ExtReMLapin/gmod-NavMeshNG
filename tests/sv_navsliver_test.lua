@@ -435,6 +435,32 @@ return ({
 			end
 		},
 		{
+			name = "Bake: a link the generator's body walked both ways, step by step (NSL.Walks), is neither a perch nor a slope, whatever the planes of the two areas say; a link one way only is still judged",
+			func = function()
+				local list, byId = mesh({{11, 0, 0, 100, 100, 192, links = {12}}, {12, 110, 0, 123, 180, 224, links = {11}}})
+				local made = {[3] = list[1], [5] = list[2]}
+
+				NSL.State.Areas = function() return list end
+				NSL.State.World = function() return world({floorZ = function() return 192 end}) end
+
+				local walks = NSL.Walks({[3] = {[5] = true}, [5] = {[3] = true}}, made)
+
+				expect(walks(11, 12)).to.beTrue()
+				expect(walks(12, 11)).to.beTrue()
+				expect(walks(11, 99)).to.beFalse()
+				expect(NSL.Bake(nil, walks).perch).to.equal(0)
+				expect(byId[11].to[12]).to.beTrue()
+
+				NSL.Reset()
+
+				local falls = NSL.Walks({[3] = {}, [5] = {[3] = true}}, made)
+
+				expect(falls(12, 11)).to.beFalse()
+				expect(NSL.Bake(nil, falls).perch).to.equal(1)
+				expect(byId[11].to[12]).to.beNil()
+			end
+		},
+		{
 			name = "NM-19 (fperf3): WasCut says which links the pass took away (by area id, one direction), so the repair of sv_navrepair.lua does not give them back; Undo and Reset forget them",
 			func = function()
 				local list = mesh({{1, 0, 0, 100, 100, 192, links = {2}}, {2, 110, 0, 123, 180, 224, links = {1}}})

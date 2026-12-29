@@ -26,7 +26,7 @@
 --   NSL.JudgePerch(f) -> "perch" | nil              f = {rise, w, l (the high area), stair (both areas of one flight)}                                                      (pure)
 --   NSL.JudgeSteep(f) -> "steep" | nil              f = {dz, gap, solid (the body starts in the world at one of the three places)}                                         (pure)
 --   NSL.Points(A, half) -> {{x, y}, ...}            NSL.WayRound(out, skip, hops, into, gone) -> bool   (pure) every way through `skip` exists without it
---   NSL.PlanMesh(areas, yield [, {all = true}]) -> plan   the plan of a mesh read by NavRepair.Read on the live world (nothing touched; all: the convars are not asked)
+--   NSL.PlanMesh(areas, yield [, {all = true, walks = NSL.Walks(adj, made)}]) -> plan   the plan of a mesh read by NavRepair.Read on the live world (nothing touched; all: the convars are not asked)
 --   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ}, opt.stairEdge(a, b), opt.yield
 --   NSL.Run(opt) -> res     NSL.Start() -> bool, why     NSL.Undo() -> n     NSL.Marked(id) -> bool     NSL.Links() -> list     NSL.Count() -> n     NSL.Result() -> res     NSL.Line() -> string | nil
 --   NSL.Summary(res) -> string     NSL.Reset()
@@ -564,10 +564,13 @@ end
 function NSL.PlanMesh(areas, yield, opt)
 	opt = opt or {}
 
+	local flight, walks = stairEdges(areas, yield), opt.walks
+	local stairEdge = walks and function(a, b) return flight(a, b) or walks(areas[a].id, areas[b].id) end or flight
+
 	local on = (NavMeshNG.Cvar("navmeshng_navsliver") or 0) ~= 0
 	local steep = (NavMeshNG.Cvar("navmeshng_navsteep") or 0) ~= 0
 
-	return NSL.Plan(areas, {world = NSL.State.World(), stairEdge = stairEdges(areas, yield), sliver = opt.all or on, perch = opt.all or on, steep = opt.all or steep, yield = yield})
+	return NSL.Plan(areas, {world = NSL.State.World(), stairEdge = stairEdge, sliver = opt.all or on, perch = opt.all or on, steep = opt.all or steep, yield = yield})
 end
 
 local function execute(opt)
@@ -595,7 +598,7 @@ local function execute(opt)
 
 	if done and pre == done.pre then done, result = nil, nil end
 
-	local plan = NSL.PlanMesh(areas, yield)
+	local plan = NSL.PlanMesh(areas, yield, {walks = opt.walks})
 	local why2 = gates(opt.baking)
 
 	if why2 then return skip(why2) end
@@ -663,14 +666,28 @@ function NSL.Run(opt)
 	return execute(opt or {})
 end
 
+-- (from id, to id) -> did the flood walk between the two areas both ways? adj = L.adj of the generator's links, made[rect] = the engine's area
+function NSL.Walks(adj, made)
+	local rectOf = {}
+
+	for r, a in pairs(made) do rectOf[a:GetID()] = r end
+
+	return function(from, to)
+		local a, b = rectOf[from], rectOf[to]
+
+		return a ~= nil and b ~= nil and adj[a][b] == true and adj[b][a] == true
+	end
+end
+
 -- issue 1: the pass as the last step of a generation: its cuts are in the mesh that is counted, cached and saved
-function NSL.Bake(yield)
+-- `walks` (NSL.Walks, optional): the links the generator's body walked are no perch and no slope: the planes of two long areas can stand 20 u apart over a step of 15 (gm_lakeview: ledges cut off)
+function NSL.Bake(yield, walks)
 	if run then
 		NavMeshNG.StopTick(HOOK)
 		run = nil
 	end
 
-	local res = execute({yield = yield, baking = true})
+	local res = execute({yield = yield, baking = true, walks = walks})
 	res.baked = true
 
 	if not res.skipped and res.removed + res.precise > 0 then NSL.State.Print(NSL.Summary(res)) end

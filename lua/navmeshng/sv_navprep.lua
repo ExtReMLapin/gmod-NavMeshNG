@@ -889,7 +889,7 @@ function NP.Generate(opts)
 	r.provider = provider
 	r.areas = navmesh.GetNavAreaCount()
 	-- issue 1: the narrow and steep links are taken out HERE, before the mesh is counted, cached or saved, not again at each load (sv_navsliver.lua)
-	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas") end) end
+	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas") end, NavMeshNG.NavSliver.Walks(plan.L.adj, made)) end
 
 	r.links = NG.CountLinks(navmesh.GetAllNavAreas(), opts.tick and function() opts.tick(1, 1, "areas") end) -- O3: the count hands the frame back too
 
