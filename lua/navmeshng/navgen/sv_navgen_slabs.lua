@@ -214,22 +214,15 @@ function NG.DropSlabs(W, G, opt)
 
 	compact(G, dead)
 
-	local under, layer = G.sampleWorld or W, G.layer
-	local V = setmetatable({}, {__index = under})
+	local layer = G.layer
 
-	for _, name in ipairs({"fits", "fitsLow"}) do
-		local ask = under[name]
-
-		if ask then
-			V[name] = function(x, y, z)
-				for _, at in ipairs(refused[NG.Key(floor(x / cell + 0.5), floor(y / cell + 0.5))] or {}) do
-					if abs(at - z) < layer then return false end
-				end
-
-				return ask(x, y, z)
-			end
+	local V = NG.RefuseWorld(G.sampleWorld or W, function(x, y, z)
+		for _, at in ipairs(refused[NG.Key(floor(x / cell + 0.5), floor(y / cell + 0.5))] or {}) do
+			if abs(at - z) < layer then return true end
 		end
-	end
+
+		return false
+	end)
 
 	G.sampleWorld = V
 

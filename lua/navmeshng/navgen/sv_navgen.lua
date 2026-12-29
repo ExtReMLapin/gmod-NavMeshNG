@@ -513,29 +513,19 @@ end
 -- the contents at z + WATER_DEEP). A seed under deep water starts no flood (G.seedsWater). A world without W.deep is not filtered. A shallow ford is a cell like any other.
 NG.WATER_DEEP = 64
 
-local function waterWorld(W, G)
-	local deep, fits, fitsLow = W.deep, W.fits, W.fitsLow
+-- W where the body does not fit at a point that refuse(x, y, z) takes (the flood and the later passes see it as a wall there)
+function NG.RefuseWorld(W, refuse)
 	local V = setmetatable({}, {__index = W})
 
-	V.fits = function(x, y, z)
-		if deep(x, y, z) then
-			G.waterRefused = G.waterRefused + 1
+	for _, name in ipairs({"fits", "fitsLow"}) do
+		local ask = W[name]
 
-			return false
-		end
+		if ask then
+			V[name] = function(x, y, z)
+				if refuse(x, y, z) then return false end
 
-		return fits(x, y, z)
-	end
-
-	if fitsLow then
-		V.fitsLow = function(x, y, z)
-			if deep(x, y, z) then
-				G.waterRefused = G.waterRefused + 1
-
-				return false
+				return ask(x, y, z)
 			end
-
-			return fitsLow(x, y, z)
 		end
 	end
 
@@ -563,36 +553,6 @@ local function onHidden(W, sd, x, y, z)
 	return hidden and (sky or not sd[4] or sd[7] == true)
 end
 
--- the world the flood sees: the body does not fit inside a box (the same seam trick as the water rule: BEFORE the trace of the real test)
-local function skyWorld(W, G, boxes)
-	local fits, fitsLow = W.fits, W.fitsLow
-	local V = setmetatable({}, {__index = W})
-
-	V.fits = function(x, y, z)
-		if boxAt(boxes, x, y, z) then
-			G.skyRefused = G.skyRefused + 1
-
-			return false
-		end
-
-		return fits(x, y, z)
-	end
-
-	if fitsLow then
-		V.fitsLow = function(x, y, z)
-			if boxAt(boxes, x, y, z) then
-				G.skyRefused = G.skyRefused + 1
-
-				return false
-			end
-
-			return fitsLow(x, y, z)
-		end
-	end
-
-	return V
-end
-
 function NG.Sample(W, seeds, opt)
 	local cell = (opt and opt.cell) or D.cell
 	local step = (opt and opt.step) or D.step
@@ -604,8 +564,26 @@ function NG.Sample(W, seeds, opt)
 	local deepAt = opt and opt.water and W.deep or nil -- NAVWATER1: nil = no water rule (off, or a world seam without W.deep)
 	local sky = opt and opt.exclude and #opt.exclude > 0 and opt.exclude or nil -- NAVSKY1: nil = no box
 
-	if deepAt then W = waterWorld(W, G) G.waterWorld = W end -- G.waterWorld: the same world for the later passes (edge rows, ledge walk, drop links...): deep water is not open floor to them either
-	if sky then W = skyWorld(W, G, sky) end
+	if deepAt then
+		W = NG.RefuseWorld(W, function(x, y, z)
+			if not deepAt(x, y, z) then return false end
+
+			G.waterRefused = G.waterRefused + 1
+
+			return true
+		end)
+	end
+
+	if sky then
+		W = NG.RefuseWorld(W, function(x, y, z)
+			if not boxAt(sky, x, y, z) then return false end
+
+			G.skyRefused = G.skyRefused + 1
+
+			return true
+		end)
+	end
+
 	if deepAt or sky then G.sampleWorld = W end -- NAVSKY1: the world as the flood saw it (water and boxes), for the passes after it
 	-- NM-11: opt.crouch (navmeshng_navgen_crouch) = also accept a cell where only the CROUCHED body fits (the world seam must offer W.fitsLow and W.sweepLow: a seam without them keeps the old behaviour)
 	G.cr, G.crouchCells = {}, 0
