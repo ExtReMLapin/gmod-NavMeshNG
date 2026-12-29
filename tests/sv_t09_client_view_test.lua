@@ -82,7 +82,7 @@ end
 -- opts.convars = {name = number}: convars of the server this client sees too (the host of a listen server shares them)
 local function newClient(opts)
 	opts = opts or {}
-	local C = {now = 100, hooks = {}, receivers = {}, convars = {}, errors = {}, asked = {}, quads = {}, lines = 0, texts = {}, rects = {}, boxes = {}, missing = {}, timers = {}}
+	local C = {now = 100, changed = {}, hooks = {}, receivers = {}, convars = {}, errors = {}, asked = {}, quads = {}, lines = 0, texts = {}, rects = {}, boxes = {}, missing = {}, timers = {}}
 	local sent = sentFiles()
 	local env = {CLIENT = true, SERVER = false}
 	C.env, C.sent = env, sent
@@ -121,7 +121,7 @@ local function newClient(opts)
 		Run = function() end,
 		GetTable = function() return C.hooks end
 	}
-	env.cvars = {AddChangeCallback = function() end, RemoveChangeCallback = function() end}
+	env.cvars = {AddChangeCallback = function(name, fn) C.changed[name] = fn end, RemoveChangeCallback = function() end}
 	env.timer = {Create = function(n, _, _, fn) C.timers[n] = fn end, Simple = function() end, Remove = function(n) C.timers[n] = nil end}
 	env.ErrorNoHalt = function(...) C.errors[#C.errors + 1] = table.concat({...}, "") end
 	env.print = function() end
@@ -695,6 +695,65 @@ return ({
 				expect(walked > 0 and walked < first).to.beTrue()
 				expect(chosen).to.equal(1)
 				noErrors(C)
+			end
+		},
+		{
+			name = "l3. the drawing turned off and on again while the mesh still arrives: what was received is kept and the rest completes it; off once all is there lets go of it; a mesh whose beginning was lost is asked for again",
+			func = function()
+				useMesh(row(30))
+				local msgs = record(function()
+					local t
+					local real = NavMeshNG.SafeTimer
+					NavMeshNG.SafeTimer = function(_, _, reps, fn) t = {reps = reps, fn = fn} end
+					local ok, why = NavMeshNG.NavShow.Send(player1())
+					NavMeshNG.SafeTimer = real
+
+					if not ok then error(why) end
+
+					for _ = 1, t.reps do t.fn() end
+				end)
+				local first, rest = {msgs[1], msgs[2]}, {}
+				for k = 3, #msgs do rest[#rest + 1] = msgs[k] end
+
+				local convars = {navmeshng_navshow = 1, navmeshng_navshow_radius = 2450, navmeshng_navshow_max_draw = 1500, navmeshng_navshow_lift = 4, navmeshng_navshow_fast = 0}
+
+				for _, by in ipairs({"navmeshng_navshow", "navmeshng_view_mesh"}) do
+					local C = newClient({convars = convars})
+					C.convars.navmeshng_navshow.value = "0"
+					C.eye = Vector(50, 50, 0)
+
+					local function turn(value)
+						C.convars[by].value = value
+						C.changed[by](by, "", value)
+						C.now = C.now + 0.3
+						C.frame(WAVE, false, false)
+					end
+
+					local V = C.env.NavMeshNG.NavShowView
+					turn("1")
+					expect(#C.asked).to.equal(1)
+					C.deliver(first)
+					turn("0")
+					expect(C.count(WAVE)).to.equal(0)
+					turn("1")
+					expect(#C.asked).to.equal(1) -- the server would not answer: it is still sending
+					C.deliver(rest)
+					C.frame(WAVE, false, false)
+					expect(V.S.n).to.equal(NavMeshNG.NavShow.Snapshot().n)
+					expect(#C.quads > 0).to.beTrue()
+
+					turn("0")
+					expect(V.S.n).to.equal(0)
+					turn("1")
+					expect(#C.asked).to.equal(2)
+
+					C.deliver(rest) -- no beginning
+					expect(#C.asked).to.equal(3)
+					C.deliver(msgs)
+					C.frame(WAVE, false, false)
+					expect(#C.quads > 0).to.beTrue()
+					noErrors(C)
+				end
 			end
 		},
 		{

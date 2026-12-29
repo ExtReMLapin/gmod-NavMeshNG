@@ -28,6 +28,7 @@ local AGAIN = 1 -- s: a block that still receives areas or links is not written 
 V.S = nil -- the areas: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz (flat arrays)
 V.L = nil -- the links: n, i, j
 V.info = nil -- the begin message: counts, and whether the mesh was cut
+V.whole = false -- the end message has come
 V.drawn = {areas = 0, links = 0, cut = false}
 
 local hooked = false
@@ -52,7 +53,7 @@ local function resetData()
 	freeAll()
 	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}}
 	V.L = {n = 0, i = {}, j = {}}
-	V.info = nil
+	V.info, V.whole = nil, false
 end
 
 resetData()
@@ -283,8 +284,7 @@ local function onDraw(_, skybox)
 
 	if not V.On() then
 		-- the switch went off (the change callback below does not fire for the host of a listen server): let go of the mesh and of this hook
-		resetData()
-		V.RefreshHook()
+		V.LetGo()
 
 		return
 	end
@@ -328,6 +328,20 @@ end
 
 V.RefreshHook = refreshHook
 
+-- Is the mesh still arriving? The server ignores a request during a send, so a drawing turned off and on again meanwhile keeps what it has and waits for the rest.
+local heard = -1
+
+local function arriving()
+	return V.info ~= nil and not V.whole and RealTime() - heard < 2
+end
+
+-- the drawing is off
+function V.LetGo()
+	if not arriving() then resetData() end
+
+	refreshHook()
+end
+
 function V.Hooked()
 	return hooked
 end
@@ -343,6 +357,7 @@ end
 
 net.Receive("navmeshng_navshow", function()
 	local kind = net.ReadUInt(3)
+	heard = RealTime()
 
 	if kind == K_CLEAR then
 		-- another mesh is ready
@@ -376,6 +391,16 @@ net.Receive("navmeshng_navshow", function()
 			L.n = n
 			L.i[n], L.j[n] = net.ReadUInt(Sel.ID_BITS), net.ReadUInt(Sel.ID_BITS)
 		end
+	elseif kind == K_END then
+		V.whole = V.info ~= nil
+
+		if not V.On() then
+			resetData()
+		elseif not V.whole then
+			-- the beginning was lost: once more, from the start
+			resetData()
+			if mine:GetBool() then V.AskMine() else ask() end
+		end
 	end
 
 	refreshHook()
@@ -384,19 +409,17 @@ end)
 -- the switch: replicated, so the client sees it change; on, it asks the server for the mesh; off, it lets go of the mesh and the hook
 cvars.AddChangeCallback("navmeshng_navshow", function(_, _, new)
 	if (tonumber(new) or 0) > 0 then
-		ask()
+		if arriving() then refreshHook() else ask() end
 	elseif not mine:GetBool() then
-		resetData()
-		refreshHook()
+		V.LetGo()
 	end
 end, "navmeshng_navshow")
 
 cvars.AddChangeCallback("navmeshng_view_mesh", function(_, _, new)
 	if (tonumber(new) or 0) > 0 then
-		V.AskMine()
+		if arriving() then refreshHook() else V.AskMine() end
 	elseif not V.On() then
-		resetData()
-		refreshHook()
+		V.LetGo()
 	end
 end, "navmeshng_view_mesh")
 
