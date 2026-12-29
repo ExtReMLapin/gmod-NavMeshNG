@@ -55,6 +55,7 @@ NavMeshNG.AddCvar("navmeshng_navgen_entities", "2", "NM-15: what the addon's nav
 NavMeshNG.AddCvar("navmeshng_navgen_provider", "1", "what tells the addon's navmesh generator where the walls and the floors are: 1 (default) = the map file, read once at the start of a generation (its brushes, terrain and static props), with an engine trace only where the file alone leaves a doubt: the same mesh, about two times sooner; 0 = engine traces only, as before. When the map file cannot be read the engine traces are used, and the console says why")
 NavMeshNG.AddCvar("navmeshng_navgen_bsp_seeds", "1", "NM-15: 1 (default) = a generation of the addon's navmesh with seed=spawns also starts from the map's own floor: every face of the map's BSP file that looks up (and the outdoor terrain) gives a starting point every 128 u, so a floor that no spawn, ground node or probe of the lattice reached (a building's rooms, an upper storey) gets areas too; 0 = spawns, ground nodes and the lattice only")
 NavMeshNG.AddCvar("navmeshng_navgen_decomp", "best", "NM-16: how the addon's navmesh generator cuts the walkable floor into areas. best (default) = from each corner it takes the biggest, squarest rectangle that fits in four directions (gm_construct, 26 u grid: 39 594 areas -> 25 806, areas with a side of 30 u or less 61 % -> 12 %, near the engine's own mesh); greedy = the rows-first cover used before NM-16 (long thin strips along ragged and diagonal edges); fat = rectangles grown from the middle of open floor (an option); largest = the biggest free rectangle of the whole floor first, then the next biggest, the thin leftovers joined by the merge passes (NAVSOTA1 R2; OFF by default because the generator gate is RED with it: on gm_construct 26 u, crouch rooms give 7 bad path points where the limit is 0, `best` has 2 there; measured on the 13 u product grid: 34 336 -> 20 881 areas, soldier path nodes expanded 61 -> 22 (median of 30 paths), areas with a side of 2 cells or less 19 % -> 16 %, but the cover alone takes 49 s instead of 10 s and grows the Lua memory by 800 MB instead of 269 MB; gm_lakeview: paths 50 % longer)")
+NavMeshNG.AddCvar("navmeshng_navgen_borders", "1", "1 (default) = after the floor is cut into areas, the addon's navmesh generator cuts each area and its neighbours again and keeps the cut with the shorter borders and fewer areas: a bot that walks crosses fewer borders, and each border on its path costs CPU time at every tick (gm_lakeview: borders 75 % shorter, 12 000 -> 8 500 areas); 0 = the first cut stays")
 NavMeshNG.AddCvar("navmeshng_navgen_edge_rows", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, the row of floor along a wall that a door frame, a skirting board or a pipe broke into thin strips (the fine 13 u grid: a corridor came out as one area and a chain of 13 u strips along each wall) joins the big area beside it, frames included (a gap of at most one body wide, 60 % of the row present, a floor under the gaps); 0 = the strips stay as before")
 NavMeshNG.AddCvar("navmeshng_navgen_merge", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, two areas of FLAT floor side by side with the same width, the same height (2 u) and nothing between them (no wall, rail, step or door frame) become ONE area, as the engine's generator merges its own (a corridor is one long area instead of several pieces); stairs and ramps are never merged; 0 = no merge, as before")
 NavMeshNG.AddCvar("navmeshng_navgen_touch_links", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, two areas whose edges touch at a height a soldier walks (a step of up to 18 u, or down 30 u) and that have no link get one when the soldier's body passes between them (the owner's words: areas that are close but not linked); 0 = only the links of the sampling grid, as before")
@@ -359,9 +360,13 @@ function NP.PlanMesh(W, spec, opt)
 	-- NAVSOTA1 R2: the largest-first cover keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE the cover (the marks do not depend on it)
 	local noMergeN
 
-	if gopt.decomp == "largest" and (opt.edgeRows or opt.mergeFlat) then noMergeN = NG.MarkNoMerge(G, spec.doors, gopt) end
+	if (gopt.decomp == "largest" or opt.borders) and (opt.edgeRows or opt.mergeFlat) then noMergeN = NG.MarkNoMerge(G, spec.doors, gopt) end
 
 	local R = NG.Rectangles(G, gopt)
+	local borders
+
+	if opt.borders then R, borders = NG.ShortenBorders(G, R, gopt) end -- navmeshng_navgen_borders (sv_navgen_borders.lua)
+
 	-- NM-16 (fmesh, sv_navgen_quality.lua): door-frame cells never merge; the wall rows a frame or a pipe broke into strips join the area beside them
 	-- (navmeshng_navgen_edge_rows); flat neighbours of the same width become one area (navmeshng_navgen_merge)
 	local quality
@@ -461,7 +466,7 @@ function NP.PlanMesh(W, spec, opt)
 
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
 		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
-			quality = quality, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
+			quality = quality, borders = borders, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
 		diag = diag, cap = cap}
 end
 
@@ -714,7 +719,7 @@ function NP.PlanOptions(opts, extra)
 	local po = {cell = opts.cell, cap = opts.cap, tick = opts.tick, decomp = opts.decomp or NP.Decomp(), rise = opts.rise,
 		edgeReach = pick("edgeReach", "navmeshng_navgen_edge_reach"), nudge = pick("nudge", "navmeshng_navgen_nudge"), stepSweep = pick("stepSweep", "navmeshng_navgen_step_sweep"), crouch = pick("crouch", "navmeshng_navgen_crouch"), water = pick("water", "navmeshng_navgen_water"),
 		-- NM-16 (fmesh): the wall rows, the flat merge, the links between touching areas
-		edgeRows = pick("edgeRows", "navmeshng_navgen_edge_rows"), mergeFlat = pick("mergeFlat", "navmeshng_navgen_merge"), touchLinks = pick("touchLinks", "navmeshng_navgen_touch_links"),
+		borders = pick("borders", "navmeshng_navgen_borders"), edgeRows = pick("edgeRows", "navmeshng_navgen_edge_rows"), mergeFlat = pick("mergeFlat", "navmeshng_navgen_merge"), touchLinks = pick("touchLinks", "navmeshng_navgen_touch_links"),
 		shiftHold = pick("shiftHold", "navmeshng_navgen_shift_hold"), relink = pick("relink", "navmeshng_navgen_relink"), stairExempt = pick("stairExempt", "navmeshng_navgen_stair_exempt"), ledge = pick("ledge", "navmeshng_navgen_ledge_walk"), dropSlivers = pick("dropSlivers", "navmeshng_navgen_drop_slivers"), pruneHops = opts.pruneHops or NavMeshNG.Cvar("navmeshng_navgen_prune_local")}
 
 	for k, v in pairs(extra or {}) do po[k] = v end
@@ -1691,7 +1696,7 @@ function NP.CacheSig(opt)
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
 		-- NM-16: the wall rows, the flat merge and the touch links change the mesh: three digits 0 / 1
 		nm16 = opt.nm16 or ((NavMeshNG.Cvar("navmeshng_navgen_edge_rows") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_merge") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_touch_links") == 1 and "1" or "0")
-			.. (NavMeshNG.Cvar("navmeshng_navgen_shift_hold") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_relink") == 1 and "1" or "0") .. tostring(NavMeshNG.Cvar("navmeshng_navgen_prune_local") or 0) .. (NavMeshNG.Cvar("navmeshng_navgen_ledge_walk") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_drop_slivers") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_stair_exempt") == 1 and "s" or "") .. (NavMeshNG.Cvar("navmeshng_navgen_crouch") == 1 and "c" or "") .. (NP.Headroom() == 2 and "" or ("h" .. NP.Headroom())) .. (NavMeshNG.Cvar("navmeshng_navgen_water") == 1 and ("w" .. (NavMeshNG.Cvar("navmeshng_navgen_water_depth") == 64 and "" or tostring(NavMeshNG.Cvar("navmeshng_navgen_water_depth")))) or "") .. (NavMeshNG.Cvar("navmeshng_navgen_skybox") == 1 and "" or "k")) -- "k": NAVSKY1 the 3D skybox meshed (the rule off; GEN_VERSION 10); "w": NAVWATER1 deep water not sampled (GEN_VERSION 8); "s" only when on: a cache made before NM-18 stays valid; "c": NM-11 CROUCH areas (GEN_VERSION 7)
+			.. (NavMeshNG.Cvar("navmeshng_navgen_shift_hold") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_relink") == 1 and "1" or "0") .. tostring(NavMeshNG.Cvar("navmeshng_navgen_prune_local") or 0) .. (NavMeshNG.Cvar("navmeshng_navgen_ledge_walk") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_drop_slivers") == 1 and "1" or "0") .. (NavMeshNG.Cvar("navmeshng_navgen_stair_exempt") == 1 and "s" or "") .. (NavMeshNG.Cvar("navmeshng_navgen_crouch") == 1 and "c" or "") .. (NP.Headroom() == 2 and "" or ("h" .. NP.Headroom())) .. (NavMeshNG.Cvar("navmeshng_navgen_water") == 1 and ("w" .. (NavMeshNG.Cvar("navmeshng_navgen_water_depth") == 64 and "" or tostring(NavMeshNG.Cvar("navmeshng_navgen_water_depth")))) or "") .. (NavMeshNG.Cvar("navmeshng_navgen_skybox") == 1 and "" or "k") .. (NavMeshNG.Cvar("navmeshng_navgen_borders") == 1 and "b" or "")) -- "k": NAVSKY1 the 3D skybox meshed (the rule off; GEN_VERSION 10); "w": NAVWATER1 deep water not sampled (GEN_VERSION 8); "s" only when on: a cache made before NM-18 stays valid; "c": NM-11 CROUCH areas (GEN_VERSION 7)
 	}
 end
 

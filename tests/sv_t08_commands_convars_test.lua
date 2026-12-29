@@ -99,9 +99,9 @@ return ({
 	afterEach = restore,
 	cases = {
 		{
-			name = "63 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
+			name = "64 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
 			func = function()
-				expect(#NavMeshNG.CONVARS).to.equal(63)
+				expect(#NavMeshNG.CONVARS).to.equal(64)
 
 				for _, c in ipairs(NavMeshNG.CONVARS) do
 					local name, cv = c[1], GetConVar(c[1])
@@ -146,7 +146,7 @@ return ({
 
 				NavMeshNG.ForgetCvar(name)
 				expect(NavMeshNG.Cvar(name)).to.beNil()
-				expect(#NavMeshNG.CONVARS).to.equal(63)
+				expect(#NavMeshNG.CONVARS).to.equal(64)
 			end
 		},
 		{
@@ -183,7 +183,7 @@ return ({
 				local sig = NP.CacheSig({map = "t08", bsp = 1, cell = 13})
 				local options = {
 					navmeshng_navgen_edge_reach = "edgeReach", navmeshng_navgen_nudge = "nudge", navmeshng_navgen_step_sweep = "stepSweep", navmeshng_navgen_crouch = "crouch", navmeshng_navgen_water = "water",
-					navmeshng_navgen_edge_rows = "edgeRows", navmeshng_navgen_merge = "mergeFlat", navmeshng_navgen_touch_links = "touchLinks", navmeshng_navgen_shift_hold = "shiftHold", navmeshng_navgen_relink = "relink",
+					navmeshng_navgen_borders = "borders", navmeshng_navgen_edge_rows = "edgeRows", navmeshng_navgen_merge = "mergeFlat", navmeshng_navgen_touch_links = "touchLinks", navmeshng_navgen_shift_hold = "shiftHold", navmeshng_navgen_relink = "relink",
 					navmeshng_navgen_stair_exempt = "stairExempt", navmeshng_navgen_ledge_walk = "ledge", navmeshng_navgen_drop_slivers = "dropSlivers", navmeshng_navgen_prune_local = "pruneHops",
 					navmeshng_navgen_entities = false, navmeshng_navgen_bsp_seeds = false, navmeshng_navgen_stairs_flights = false, navmeshng_navgen_ladders = false, navmeshng_navgen_walkways = false, navmeshng_navgen_attributes = false,
 					navmeshng_navgen_headroom = false, navmeshng_navgen_water_depth = false, navmeshng_navgen_skybox = false, navmeshng_fallback_generate_links = false, navmeshng_navgen_provider = false

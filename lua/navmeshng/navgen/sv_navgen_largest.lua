@@ -515,6 +515,8 @@ local function kindsOf(G)
 	return kind
 end
 
+NG.CellKinds = kindsOf -- sv_navgen_borders.lua
+
 function NG.LargestRectangles(G, opt)
 	opt = opt or {}
 

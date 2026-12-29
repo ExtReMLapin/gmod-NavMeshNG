@@ -3884,5 +3884,6 @@ end
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_attrs.lua") -- O3 E8: NG.ATTR, NG.AreaAttributes, NG.PreciseRect, NG.StairsProfile
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_quality.lua") -- NM-16: NG.MarkNoMerge, NG.EdgeRows, NG.MergeFlat, NG.TouchLinks
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_largest.lua") -- NAVSOTA1 R2: NG.LargestRectangles (decomp = "largest")
+NavMeshNG.Include("navmeshng/navgen/sv_navgen_borders.lua") -- NG.ShortenBorders, NG.BorderLength
 
 return NG
