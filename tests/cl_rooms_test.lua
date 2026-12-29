@@ -269,7 +269,12 @@ return ({
 				local commands = {}
 				local panel = {Help = function() return {} end, CheckBox = function() return {SetChecked = function() end} end, NumSlider = function() return {} end}
 				function panel:Button(_, command) commands[#commands + 1] = command return {} end
-				NavMeshNG.Menu.Build(panel)
+				function panel:AddItem(item) item:Remove() end
+				local create = vgui.Create -- it wants a real parent: the labels and the card are made without one
+				vgui.Create = function(class, parent, name) return create(class, ispanel(parent) and parent or nil, name) end
+				local ok, err = pcall(NavMeshNG.Menu.Build, panel)
+				vgui.Create = create
+				expect(ok and "" or tostring(err)).to.equal("")
 				expect(table.concat(commands, " ")).to.equal("navmeshng_zones_rebuild navmeshng_rooms_rebuild")
 				expect(concommand.GetTable()["navmeshng_rooms_rebuild"]).to.beNil()
 			end

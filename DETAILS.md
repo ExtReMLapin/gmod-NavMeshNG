@@ -86,7 +86,7 @@ Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. Fr
 
 - **the navmesh of this map**, a card with a colour: red (none, or not made by NavMeshNG), orange (made by an older version: generate it again), green (up to date), blue (at work, with the progress);
 - **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone);
-- **the settings of the server**, kept from one start to the next: automatic generation, save, progress bar, in/out map, rooms, shockwave.
+- **the settings of the server**, kept from one start to the next: automatic generation, fast generation (off = engine raycasts only, slower, the same mesh), save, progress bar, in/out map, rooms, shockwave.
 
 To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console.
 
@@ -142,4 +142,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 057 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 31 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua`, `tests/cl_rooms_test.lua` and `tests/cl_roomtool_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 058 pass and 43 are skipped because they need another addon or a map of their own (four or five cases of older files fail on other maps); the 32 cases of `tests/cl_zones_test.lua`, `tests/cl_navview_test.lua`, `tests/cl_rooms_test.lua` and `tests/cl_roomtool_test.lua` run on a game client (`realm` client). The real-map jobs and the 100-map test bench are in `tests/jobs/` and `tools/`; they have not been ported to this layout yet, except `tests/jobs/navladder_job.lua` (the ladders of the loaded map: joined, crossed by a path, climbed) and `tests/jobs/navobstacle_job.lua` (the links that cross an entity, before and after the rule). `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

@@ -1,5 +1,5 @@
 -- THE TOP OF THE Q MENU PANEL, SERVER HALF (owner, 2026-12-26; the rows and the words: sh_navpanel.lua). Two commands, for the super admins of the game (NB.PANEL) and the server console:
---   navmeshng_set <auto|save|progress|zones|rooms|wave> <0|1>     one setting; it counts from the next map on. auto 0 also stops the generation of the map's start while the old mesh is still there
+--   navmeshng_set <auto|fast|save|progress|zones|rooms|wave> <0|1>     one setting; it counts from the next map on (fast: from the next generation on). auto 0 also stops the generation of the map's start while the old mesh is still there
 --   navmeshng_generate_now [stop]                                 a fresh mesh for this map, saved and announced as at the map's start (NB.Rebuild); stop: gives it up while the old mesh is still there
 -- PN.Publish() tells the clients the settings and the state of the mesh, at each event that changes them: no timer.
 
@@ -82,7 +82,7 @@ concommand.Add("navmeshng_set", function(ply, _, args)
 
 	PN.Set(key, value == "1")
 	reply(ply, key .. " is " .. value)
-end, nil, "Changes a setting of the panel: navmeshng_set <auto|save|progress|zones|rooms|wave> <0|1> (superadmin or console)")
+end, nil, "Changes a setting of the panel: navmeshng_set <auto|fast|save|progress|zones|rooms|wave> <0|1> (superadmin or console)")
 
 concommand.Add("navmeshng_generate_now", function(ply, _, args)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end

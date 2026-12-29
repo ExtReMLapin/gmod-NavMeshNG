@@ -68,6 +68,22 @@ return {
 			end
 		},
 		{
+			name = "the box \"fast\" chooses who answers the generator: on = the map file, off = the engine's raycasts, from the next generation on",
+			func = function()
+				local NG, NS = NavMeshNG.Require("NavGen"), NavMeshNG.Require("NavSolid")
+				local read = 0
+				stub(NS, "Map", function() read = read + 1 return nil, NS.NO_FILTER end) -- the map is not read here: only whether it is asked for
+				expect(PN.BY_KEY.fast).to.exist()
+
+				cmd("navmeshng_set fast 0")
+				expect(NG.World({}).provider).to.equal("trace")
+				expect(read).to.equal(0)
+				cmd("navmeshng_set fast 1")
+				NG.World({})
+				expect(read).to.equal(1)
+			end
+		},
+		{
 			name = "navmeshng_set with anything else changes nothing",
 			func = function()
 				cmd("navmeshng_set auto 1")

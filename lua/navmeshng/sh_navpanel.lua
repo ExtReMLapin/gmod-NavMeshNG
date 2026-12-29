@@ -12,6 +12,7 @@ NavMeshNG.NavPanel = PN
 
 PN.SETTINGS = {
 	{key = "auto", convar = "navmeshng_navboot", label = "Generate automatically on new maps"},
+	{key = "fast", convar = "navmeshng_navgen_provider", label = "Fast generation (off: engine raycasts, slower)"},
 	{key = "save", convar = "navmeshng_navboot_save", label = "Save the generated navmesh"},
 	{key = "progress", convar = "navmeshng_navboot_progress", label = "Progress bar for every player"},
 	{key = "zones", convar = "navmeshng_zones", label = "Find what is indoors and outdoors"},

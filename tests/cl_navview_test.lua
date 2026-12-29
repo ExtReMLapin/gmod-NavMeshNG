@@ -47,6 +47,17 @@ local function fakePanel()
 	return p
 end
 
+-- the panel built on a stand-in: vgui.Create wants a real parent, so its labels and its card are made without one, and go away
+local function build(p)
+	local create = vgui.Create
+	vgui.Create = function(class, parent, name) return create(class, ispanel(parent) and parent or nil, name) end
+	function p:AddItem(item) item:Remove() end
+	local ok, err = pcall(NavMeshNG.Menu.Build, p)
+	vgui.Create = create
+
+	if not ok then error(err, 0) end
+end
+
 return ({
 	groupName = "NavMeshNG display panel: mesh and in/out map for super admins (client)",
 	beforeAll = function()
@@ -134,7 +145,7 @@ return ({
 				expect(a).to.equal("In/out map: unknown here (no box), counts as outdoors")
 				expect(b).to.equal(nil)
 				W.OnData(0, 0, "")
-				expect((W.HudLines(Vector(64, 64, 0)))).to.equal("In/out map: not received")
+				expect((W.HudLines(Vector(64, 64, 0)))).to.equal("In/out map: the server has none")
 			end
 		},
 		{
@@ -160,7 +171,7 @@ return ({
 
 				local ok, err = pcall(function()
 					local p = fakePanel()
-					NavMeshNG.Menu.Build(p)
+					build(p)
 					local box = p.boxes[1]
 					expect(#p.boxes).to.equal(#NavMeshNG.NavPanel.SETTINGS)
 					expect(p.order[1]).to.equal("Generate now")
@@ -221,7 +232,7 @@ return ({
 			name = "the panel has every switch and slider of the drawings, and each names a convar that exists",
 			func = function()
 				local p = fakePanel()
-				NavMeshNG.Menu.Build(p)
+				build(p)
 				expect(table.concat(p.checks, " ")).to.equal("navmeshng_view_mesh navmeshng_zones_show navmeshng_zones_show_in navmeshng_zones_show_out navmeshng_zones_show_faces navmeshng_zones_show_edges navmeshng_rooms_show navmeshng_rooms_show_openings navmeshng_rooms_show_buildings")
 				expect(table.concat(p.sliders, " ")).to.equal("navmeshng_view_radius navmeshng_view_max_draw navmeshng_view_lift navmeshng_zones_range")
 
