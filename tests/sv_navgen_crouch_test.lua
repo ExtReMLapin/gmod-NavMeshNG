@@ -153,9 +153,9 @@ return ({
 			end
 		},
 		{
-			name = "opt.crouch: a ceiling at 40 u (under the crouched body, NG.CROUCH_HEIGHT) is still a wall: nothing is sampled under it",
+			name = "opt.crouch: a ceiling at 36 u (under the crouched body, NG.CROUCH_HEIGHT) is still a wall: nothing is sampled under it",
 			func = function()
-				local G = NG.Sample(world(crawl(40)), {{13, 65, 0}}, {crouch = true})
+				local G = NG.Sample(world(crawl(36)), {{13, 65, 0}}, {crouch = true})
 
 				expect(cellAt(G, 260, 65)).to.beNil()
 				expect(cellAt(G, 455, 65)).to.beNil()
@@ -164,12 +164,16 @@ return ({
 		},
 		{
 			-- the owner, 2026-12-27, gm_k9: the air ducts are 44 u high and 40 u wide, a player goes through them crouched (36 u) and jumps in them; the mesh asked for 45 u, and for a cell centre in the 14 u
-			-- where the body fits
-			name = "an air duct of 44 u is crossed crouched; so is one 40 u wide that no cell centre falls in, long or as thin as a wall, along x and along y",
+			-- where the body fits. 2026-12-29, gm_late: the ducts are 40 u high and 40 u wide, the player goes through them too
+			name = "an air duct of 44 or 40 u is crossed crouched, with the free air the real worlds ask for; so is one 40 u wide that no cell centre falls in, long or as thin as a wall, along x and along y",
 			func = function()
-				local G = NG.Sample(world(crawl(44)), {{13, 65, 0}}, {crouch = true})
-				expect(cellAt(G, 455, 65)).to.exist()
-				expect(G.cr[cellAt(G, 260, 65)]).to.beTrue()
+				for _, high in ipairs({44, 40}) do
+					local G = NG.Sample(world(crawl(high)), {{13, 65, 0}}, {crouch = true})
+					expect(cellAt(G, 455, 65)).to.exist()
+					expect(G.cr[cellAt(G, 260, 65)]).to.beTrue()
+				end
+
+				expect(NG.CROUCH_HEIGHT + NG.DEFAULTS.headroom < 39.9).to.beTrue()
 
 				for _, deep in ipairs({130, 24}) do
 					for _, turned in ipairs({false, true}) do

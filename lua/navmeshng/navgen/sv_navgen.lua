@@ -60,9 +60,9 @@ local D = NG.DEFAULTS
 local OFFSET = 32768
 
 -- NM-11 (opt.crouch of NG.Sample, navmeshng_navgen_crouch): the top of the CROUCHED body, u over the floor. The soldier's own crouch hull is 36 u (sv_navflags.lua F.HULL), a player's too; the body is
--- tested from the step height up to here, so with the headroom of 2 u a ceiling at 43 u or more is passed. It was 45: the air ducts of 44 u were shut (owner, 2026-12-27, gm_k9). The engine's own rule is the same idea (nav_node.cpp
+-- tested from the step height up to here, so with the headroom of 2 u a ceiling at 39 u or more is passed. It was 45: the air ducts of 44 u were shut (owner, 2026-12-27, gm_k9); then 41: those of 40 u (2026-12-29, gm_late). The engine's own rule is the same idea (nav_node.cpp
 -- CheckCrouch: a 55 u box fits, the 71 u one does not), but its 13 areas on gm_construct have ceilings of 45 to 62 u over the floor (measured, tools/crouch_probe_job.lua).
-NG.CROUCH_HEIGHT = 41
+NG.CROUCH_HEIGHT = 37
 NG.CROUCH_SNAP_DOWN = 4 -- NAV-CROUCHGATE: how far a corner of a CROUCH area is pulled down to a floor under it (u), NG.ToNavMesh
 local floor, abs, ceil, max, min = math.floor, math.abs, math.ceil, math.max, math.min
 local band, bor = bit.band, bit.bor
@@ -3529,7 +3529,7 @@ end
 -- where the engine's path puts a waypoint). The real floor (W.floor) is read along the four edges every half cell (0.5 u inside) and inside every two cells; where it is above
 -- the surface by more than opt.lift (NG.DEFAULTS.lift, 2 u) and at most a step (a floor higher than that is another floor: a deck, a box top), the four corners are raised by
 -- the largest excess, so the surface is nowhere more than `lift` u under the floor (it may float above it elsewhere: a waypoint in the air is harmless, one inside the floor is not).
--- T06: a kerb or a crate at one end of an area raised all of it, and the other end floated 19 to 25 u, more than a step: then only the corners near it are raised (NG.TiltCorners).
+-- T06: a kerb or a crate at one end of an area raised all of it, and the other end floated 19 to 25 u: over NG.FLOAT only the corners near it are raised (NG.TiltCorners). A small thing raises nothing (NG.BUMP_SIZE).
 -- Returns the four corners and the worst sink found (u). opt.lift = 0: no trace, the corners as given.
 -- P = the floor points of NG.LiftCorners {u, v, floor, ...} (u, v: 0 to 1 across the area), a, b, c, d = the corners NW, NE, SE, SW as they came. The point deepest under the floor raises the corners by
 -- their share in the height there, until none is more than `lift` u under it. Returns the four corners and how high the surface is at most over a floor point.
@@ -3559,6 +3559,61 @@ function NG.TiltCorners(P, a, b, c, d, step, lift)
 	return z1, z2, z3, z4, math.huge -- not settled: the caller raises the whole plane
 end
 
+NG.BUMP = 7 -- u: a floor point this high over the surface is no ramp: no cell of the area stands there (planeTolAbove)
+NG.BUMP_SIZE = 26 -- a thing no larger than a body, seen from above,
+NG.BUMP_SHARE = 0.1 -- on at most this share of the floor points of the area, raises nothing: the body walks past it or over it, and the area would float over all its floor (gm_late: a tool box, 13 u on 104 x 154)
+NG.FLOAT = 8 -- a plane that would float more than this somewhere is raised at the corners near the high floor only
+
+-- P as for NG.TiltCorners, under[i] = how far its i-th point is over the surface: the points of the small things that stand on the floor are taken out of P. Returns what is left of P and the worst of the others up to a step
+local function withoutBumps(P, under, sx, sy, step)
+	local high, group = {}, {}
+
+	for i, d in ipairs(under) do
+		if d > NG.BUMP and d <= step then high[#high + 1] = i end
+	end
+
+	local out = {}
+
+	if #high > 0 and #high <= #under * NG.BUMP_SHARE then
+		for k in ipairs(high) do
+			if not group[k] then
+				local list, h = {k}, 1
+				local u0, u1, v0, v1 = math.huge, -math.huge, math.huge, -math.huge
+				group[k] = true
+
+				while list[h] do
+					local p = high[list[h]] * 3
+					local u, v = P[p - 2] * sx, P[p - 1] * sy
+					u0, u1, v0, v1 = min(u0, u), max(u1, u), min(v0, v), max(v1, v)
+
+					for j, i in ipairs(high) do
+						if not group[j] and abs(P[i * 3 - 2] * sx - u) <= 10 and abs(P[i * 3 - 1] * sy - v) <= 10 then group[j], list[#list + 1] = true, j end
+					end
+
+					h = h + 1
+				end
+
+				if u1 - u0 <= NG.BUMP_SIZE and v1 - v0 <= NG.BUMP_SIZE then
+					for _, j in ipairs(list) do out[high[j]] = true end
+				end
+			end
+		end
+	end
+
+	local worst, Q = 0, {}
+
+	for i, d in ipairs(under) do
+		if not out[i] then
+			if d > worst and d <= step then worst = d end
+
+			local n = #Q
+			Q[n + 1], Q[n + 2], Q[n + 3] = P[i * 3 - 2], P[i * 3 - 1], P[i * 3]
+		end
+	end
+
+	return Q, worst
+end
+
 function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 	local lift = opt and opt.lift
 
@@ -3570,7 +3625,7 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 	local sx, sy = x1 - x0, y1 - y0
 	local nx, ny = math.max(1, math.ceil(sx / half)), math.max(1, math.ceil(sy / half))
 	local worst, high = 0, 0
-	local P = {}
+	local P, under = {}, {}
 	local floorFn = W.floor
 
 	for i = 0, nx do
@@ -3586,6 +3641,7 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 
 				if f ~= nil then
 					local d = f - z
+					under[#under + 1] = d
 
 					if d > worst and d <= step then worst = d end
 
@@ -3597,9 +3653,11 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 		end
 	end
 
+	if worst > NG.BUMP then P, worst = withoutBumps(P, under, sx, sy, step) end
+
 	local up = worst > lift and worst - lift or 0
 
-	if up > 0 and high + up > step then
+	if up > 0 and high + up > NG.FLOAT then
 		local a, b, c, d, over = NG.TiltCorners(P, zNW, zNE, zSE, zSW, step, lift)
 
 		if over < high + up then return a, b, c, d, worst end

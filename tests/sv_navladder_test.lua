@@ -308,6 +308,47 @@ return ({
 			end
 		},
 		{
+			name = "a ladder in a hole a player just goes through, one with a thing at its foot, one that ends 29 u under the roof: all are found (gm_chinatown3, rp_downtown_v2)",
+			func = function()
+				-- the hole is 32 u deep: a body 18 u from the brush touches its edge, nearer it goes through
+				local tight = {BUILDING, {0, 0, 218, 600, 184, 200}, {218, 0, 250, 260, 184, 200}, {218, 320, 250, 600, 184, 200}}
+				local list = find(world(tight), {boxes = {{246, 274, 0, 250, 306, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].top[3]).to.equal(200)
+				expect(list[1].sx).to.beBetween(246 - 16, 246 - 13)
+
+				-- a grate shuts one side of the hole: the climber goes up along the other side of the ladder (gm_k9, 148 -79 -232)
+				list = find(world({BUILDING, {190, 296, 250, 330, 184, 200}}), {boxes = {{246, 278, 0, 250, 302, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].sy).to.beBetween(278, 283)
+				expect(#find(world({BUILDING, {190, 270, 250, 330, 184, 200}}), {boxes = {{246, 278, 0, 250, 302, 200}}})).to.equal(0)
+
+				-- a thing 28 u high at the foot, the ladder begins over it
+				list = find(world({BUILDING, {236, 250, 246, 330, 0, 28}}), {boxes = {{246, 274, 28, 250, 306, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].drop == true).to.beFalse()
+
+				-- the climber leaves the end of the ladder at 200 u/s: he rises 33 u more
+				list = find(world({BUILDING}), {boxes = {{246, 274, 0, 250, 306, 171}}})
+				expect(#list).to.equal(1)
+				expect(list[1].top[3]).to.equal(200)
+				expect(#find(world({BUILDING}), {boxes = {{246, 274, 0, 250, 306, 150}}})).to.equal(0)
+			end
+		},
+		{
+			name = "a func_useableladder that begins 66 to 200 u over the floor is gone down (d3_c17_03, d2_prison_01), not when the way under it is shut",
+			func = function()
+				local function line() return {kind = "entity", x = 250, y = 290, bx = 250, by = 290, wx = 250, wy = 290, sx = 232, sy = 290, fx = 232, fy = 290, nx = -1, ny = 0, z0 = 70, z1 = 200, width = 32} end
+				local list = find(world({BUILDING}), {entities = {line()}, boxes = {}})
+				expect(#list).to.equal(1)
+				expect(list[1].drop).to.beTrue()
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(#find(world({BUILDING, {200, 250, 250, 330, 60, 64}}), {entities = {line()}, boxes = {}}) == 1 and "found" or "none").to.equal("found") -- a shelf 6 u under it is its floor
+				expect(#find(world({BUILDING, {240, 250, 250, 330, 50, 64}}), {entities = {line()}, boxes = {}})).to.equal(0) -- a rail in the way of the body
+			end
+		},
+		{
 			name = "the pieces of one ladder (brushes stacked or side by side on the same face) are one ladder; two ladders apart stay two",
 			func = function()
 				local W = world({BUILDING})

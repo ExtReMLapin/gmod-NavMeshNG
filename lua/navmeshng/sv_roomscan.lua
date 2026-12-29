@@ -36,6 +36,7 @@ local ISLAND = 100 -- cells: a larger raised place is a floor, not furniture
 local HOLE = 0.2 -- the rule of the finder: a piece of sky is a hole in a roof when this share of its outline is roof and it is no larger than that roof
 local ROUNDS = 24
 local GAP = 9 -- half of the widest gap between two steps or two boards that is still a floor
+local BESIDE = 32 -- the two sides of a door are looked for this far from its leaf
 local PAINTED, CLOSED_MIN = 0.9, 128 * 128 -- a closed place is a place when this share of what it has under a roof, and this much, is painted, floor and ceiling
 local CELL, LINK = 2 ^ 22, 2 ^ 23 -- the number of a cell and of a link inside a packed number (a number of Lua holds 53 bits)
 S.MAX_CELLS = jit.arch == "x64" and 4000000 or 1000000 -- under CELL. rp_nycity has 2.2 million (1.1 GB of Lua memory at the peak): at one million its eastern half had no rooms. A 32-bit game has 1.5 GB in all
@@ -996,9 +997,24 @@ function S.Lived(areas, entities, rest)
 
 	for _, e in ipairs(entities) do
 		if marks(e) then
-			local area = S.Nearest(e:WorldSpaceCenter())
+			local p = e:WorldSpaceCenter()
+			local area = S.Nearest(p)
 
 			if area then reach(area) end
+
+			-- a door leads to both its sides, a locked one too (gm_late: the nearest area to the middle of the door was always the corridor's)
+			local leaf = DOOR[e:GetClass()] and S.Leaf(record(e), {})
+
+			if leaf then
+				local dx, dy = leaf[3] - leaf[1], leaf[4] - leaf[2]
+				local far = BESIDE / max(math.sqrt(dx * dx + dy * dy), 1)
+
+				for side = -1, 1, 2 do
+					area = S.Nearest(Vector((leaf[1] + leaf[3]) / 2 - dy * far * side, (leaf[2] + leaf[4]) / 2 + dx * far * side, p.z))
+
+					if area then reach(area) end
+				end
+			end
 		end
 	end
 

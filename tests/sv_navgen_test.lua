@@ -2763,6 +2763,26 @@ return ({
 			end
 		},
 		{
+			-- the owner, 2026-12-29, gm_late: a tool box 15 u high that reached 1 u over the edge of an area of 104 x 154 u raised all of it 13 u over the floor
+			name = "lift: a small thing on the floor (a tool box over the edge, two crates' corners) raises nothing; a kerb along one end raises that end only",
+			func = function()
+				local function corners(floor, sx, sy) return NG.LiftCorners(world({}, floor), 0, 0, sx, sy, 0, 0, 0, 0, {lift = 2}) end
+
+				local a, b, c, d = corners(function(x, y) return x > 126 and y > 58 and y < 72 and 15 or 0 end, 130, 156)
+				expect(math.max(a, b, c, d)).to.equal(0)
+				a, b, c, d = corners(function(x, y) return (x > 126 and y > 150 or x < 4 and y < 6) and 15 or 0 end, 130, 156)
+				expect(math.max(a, b, c, d)).to.equal(0)
+
+				a, b, c, d = corners(function(x) return x > 126 and 15 or 0 end, 130, 156)
+				expect(math.min(b, c) >= 12.9).to.beTrue()
+				expect(math.max(a, d) <= 3).to.beTrue()
+
+				-- a small area is not small beside the thing
+				a, b, c, d = corners(function(x) return x > 9 and 15 or 0 end, 13, 13)
+				expect(math.max(b, c) >= 12.9).to.beTrue()
+			end
+		},
+		{
 			-- ng6: the riser rule. gm_construct: with the fat rectangles the plateau at the top of the ramp (-3458,-1020) is reached through a link whose portal ENDS against a riser
 			-- of 15 to 22 u, and real soldiers stalled there (2 walks of 30, then a timeout). A link whose portal ends where the floor continues on one side but one or two cells across is more than a
 			-- step higher or lower (up to riserMax u) is cut when another route joins the two areas

@@ -25,6 +25,8 @@ NavMeshNG.NavLadder = NL
 NavMeshNG.AddCvar("navmeshng_navgen_ladders", "1", "1 (default) = the mesh our generator builds gets the engine's nav ladders for the ladders of the map (func_useableladder entities and ladder brushes), joined to the areas at their foot and at their top, and the floor that only a ladder reaches is kept in the mesh; 0 = no ladder is made by this addon")
 
 NL.STAND = 18 -- u: the climber's centre in front of a ladder brush
+NL.STAND_NEAR = 14 -- as near to it as the body goes (a player's is 16): in a hole that is just wide enough
+NL.RISE = 10 -- a landing up to 34 u over the end of the ladder: the climber leaves it at 200 u/s and rises 33 u more (gm_chinatown3: 29 u)
 NL.FOOT_DROP = 64 -- a ladder may begin this high over the floor: a player reaches it with a jump
 NL.FALL = 200 -- one that begins higher, up to this, is only gone down: the fall from its end hurts nobody (gm_k9: a duct 288 u over a sewer, its ladder ends 128 u over the floor)
 NL.OVER = 100 -- a ladder may go on this far over the floor where one steps off, or end under the ceiling over that floor
@@ -391,10 +393,32 @@ local function endsOf(W, c, dismounts)
 
 	if not top then return nil, "no floor at the top" end
 
-	-- a brush does not say which side is climbed: the one where a body goes up
-	if c.strict and not passes(W, c.sx, c.sy, foot[3], c.sx, c.sy, top[3]) then return nil, "no room to climb" end
+	-- a brush does not say which side is climbed: the one where a body goes up, from the end of the ladder (a thing may stand at its foot), as near to it as the hole in the floor above asks for,
+	-- in the middle or along one side of it (gm_k9: a grate shuts the other half of the hole)
+	local sx, sy = c.sx, c.sy
 
-	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = c.sx, sy = c.sy, bottom = foot, top = top}
+	if c.strict then
+		local from, room = c.drop and foot[3] or max(foot[3], c.z0), false
+
+		for _, s in ipairs({0, c.width / 3, -c.width / 3}) do
+			for _, d in ipairs({0, NL.STAND - NL.STAND_NEAR}) do
+				sx, sy = c.sx - c.nx * d - c.ny * s, c.sy - c.ny * d + c.nx * s
+				room = passes(W, sx, sy, from, sx, sy, top[3])
+
+				if room then break end
+			end
+
+			if room then break end
+		end
+
+		if not room then return nil, "no room to climb" end
+	elseif c.drop then
+		local fx, fy = c.fx or sx, c.fy or sy
+
+		if not (passes(W, fx, fy, foot[3], fx, fy, c.z0) and passes(W, fx, fy, c.z0, sx, sy, top[3])) then return nil, "no room to go down" end
+	end
+
+	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = sx, sy = sy, bottom = foot, top = top}
 end
 
 -- the ladder of a candidate, or nil and why. The side its model shows, when a body can use it. One that stands free faces away from its landing. In a corner: the wall the landing is behind (of two, the one whose landing is nearer the height of the upper end), else the nearest one
@@ -458,12 +482,14 @@ local function onLine(b, l, e)
 	return dx ^ 2 + dy ^ 2 <= NL.LINE ^ 2 and level(l, e)
 end
 
--- A ladder is taken as it stands first; then, when that gives none, as one whose landing is lower than its end (c.under: looked for from there, so from under the ceiling of a duct); then, a brush only, as one that is
--- too high over the floor to be climbed (c.drop)
+-- A ladder is taken as it stands first; then, when that gives none, as one whose landing is lower than its end (c.under: looked for from there, so from under the ceiling of a duct), or a little higher (-NL.RISE); then as one
+-- that is too high over the floor to be climbed (c.drop)
 local TRIES = {{}}
 
 for _, drop in ipairs({false, true}) do
 	for under = drop and 0 or 20, 80, 20 do TRIES[#TRIES + 1] = {under = under, drop = drop or nil} end
+
+	TRIES[#TRIES + 1] = {under = -NL.RISE, drop = drop or nil}
 end
 
 local function firstOf(W, candidates, dismounts)
@@ -471,13 +497,11 @@ local function firstOf(W, candidates, dismounts)
 
 	for _, try in ipairs(TRIES) do
 		for _, c in ipairs(candidates) do
-			if not try.drop or c.strict then
-				c.under, c.drop = try.under, try.drop
-				local l, w = NL.Ends(W, c, dismounts)
-				why = why or w
+			c.under, c.drop = try.under, try.drop
+			local l, w = NL.Ends(W, c, dismounts)
+			why = why or w
 
-				if l then return l end
-			end
+			if l then return l end
 		end
 	end
 

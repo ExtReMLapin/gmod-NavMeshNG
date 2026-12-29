@@ -528,6 +528,35 @@ return ({
 			end
 		},
 		{
+			-- the owner, 2026-12-29, gm_late: two rooms behind two locked doors had no room, the nearest area to the middle of each door was the corridor's
+			name = "a door leads to both its sides: what is behind a locked one is a place too, even with a bare ceiling",
+			func = function()
+				for _, turned in ipairs({false, true}) do
+					level.boxes, level.areas, level.entities = {}, {}, {}
+					ground(1024, 1024, 512)
+
+					if turned then
+						house(256, 256, 384, 512, 128)
+						house(376, 256, 512, 512, 128)
+						area(270, 270, 370, 500, 0)
+						area(386, 270, 500, 500, 0)
+						entity("func_door", {pos = Vector(380, 384, 55), lo = Vector(-3, -36, -55), hi = Vector(3, 36, 55)})
+					else
+						house(256, 256, 512, 384, 128)
+						house(256, 376, 512, 512, 128)
+						area(270, 270, 500, 370, 0)
+						area(270, 386, 500, 500, 0)
+						entity("func_door", {pos = Vector(384, 380, 55), lo = Vector(-36, -3, -55), hi = Vector(36, 3, 55)})
+					end
+
+					entity("item_battery", {pos = Vector(300, 300, 10)})
+					local W, info = run()
+					expect(info.empty).to.equal(0)
+					expect(cell(W, 440, 440) ~= nil).to.beTrue()
+				end
+			end
+		},
+		{
 			name = "a closed place that the map painted, floor and ceiling, is a place though nothing leads to it; one with a bare ceiling, a bare floor or terrain for a floor is a hollow",
 			func = function()
 				-- floor and roof: true = painted
