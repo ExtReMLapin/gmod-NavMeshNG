@@ -65,8 +65,6 @@ NavMeshNG.AddCvar("navmeshng_navgen_relink", "1", "NM-16: 1 (default) = the addo
 NavMeshNG.AddCvar("navmeshng_navgen_shift_hold", "1", "NM-16: 1 (default) = an area of the addon's navmesh generator that was moved a few units to follow the soldier's body through a narrow door (navmeshng_navgen_nudge) stops its moved side where the area beside it starts, so it never overlaps that area (two areas covering the same floor confuse the soldier's position); 0 = the whole area moves as before")
 NavMeshNG.AddCvar("navmeshng_navgen_ledge_walk", "1", "fpinkstair (a defect fix, found on the Workshop map gm_pinkhouse): 1 (default) = when the addon's navmesh generator tests whether a soldier can walk between two touching areas a step apart (<= 18 u) and the straight line is refused because the body's back edge is still over the ledge it leaves (the landing of a stair above the first tread: the first floor of the Pink House was cut off, no link up or down), it also tries the way a walker takes: level to the edge then the drop (down), lift then level (up); a wall in the way still refuses it; 0 = the straight line only, as before")
 NavMeshNG.AddCvar("navmeshng_navgen_drop_slivers", "1", "fsliverdoor (a defect fix, found on the Workshop map gm_floot_derws): 1 (default) = the addon's navmesh generator drops a narrow area (a side under 32 u) that the soldier's body fits at none of nine places of and that no sweep along it crosses (a row of floor between a wall and the big area beside it, next to a door frame): the sliver pass NM-19 used to cut its links and leave it, so a soldier standing there had no start area for his path. Never dropped when it is the only bridge between two parts of the mesh. 0 = as before")
-NavMeshNG.AddCvar("navmeshng_navnote_keep", "1", "NAVNOTE: 1 = a generation keeps a small summary of itself for navmeshng_navnote (the seeds, the seeds it rejected, the rectangles NG.Keep dropped with their footprint; at most 200 000 numbers, none of the grid): it lets the note say WHY a spot has no zone. Invisible, the mesh is byte-identical; 0 = keeps nothing")
-NP.DIAG_MAX = 200000 -- the hard cap on the numbers kept by navmeshng_navnote_keep
 
 local ABORT = {} -- thrown by the progress callback when the cap is passed
 
@@ -232,15 +230,7 @@ function NP.PlanMesh(W, spec, opt)
 	if cap <= 0 then cap = NP.CellCapFromMemory(opt.memMB) end
 	local tick = opt.tick
 	local gopt = {cell = opt.cell or NP.COARSE_CELL, decomp = opt.decomp, rise = opt.rise, -- opt.rise: the stair move of a coarse grid (NG.Sample; 18 = as before O3)
-		nudge = opt.nudge, stepSweep = opt.stepSweep, crouch = opt.crouch, water = opt.water, exclude = spec.exclude} -- NAVSKY1: spec.exclude = the room of the 3D skybox (NG.Sample refuses its cells and seeds; NG.BuildSeeds its lattice and floor seeds) -- NAVREVIEW1: opt.stepSweep (navmeshng_navgen_step_sweep, nil = on) the level sweep of a riser; NM-15: opt.nudge (navmeshng_navgen_nudge): a cell may hold the body off its centre across the move (NG.Sample, NG.NudgeShift)
-	-- NAVNOTE: opt.keepDiag (navmeshng_navnote_keep) = the retained diagnostics: flat arrays filled on the side by the generator's phases, never read back by them
-	local diag
-
-	if opt.keepDiag then
-		diag = {n = 0, max = tonumber(opt.diagMax) or NP.DIAG_MAX, truncated = false, seeds = {}, rejected = {}, droppedRects = {}, stats = {}}
-		gopt.diag = diag
-	end
-
+		nudge = opt.nudge, stepSweep = opt.stepSweep, crouch = opt.crouch, water = opt.water, onReject = opt.onReject, exclude = spec.exclude} -- NAVSKY1: spec.exclude = the room of the 3D skybox (NG.Sample refuses its cells and seeds; NG.BuildSeeds its lattice and floor seeds) -- NAVREVIEW1: opt.stepSweep (navmeshng_navgen_step_sweep, nil = on) the level sweep of a riser; NM-15: opt.nudge (navmeshng_navgen_nudge): a cell may hold the body off its centre across the move (NG.Sample, NG.NudgeShift)
 	-- O3: spec.seeds = explicit seeds {x, y, z} (the centres of the areas loaded now: `navmeshng_nav_prepare generate replace`), spec.surface = the floor they stand for (u^2)
 	local seeds, sst
 
@@ -267,24 +257,6 @@ function NP.PlanMesh(W, spec, opt)
 
 	if #seeds == 0 then
 		return nil, "no walkable seed: no spawn, no ground node and no floor under the lattice fits a soldier"
-	end
-
-	if diag then
-		for i = 1, #seeds do
-			local sd = seeds[i]
-
-			if sd[5] then break end -- NM-15: the extra seeds (the BSP floor) come last and are not listed one by one (sst.floor counts them)
-			if diag.n + 4 > diag.max then diag.truncated = true break end
-
-			local t = diag.seeds
-			local k = #t
-			t[k + 1], t[k + 2], t[k + 3], t[k + 4] = sd[1], sd[2], sd[3], sd[4] and 1 or 0 -- the 4th number: 1 = a trusted seed (a spawn, a ground node)
-			diag.n = diag.n + 4
-		end
-
-		diag.stats = {mode = spec.seeds and "mesh" or "spawns", spacing = (not spec.seeds) and (spec.spacing or 400) or nil, -- seed=mesh has no lattice: nil, never 0
-			bounds = spec.bounds, cell = gopt.cell, cap = cap, minCells = 16, seedCount = #seeds,
-			seedStats = sst, spawns = spec.spawns and #spec.spawns or 0, nodes = spec.nodes and #spec.nodes or 0}
 	end
 
 	-- MEM-1: the peak Lua memory is estimated from the seeds BEFORE the flood (every lattice floor stands for spacing^2 of floor) and the
@@ -460,61 +432,10 @@ function NP.PlanMesh(W, spec, opt)
 		kept = kept - nd
 	end
 
-	-- NAVNOTE: the rectangles NG.Keep dropped, with their footprint, their cells and the size of the group they belonged to (a group is a connected set of rectangles by the walking links)
-	if diag then
-		NP.KeepDiag(NG, G, R, L, keep, diag)
-		diag.seedsUsed, diag.seedsCovered, diag.seedsRejected = G.seedsUsed, G.seedsCovered, G.seedsRejected
-	end
-
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
-		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
+		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, seedsRejected = G.seedsRejected, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
 			quality = quality, borders = borders, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
-		diag = diag, cap = cap}
-end
-
--- NAVNOTE: appends to diag.droppedRects the footprint of every rectangle NG.Keep dropped: x0, y0, x1, y1 (world units), z, its cells, the cells of its group, the rectangles of its group.
-function NP.KeepDiag(NG, G, R, L, keep, diag)
-	local group, groupCells, groupRects = {}, {}, {}
-
-	for r = 1, R.count do
-		if not keep[r] and group[r] == nil then
-			local queue, h, cells = {r}, 1, 0
-
-			group[r] = r
-
-			while h <= #queue do
-				local a = queue[h]
-
-				cells = cells + (R.x1[a] - R.x0[a] + 1) * (R.y1[a] - R.y0[a] + 1)
-
-				for b in pairs(L.adj[a]) do
-					if group[b] == nil then
-						group[b] = r
-						queue[#queue + 1] = b
-					end
-				end
-
-				h = h + 1
-			end
-
-			groupCells[r], groupRects[r] = cells, #queue
-		end
-	end
-
-	for r = 1, R.count do
-		if not keep[r] then
-			if diag.n + 8 > diag.max then diag.truncated = true break end
-
-			local x0, y0, x1, y1 = NG.Bounds(G, R, L, r)
-			local t = diag.droppedRects
-			local k = #t
-			local g = group[r]
-
-			t[k + 1], t[k + 2], t[k + 3], t[k + 4], t[k + 5] = math.floor(x0 * 10 + 0.5) / 10, math.floor(y0 * 10 + 0.5) / 10, math.floor(x1 * 10 + 0.5) / 10, math.floor(y1 * 10 + 0.5) / 10, math.floor(R.z[r] * 10 + 0.5) / 10
-			t[k + 6], t[k + 7], t[k + 8] = (R.x1[r] - R.x0[r] + 1) * (R.y1[r] - R.y0[r] + 1), groupCells[g] or 0, groupRects[g] or 1
-			diag.n = diag.n + 8
-		end
-	end
+		cap = cap}
 end
 
 -- O3: the cell cap that follows the memory cap of mem1 (NavMem.CapMB / NavMem.PEAK_BYTES), or 3 000 000 when the memory module is not there
@@ -848,8 +769,6 @@ function NP.Generate(opts)
 	if links == nil then links = NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 end
 	local attrs = opts.attributes
 	if attrs == nil then attrs = NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 end
-	local keepDiag = opts.keepDiag
-	if keepDiag == nil then keepDiag = NavMeshNG.Cvar("navmeshng_navnote_keep") == 1 end
 	local spec = opts.spec or NP.CollectSpec(opts)
 	if spec.doors == nil and not opts.world then spec.doors = NP.DoorBoxes() end -- NM-16: seed=mesh gives its own spec
 	if spec.exclude == nil and spec.skyboxWhy == nil and not opts.world then spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, NP.SpawnPoints()) end -- NAVSKY1: seed=mesh gives its own spec: the centres of a loaded mesh that holds the toy are not seeds either
@@ -869,7 +788,7 @@ function NP.Generate(opts)
 		W = NW.World(W, list)
 	end
 
-	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links, keepDiag = keepDiag}))
+	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links}))
 
 	if not plan then
 		return nil, why
@@ -918,7 +837,6 @@ function NP.Generate(opts)
 	hidingPass(opts, r)
 	r.seconds = SysTime() - t0
 	r.cell = plan.G.cell
-	r.diag = plan.diag -- NAVNOTE: nil when navmeshng_navnote_keep is 0
 	r.cap = plan.cap
 	r.seedMode = (opts.spec and opts.spec.seeds) and "mesh" or "spawns"
 	r.replaced = opts.replace and true or false

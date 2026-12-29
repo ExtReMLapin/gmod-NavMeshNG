@@ -97,24 +97,6 @@ end
 
 NG.Find = find
 
--- NAVNOTE: the optional retained diagnostics. `diag` = {n = numbers kept so far, max = the hard cap, truncated, <list> = flat arrays}; a push never changes what the
--- generator computes, it only copies a few numbers into the lists when the caller passed a diag table (opt.diag), up to the cap.
-local function diagPush(diag, list, a, b, c, d)
-	if diag.n + 4 > diag.max then
-		diag.truncated = true
-
-		return
-	end
-
-	local t = diag[list]
-	local k = #t
-
-	t[k + 1], t[k + 2], t[k + 3], t[k + 4] = a, b, c, d
-	diag.n = diag.n + 4
-end
-
-NG.DiagPush = diagPush
-
 local function addCell(G, ix, iy, z)
 	local c = G.count + 1
 	local k = key(ix, iy)
@@ -693,7 +675,7 @@ function NG.Sample(W, seeds, opt)
 				end
 			else
 				G.seedsRejected = G.seedsRejected + 1
-				if opt and opt.diag and not sd[5] then diagPush(opt.diag, "rejected", sd[1], sd[2], sd[3], 3) end -- NM-15: an extra seed (the BSP floor) is not listed -- NAVNOTE: why 3 = the flood's seed had no floor or no room for the body
+				if opt and opt.onReject and not sd[5] then opt.onReject(sd[1], sd[2], sd[3], 3) end -- NM-15: an extra seed (the BSP floor) is not told -- why 3 = the flood's seed had no floor or no room for the body
 			end
 		end
 	end
@@ -869,7 +851,7 @@ function NG.GridSeeds(W, bounds, opt)
 							found = found + 1
 						else
 							rejected = rejected + 1
-							if opt and opt.diag then diagPush(opt.diag, "rejected", x, y, z, 1) end -- NAVNOTE: why 1 = the body did not fit at a lattice probe
+							if opt and opt.onReject then opt.onReject(x, y, z, 1) end -- why 1 = the body did not fit at a lattice probe
 						end
 					end
 
@@ -909,7 +891,7 @@ function NG.PointSeeds(W, points, opt, seen)
 
 		if z == nil or not W.fits(p[1], p[2], z) then
 			dropped = dropped + 1
-			if opt and opt.diag then diagPush(opt.diag, "rejected", p[1], p[2], z or p[3], 2) end -- NAVNOTE: why 2 = a spawn or ground node with no floor or no room for the body
+			if opt and opt.onReject then opt.onReject(p[1], p[2], z or p[3], 2) end -- why 2 = a spawn or ground node with no floor or no room for the body
 		else
 			local k = key(floor(p[1] / cell + 0.5), floor(p[2] / cell + 0.5))
 			local list = seen[k]
@@ -1010,7 +992,7 @@ function NG.BuildSeeds(W, spec, opt)
 	end
 
 	if spec.bounds then
-		local g, c = NG.GridSeeds(W, spec.bounds, {spacing = spec.spacing, maxFloors = spec.maxFloors, yield = opt and opt.yield, diag = opt and opt.diag, exclude = exclude})
+		local g, c = NG.GridSeeds(W, spec.bounds, {spacing = spec.spacing, maxFloors = spec.maxFloors, yield = opt and opt.yield, onReject = opt and opt.onReject, exclude = exclude})
 		local s, c2 = NG.PointSeeds(W, g, opt, seen) -- dedupe against the spawns and the nodes (already on a floor: fits again, same answer)
 
 		add(s, "grid")
@@ -1022,7 +1004,7 @@ function NG.BuildSeeds(W, spec, opt)
 	-- NM-15: (4) the map's own floor (NavMeshNG.NavBsp: a point every 128 u on every up-facing face of the BSP and on the terrain), LAST: only the floor the other seeds and
 	-- their floods did not reach costs a trace (NG.Sample skips a seed already covered with a table look-up). spec.floorPoints = the points, or spec.floorSource(yield)
 	-- -> points, stats (the map's file, read in slices). Not tested here (no trace): one seed per column and floor, marked seed[5] = true (an EXTRA seed: untrusted, not
-	-- counted by the memory estimate as lattice floor, not listed as rejected by the diagnostics).
+	-- counted by the memory estimate as lattice floor, not told to opt.onReject).
 	local cell = (opt and opt.cell) or D.cell
 	local layer = (opt and opt.layer) or D.layer
 

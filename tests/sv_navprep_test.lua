@@ -19,6 +19,11 @@ local function stub(tbl, key, fn)
 	tbl[key] = fn
 end
 
+-- a helper of tests/ (not under lua/: read from the mounted worktree)
+local function lib(path)
+	return CompileString(file.Read(path, "MOD"), path)()
+end
+
 -- a file reader that gives the values it was handed, in order (the real one is a file handle)
 local function reader(values)
 	local i = 0
@@ -548,6 +553,33 @@ return ({
 				local back = NP.DecodeSnapshot(util.JSONToTable(util.TableToJSON(NP.EncodeSnapshot(snap, {map = "gm_x", bspSize = 1}))))
 				expect(#back.areas).to.equal(2)
 				expect(back.areas[2].to[1]).to.equal(1)
+			end
+		},
+		{
+			name = "by default a generation keeps no diagnostic: no summary of its seeds, no callback for the ones it rejects",
+			func = function()
+				local got
+				stub(NP, "PlanMesh", function(_, _, opt) got = opt return nil, "stopped by the test" end)
+				local res, why = NP.Generate({world = room(520), spec = {spawns = {}}, replace = true})
+				expect(res).to.beNil()
+				expect(why).to.equal("stopped by the test")
+				expect(got.keepDiag).to.beNil()
+				expect(got.onReject).to.beNil()
+			end
+		},
+		{
+			name = "tests/lib/navnote.lua: asked, a plan gives the seeds it started from and the ones the generator rejected",
+			func = function()
+				local note = lib("tests/lib/navnote.lua")
+				local po = {}
+				local diag = note.Watch(po)
+				local plan = NP.PlanMesh(room(520), {spawns = {{260, 260, 0}, {900, 900, 0}}}, po)
+				note.Seeds(diag, plan)
+				expect(plan.diag).to.beNil()
+				expect(#diag.seeds).to.equal(4)
+				expect(diag.seeds[1]).to.equal(260)
+				expect(diag.seeds[4]).to.equal(1) -- 1: a trusted seed (a spawn, a ground node)
+				expect(table.concat(diag.rejected, " ")).to.equal("900 900 0 2") -- 2: a spawn with no floor or no room for the body
 			end
 		},
 		{

@@ -99,9 +99,9 @@ return ({
 	afterEach = restore,
 	cases = {
 		{
-			name = "64 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
+			name = "63 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
 			func = function()
-				expect(#NavMeshNG.CONVARS).to.equal(64)
+				expect(#NavMeshNG.CONVARS).to.equal(63)
 
 				for _, c in ipairs(NavMeshNG.CONVARS) do
 					local name, cv = c[1], GetConVar(c[1])
@@ -146,7 +146,7 @@ return ({
 
 				NavMeshNG.ForgetCvar(name)
 				expect(NavMeshNG.Cvar(name)).to.beNil()
-				expect(#NavMeshNG.CONVARS).to.equal(64)
+				expect(#NavMeshNG.CONVARS).to.equal(63)
 			end
 		},
 		{
@@ -225,7 +225,7 @@ return ({
 				local names = {}
 
 				for _, name in ipairs(allNames()) do
-					if string.StartWith(name, "navmeshng_navgen_") or string.StartWith(name, "navmeshng_navprep_") or name == "navmeshng_navnote_keep" then names[#names + 1] = name end
+					if string.StartWith(name, "navmeshng_navgen_") or string.StartWith(name, "navmeshng_navprep_") then names[#names + 1] = name end
 				end
 
 				expect(#names > 20).to.beTrue()

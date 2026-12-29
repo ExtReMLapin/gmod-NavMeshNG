@@ -157,10 +157,12 @@ local ok, err = pcall(function()
 
 	if nudge == nil then nudge = NavMeshNG.Cvar("navmeshng_navgen_nudge") == 1 else nudge = tonumber(nudge) == 1 end
 
-	local popt = {cell = CELL, links = links, keepDiag = true, edgeReach = edge, nudge = nudge, tick = function() job:step() end}
+	local popt = {cell = CELL, links = links, edgeReach = edge, nudge = nudge, tick = function() job:step() end}
 
 	for k, v in pairs(args.opts or {}) do popt[k] = v end
 
+	local note = CompileString(file.Read("tests/lib/navnote.lua", "MOD"), "tests/lib/navnote.lua")()
+	local diag = note.Watch(popt)
 	local t0 = SysTime()
 	local plan, why = NP.PlanMesh(W, spec, popt)
 
@@ -241,7 +243,7 @@ local ok, err = pcall(function()
 	end
 
 	-- the seeds (diag): nearest seed at a similar height, nearest rejected seed
-	local diag = plan.diag or {seeds = {}, rejected = {}}
+	note.Seeds(diag, plan)
 
 	local function nearest(list, x, y, z, dzMax)
 		local best, bi = math.huge, nil
