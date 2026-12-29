@@ -52,6 +52,7 @@ NavMeshNG.AddCvar("navmeshng_navgen_water_depth", "64", "NAVWATER1: with navmesh
 NavMeshNG.AddCvar("navmeshng_navgen_skybox", "1", "NAVSKY1: 1 (default) = the addon's navmesh generator leaves the 3D SKYBOX out: the toy miniature of the map that a map keeps in a sealed room far from the real one (a room around its sky_camera, closed by sky brushes, which nobody can walk to) gets no seed, no cell and no area. Measured on the fine grid with navmeshng_nav_prepare generate replace (2026-12-13): gm_construct 34 336 -> 3 524 areas (the 30 812 of the toy, 92 %), 5.89 M -> 0.60 M cells, 160 -> 15 s, every area of the engine's mesh still covered, areas reachable from the spawn unchanged, 10 of 10 walks; gm_flatgrass (26 u) 8 032 -> 388 areas and its fine grid, refused by the memory cap before, builds; gm_lakeview unchanged. The room is found by six lines from the sky_camera through the toy to its sky brushes; a room that is not sealed, or that holds a spawn or a ground node, is not used. 0 = the toy is meshed as before")
 NavMeshNG.AddCvar("navmeshng_navgen_nudge", "1", "NM-15: 1 (default) = the addon's navmesh generator also tries a grid cell with the soldier's body moved a little to the side (6 or 11 u) when it does not fit at the cell's centre, so a door or an alley only a little wider than the body is not missed by the coarse 26 u grid (rp_downtown: most of the paths the engine's mesh has and ours lacked); 0 = the body is tested at the cell centres only")
 NavMeshNG.AddCvar("navmeshng_navgen_entities", "2", "NM-15: what the addon's navmesh generator treats as a wall besides the map itself. 2 (default) = a door that opens (func_door, func_door_rotating when not locked; prop_door_rotating always, its lock is the game's affair) is NOT a wall, so the rooms behind closed doors are joined to the street as in the engine's own mesh; a locked func_door / func_door_rotating, a func_wall / func_brush, a breakable, a pane of glass and a prop the map itself fixed in place (a solid prop_dynamic, a prop_physics the mapper froze; never one a player or a script spawned) are walls. 1 = the same but a pane of glass a soldier may break is not a wall either. 0 = every brush entity is a wall, closed doors included (before NM-15: a closed door cut the mesh in two)")
+NavMeshNG.AddCvar("navmeshng_navgen_provider", "1", "what tells the addon's navmesh generator where the walls and the floors are: 1 (default) = the map file, read once at the start of a generation (its brushes, terrain and static props), with an engine trace only where the file alone leaves a doubt: the same mesh, about two times sooner; 0 = engine traces only, as before. When the map file cannot be read the engine traces are used, and the console says why")
 NavMeshNG.AddCvar("navmeshng_navgen_bsp_seeds", "1", "NM-15: 1 (default) = a generation of the addon's navmesh with seed=spawns also starts from the map's own floor: every face of the map's BSP file that looks up (and the outdoor terrain) gives a starting point every 128 u, so a floor that no spawn, ground node or probe of the lattice reached (a building's rooms, an upper storey) gets areas too; 0 = spawns, ground nodes and the lattice only")
 NavMeshNG.AddCvar("navmeshng_navgen_decomp", "best", "NM-16: how the addon's navmesh generator cuts the walkable floor into areas. best (default) = from each corner it takes the biggest, squarest rectangle that fits in four directions (gm_construct, 26 u grid: 39 594 areas -> 25 806, areas with a side of 30 u or less 61 % -> 12 %, near the engine's own mesh); greedy = the rows-first cover used before NM-16 (long thin strips along ragged and diagonal edges); fat = rectangles grown from the middle of open floor (an option); largest = the biggest free rectangle of the whole floor first, then the next biggest, the thin leftovers joined by the merge passes (NAVSOTA1 R2; OFF by default because the generator gate is RED with it: on gm_construct 26 u, crouch rooms give 7 bad path points where the limit is 0, `best` has 2 there; measured on the 13 u product grid: 34 336 -> 20 881 areas, soldier path nodes expanded 61 -> 22 (median of 30 paths), areas with a side of 2 cells or less 19 % -> 16 %, but the cover alone takes 49 s instead of 10 s and grows the Lua memory by 800 MB instead of 269 MB; gm_lakeview: paths 50 % longer)")
 NavMeshNG.AddCvar("navmeshng_navgen_edge_rows", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, the row of floor along a wall that a door frame, a skirting board or a pipe broke into thin strips (the fine 13 u grid: a corridor came out as one area and a chain of 13 u strips along each wall) joins the big area beside it, frames included (a gap of at most one body wide, 60 % of the row present, a floor under the gaps); 0 = the strips stay as before")
@@ -768,11 +769,12 @@ local function hidingPass(opts, r)
 end
 
 -- what the generator's body traces see. NM-15: navmeshng_navgen_entities (opts.entities overrides): what they see besides the world (NG.TraceWorld opt.entities); NAV-CROUCHGATE: navmeshng_navgen_headroom
-local function traceWorld(opts)
+-- opts.provider: who answers, the map file or the engine (NG.World; nil = navmeshng_navgen_provider); `provider`: the caller's choice, "trace" for a few hundred questions (reading the map would cost more)
+local function traceWorld(opts, provider)
 	local entities = opts.entities
 	if entities == nil then entities = NavMeshNG.Cvar("navmeshng_navgen_entities") end
 
-	return loadNG().TraceWorld({entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom)})
+	return loadNG().World({provider = provider or opts.provider, yield = opts.tick and function() opts.tick(0, 1, "sampling") end, entities = entities, waterDepth = math.Clamp(opts.waterDepth or NavMeshNG.Cvar("navmeshng_navgen_water_depth") or 64, 16, 200), headroom = NP.Headroom(opts.headroom)})
 end
 
 -- The nav ladders of the map (navmeshng_navgen_ladders, sv_navladder.lua) on the areas in memory, then those of the replaced mesh that are not among them (sv_navcarry.lua), in the frames of the
@@ -826,6 +828,7 @@ function NP.Generate(opts)
 	end
 
 	local W = opts.world or traceWorld(opts)
+	local provider = W.provider
 	local before = navmesh.GetNavAreaCount()
 	-- O3: the generator's options of the product path: E7 links (navmeshng_fallback_generate_links), E8 attributes (navmeshng_navgen_attributes), the decomposition (NG.DEFAULTS.decomp)
 	local links = opts.links
@@ -883,6 +886,7 @@ function NP.Generate(opts)
 	r.crouch = stats.crouch -- NM-11: the areas marked CROUCH (navmeshng_navgen_crouch)
 	r.areasBefore = before
 	r.walkways = ways
+	r.provider = provider
 	r.areas = navmesh.GetNavAreaCount()
 	-- issue 1: the narrow and steep links are taken out HERE, before the mesh is counted, cached or saved, not again at each load (sv_navsliver.lua)
 	if not opts.world and NavMeshNG.NavSliver then r.narrow = NavMeshNG.NavSliver.Bake(opts.tick and function() opts.tick(1, 1, "areas") end) end
@@ -1008,7 +1012,7 @@ function NP.GenerateFromCache(opts, snap)
 
 	-- the file keeps no ladder: they are read from the map again (a few traces each)
 	if NavMeshNG.Require("NavLadder").Wanted() then
-		local list, found = NavMeshNG.Require("NavLadder").Find(traceWorld(opts), {yield = tick and function() tick(1, 1, "areas") end})
+		local list, found = NavMeshNG.Require("NavLadder").Find(traceWorld(opts, "trace"), {yield = tick and function() tick(1, 1, "areas") end})
 		ladderPass(r, list, found, tick and function() tick(1, 1, "areas") end)
 	end
 
@@ -1901,7 +1905,7 @@ function NP.LoadCache(sig)
 	local n = NP.ApplySnapshot(snap)
 	local NL = NavMeshNG.Require("NavLadder")
 
-	if NL.Wanted() then NL.Make((NL.Find(traceWorld({})))) end -- the file keeps no ladder
+	if NL.Wanted() then NL.Make((NL.Find(traceWorld({}, "trace")))) end -- the file keeps no ladder
 
 	return n
 end
