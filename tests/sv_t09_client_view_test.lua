@@ -245,6 +245,7 @@ local function useMesh(areas)
 			return out
 		end
 		o.HasAttributes = function(_, f) return bit.band(a.flags or 0, f) ~= 0 end
+		o.GetAttributes = function() return a.flags or 0 end
 		o.IsBlocked = function() return a.blocked == true end
 		o.GetLadders = function() return a.ladders or {} end
 		o.IsConnected = function(_, other) return table.HasValue(o:GetAdjacentAreas(), other) end
@@ -735,11 +736,12 @@ return ({
 				C.eye = Vector(50, 50, 0)
 				C.deliver(msgs)
 				local V = C.env.NavMeshNG.NavShowView
-				expect(V.S.kind[1]).to.equal(0)
-				expect(V.S.kind[2]).to.equal(1)
-				expect(V.S.kind[3]).to.equal(2)
-				expect(V.S.kind[4]).to.equal(3)
-				expect(V.S.kind[5]).to.equal(4)
+				local BIT = NavMeshNG.NavShowSel.BIT
+				expect(V.S.marks[1]).to.equal(0)
+				expect(V.S.marks[2]).to.equal(BIT.crouch)
+				expect(V.S.marks[3]).to.equal(BIT.stairs)
+				expect(V.S.marks[4]).to.equal(BIT.blocked + BIT.crouch) -- both are told, the colour is that of the first
+				expect(V.S.marks[5]).to.equal(BIT.cliff)
 				expect(#V.D).to.equal(1) -- once, though two areas name it
 				expect(V.D[1].foot).to.equal(Vector(50, 120, 0))
 				expect(V.D[1].head).to.equal(Vector(50, 120, 200))
@@ -752,8 +754,8 @@ return ({
 				for i = 1, 5 do colours[C.quads[i].r .. " " .. C.quads[i].g .. " " .. C.quads[i].b] = true end
 				expect(table.Count(colours)).to.equal(5)
 				expect(#C.quads > 5 + 10).to.beTrue() -- the rails and the rungs
-				-- 100 u of floor: 8 slanted lines where one crouches, 6 treads on the stairs
-				expect(C.lines).to.equal(5 * 4 + 2 + 8 + 6)
+				-- 100 u of floor: 8 slanted lines where one crouches (two areas), 6 treads on the stairs, a second frame beside a drop
+				expect(C.lines).to.equal(5 * 4 + 2 + 8 * 2 + 6 + 4)
 
 				-- too far: not drawn
 				C.convars.navmeshng_navshow_radius.value = "500"
@@ -761,6 +763,25 @@ return ({
 				C.now = C.now + 1
 				C.frame(WAVE, false, false)
 				expect(C.lines).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "l1b. the legend of the Q menu: one row for each colour and each symbol, with the drawing the map has (owner, 2026-12-29: no big block of text)",
+			func = function()
+				local C = newClient({super = true})
+				local env, item, tall = C.env, nil, 0
+				local Sel = env.NavMeshNG.NavShowSel
+				env.vgui = {Create = function() return {SetTall = function(_, h) tall = h end} end}
+				env.surface.DrawLine = function() C.lines = C.lines + 1 end
+				env.NavMeshNG.Menu.Legend({AddItem = function(_, p) item = p end})
+				item:Paint(300, tall)
+
+				expect(#C.texts).to.equal(#Sel.MARKS + 4) -- normal, ladder, link, arrow
+				for _, m in ipairs(Sel.MARKS) do expect(table.HasValue(C.texts, m.text)).to.beTrue() end
+				for _, text in ipairs(C.texts) do expect(#text <= 40).to.beTrue() end
+				expect(C.lines > #C.texts).to.beTrue()
+				expect(tall > 200 and tall < 500).to.beTrue()
 				noErrors(C)
 			end
 		},
@@ -867,7 +888,7 @@ return ({
 				expect(#C.asked).to.equal(0)
 				expect(V.S.n).to.equal(4)
 				expect(V.S.zNW[1]).to.equal(10)
-				expect(V.S.kind[3]).to.equal(3)
+				expect(V.S.marks[3]).to.equal(NavMeshNG.NavShowSel.BIT.blocked)
 				expect(shown(V)).to.equal("2>1 one, 2>3, 3>1 one, 3>2")
 				expect(#V.D).to.equal(1)
 				expect(V.D[1].joins[1].one).to.beFalse()
@@ -880,7 +901,7 @@ return ({
 				areas[1].links, areas[3].links, areas[3].blocked, areas[4].ladders = {2}, {2}, false, {ladder}
 				C.deliver(look(NS))
 				expect(shown(V)).to.equal("1>2, 2>1, 2>3, 3>2")
-				expect(V.S.kind[3]).to.equal(0)
+				expect(V.S.marks[3]).to.equal(0)
 				expect(V.D[1].joins[2].one).to.beFalse()
 				expect(#look(NS)).to.equal(0)
 				noErrors(C)

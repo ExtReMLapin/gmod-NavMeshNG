@@ -301,6 +301,77 @@ return ({
 			end
 		},
 		{
+			name = "i. the marks of an area: all of them are told, the colour is that of the first one that has one, the others are drawn with it (owner, 2026-12-29: a colour or a drawing for each flag)",
+			func = function()
+				local function area(flags, blocked)
+					return {GetAttributes = function() return flags end, IsBlocked = function() return blocked == true end}
+				end
+
+				local B = Sel.BIT
+				expect(Sel.MarksOf(area(0))).to.equal(0)
+				expect(Sel.MarksOf(area(128 + 1))).to.equal(B.avoid + B.crouch)
+				expect(Sel.MarksOf(area(0, true))).to.equal(B.blocked)
+				expect(Sel.MarksOf(area(8192 + 16384))).to.equal(0) -- of the engine's generator: nobody needs to see them
+				expect(Sel.MarksOf(area(0x40000000 + 2))).to.equal(B.elevator + B.jump)
+
+				local all = 0
+				for _, m in ipairs(Sel.MARKS) do all = all + (m.flag or 0) end
+				expect(Sel.MarksOf(area(all, true))).to.equal(2 ^ #Sel.MARKS - 1)
+				expect(2 ^ Sel.MARK_BITS >= 2 ^ #Sel.MARKS).to.beTrue()
+
+				expect(Sel.ColorOf(0)).to.equal(Sel.GREEN)
+				expect(Sel.ColorOf(B.jump)).to.equal(Sel.GREEN) -- a symbol, the floor is a floor like any other
+				expect(Sel.ColorOf(B.avoid + B.crouch + B.cliff)).to.equal(Sel.MARKS[2].color)
+				expect(Sel.ColorOf(B.cliff + B.stairs)).to.equal(Sel.ColorOf(B.stairs))
+			end
+		},
+		{
+			name = "i2. the drawing of the marks: each has its own, inside the area and on its floor, and several are drawn together",
+			func = function()
+				local S = newSide()
+				S.marks = {}
+				addZone(S, 0, 0, 10)
+
+				local function draw(mask)
+					S.marks[1] = mask
+					return Sel.Hatch(S, 1)
+				end
+
+				expect(#draw(0)).to.equal(0)
+				local seen, sum, together = {}, 0, 0
+
+				for k, m in ipairs(Sel.MARKS) do
+					local lines = draw(2 ^ (k - 1))
+
+					if m.key ~= "blocked" then -- its colour is enough
+						expect(#lines > 0).to.beTrue()
+						local text = {}
+
+						for _, l in ipairs(lines) do
+							for q = 1, 4, 3 do
+								expect(math.abs(l[q]) <= 32.01 and math.abs(l[q + 1]) <= 32.01).to.beTrue()
+								expect(l[q + 2]).to.equal(10)
+							end
+
+							text[#text + 1] = string.format("%.1f %.1f %.1f %.1f", l[1], l[2], l[4], l[5])
+						end
+
+						text = table.concat(text, ",")
+						expect(seen[text]).to.equal(nil) -- not the drawing of another mark
+						seen[text] = m.key
+					end
+
+					sum = sum + #lines
+					together = together + 2 ^ (k - 1)
+				end
+
+				expect(#draw(together)).to.equal(sum)
+				-- a big area does not get thousands of lines
+				S.x0[1], S.y0[1], S.x1[1], S.y1[1] = 0, 0, 4000, 4000
+				expect(#draw(Sel.BIT.avoid) <= 2 * Sel.MAX_HATCH).to.beTrue()
+			end
+		},
+		{
 			name = "h. the links of an area are changed in place: fewer, more than it had, and back",
 			func = function()
 				local L = Sel.NewLinks()

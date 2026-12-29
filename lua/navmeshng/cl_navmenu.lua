@@ -135,6 +135,64 @@ function M.BuildServer(panel)
 	for _, s in ipairs(PN.SETTINGS) do settingBox(panel, s) end
 end
 
+local PLATE, INK, LINK = Color(45, 48, 52), Color(50, 50, 50), Color(255, 215, 60)
+local ROW, WIDE, HIGH = 24, 40, 20 -- a row of the legend, and the small drawing at its head
+
+-- the legend of the navmesh, a row for each thing one can see. The small drawings are made of the lines of the map (Sel.Hatch) on an area of 80 x 40 u; the symbols are in two columns
+function M.Legend(panel)
+	local Sel = NavMeshNG.NavShowSel
+	local rows, symbols = {{text = "a floor like any other", marks = 0}}, {}
+
+	for k, m in ipairs(Sel.MARKS) do table.insert(m.strokes and symbols or rows, {text = m.text, marks = 2 ^ (k - 1)}) end
+
+	table.Add(rows, {
+		{text = "a ladder", color = Sel.WHITE, lines = {{30, 4, 0, 30, 36}, {50, 4, 0, 50, 36}, {30, 12, 0, 50, 12}, {30, 20, 0, 50, 20}, {30, 28, 0, 50, 28}}},
+		{text = "a link between two areas", color = LINK, lines = {{14, 20, 0, 66, 20}}},
+		{text = "a link one can take one way only", color = LINK, lines = {{14, 20, 0, 66, 20}, {54, 28, 0, 66, 20}, {54, 12, 0, 66, 20}}}
+	})
+
+	local first = #rows
+	table.Add(rows, symbols)
+
+	for k, r in ipairs(rows) do
+		local s = k - first
+		r.x, r.y = s > 0 and s % 2 == 0 and 0.5 or 0, (s > 0 and first + math.ceil(s / 2) or k) * ROW - ROW
+
+		if r.marks then
+			local S = {x0 = {0}, y0 = {0}, x1 = {80}, y1 = {40}, zNW = {0}, zNE = {0}, zSE = {0}, zSW = {0}, marks = {r.marks}}
+			r.color, r.lines = Sel.ColorOf(r.marks), Sel.Hatch(S, 1)
+			table.Add(r.lines, {{0, 0, 0, 79, 0}, {79, 0, 0, 79, 39}, {79, 39, 0, 0, 39}, {0, 39, 0, 0, 0}})
+		end
+	end
+
+	local legend = vgui.Create("DPanel", panel)
+	legend:SetTall((first + math.ceil(#symbols / 2)) * ROW)
+
+	function legend:Paint(w)
+		for _, r in ipairs(rows) do
+			local x, y = math.floor(r.x * w), r.y
+			surface.SetDrawColor(PLATE)
+			surface.DrawRect(x, y, WIDE, HIGH)
+
+			if r.marks then
+				surface.SetDrawColor(r.color.r, r.color.g, r.color.b, 60)
+				surface.DrawRect(x, y, WIDE, HIGH)
+			end
+
+			for _, l in ipairs(r.lines) do
+				surface.SetDrawColor(l[7] or r.color)
+				surface.DrawLine(x + l[1] / 2, y + HIGH - 1 - l[2] / 2, x + l[4] / 2, y + HIGH - 1 - l[5] / 2)
+			end
+
+			draw.SimpleText(r.text, "DermaDefault", x + WIDE + 8, y + HIGH / 2, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		end
+	end
+
+	panel:AddItem(legend)
+
+	return legend
+end
+
 function M.Build(panel)
 	panel:Help("For super admins only.")
 
@@ -142,7 +200,7 @@ function M.Build(panel)
 
 	heading(panel, "Drawings, on your screen only: the navmesh")
 	panel:CheckBox("Draw the navmesh", "navmeshng_view_mesh")
-	panel:Help("Green: normal. Violet with slanted lines: crouched. Blue with lines across: stairs. Orange: one side is over a deep drop. Red: blocked. White: ladders. Yellow lines: links. An arrow: one way only.")
+	M.Legend(panel)
 	panel:NumSlider("Distance (units)", "navmeshng_view_radius", 500, 20000, 0)
 	panel:NumSlider("Areas drawn at most", "navmeshng_view_max_draw", 50, 20000, 0)
 	panel:NumSlider("Height over the floor", "navmeshng_view_lift", 0, 30, 0)

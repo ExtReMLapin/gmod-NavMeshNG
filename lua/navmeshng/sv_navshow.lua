@@ -131,13 +131,13 @@ function NS.Snapshot()
 	local n = #live
 	local snap = NS.NewSnapshot(n)
 	local index = {}
-	snap.kind, snap.ladders, snap.live, snap.index, snap.out, snap.nav, snap.known = {}, {}, live, index, {}, {}, {}
+	snap.marks, snap.ladders, snap.live, snap.index, snap.out, snap.nav, snap.known = {}, {}, live, index, {}, {}, {}
 
 	for i = 1, n do
 		local a = live[i]
 		index[a:GetID()] = i
 		NS.ReadArea(snap, a, i)
-		snap.kind[i] = Sel.KindOf(a)
+		snap.marks[i] = Sel.MarksOf(a)
 
 		for _, l in ipairs(a:GetLadders()) do
 			if not snap.known[l:GetID()] then
@@ -305,7 +305,7 @@ function NS.Send(ply)
 
 			for i = b.from, b.to do
 				writeArea(snap, i)
-				net.WriteUInt(snap.kind[i], Sel.KIND_BITS)
+				net.WriteUInt(snap.marks[i], Sel.MARK_BITS)
 			end
 		elseif b.kind == NS.K_LADDERS then
 			net.WriteUInt(b.kind, 3)
@@ -377,13 +377,13 @@ local function lookAt(i)
 	if not a:IsValid() then return false end
 
 	NS.ReadArea(now, a, 1)
-	local kind, same = Sel.KindOf(a), true
+	local marks, same = Sel.MarksOf(a), true
 
 	for _, key in ipairs(CORNERS) do
 		if snap[key][i] ~= now[key][1] then snap[key][i], same = now[key][1], false end
 	end
 
-	if snap.kind[i] ~= kind then snap.kind[i], same = kind, false end
+	if snap.marks[i] ~= marks then snap.marks[i], same = marks, false end
 
 	local was, out = snap.out[i], linksOf(snap, i)
 
@@ -440,7 +440,7 @@ local function sendChanges(ply, q)
 		for _, i in ipairs(areas) do
 			net.WriteUInt(i, Sel.ID_BITS)
 			writeArea(snap, i)
-			net.WriteUInt(snap.kind[i], Sel.KIND_BITS)
+			net.WriteUInt(snap.marks[i], Sel.MARK_BITS)
 			local n = math.min(#snap.out[i], 1023)
 			net.WriteUInt(n, 10)
 

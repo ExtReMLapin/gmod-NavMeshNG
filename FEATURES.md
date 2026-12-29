@@ -1,0 +1,56 @@
+# Why this addon: what it fixes, and the special cases it handles
+
+One line per thing. How each works, its limits and its measurements: [DETAILS.md](DETAILS.md). Every fix and every special case is added here in the commit that makes it.
+
+## Bugs of the engine's navmesh
+
+| The engine | Here |
+|---|---|
+| starts from the first player spawn only, and refuses a map that has none | starts from every spawn, every NPC node, the floors of the map and the tops of the props |
+| makes strips that a player-sized body does not fit in, and nothing says so | every area and link is for a body of 26 u, crouching allowed |
+| assumes that one can walk back over a small drop, without a check | each way of a link is checked |
+| the lookup grid keeps its size when a mesh is made from Lua: slow searches ([issue 7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)) | the grid is made for the new mesh |
+| loading a finished mesh again freezes the server on a large map ([issue 7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)) | the mesh is put in memory without loading it again |
+| takes the window of a door for a wall: a red area under an unlocked door, at map load and after a cleanup | the red is taken off |
+| a locked `prop_door_rotating` is marked blocked only when its lock turns or after a cleanup | marked on a new mesh and at map load too |
+| `navmesh.BeginGeneration()` gives the engine's mesh | gives this one |
+
+## What the engine's generator forgets
+
+| Case | What is done | Seen on |
+|---|---|---|
+| ladders: wrong side, too high to reach, several floors, under a locked hatch, over a dumpster | one nav ladder from each floor to the next, joined at both ends | `rp_downtown_v2`, `d1_trainstation_02` |
+| low passages | in the mesh, marked "crouch" | |
+| stairs | marked; a smooth slope aslant is not one | `gm_chinatown3` |
+| drops and gaps | links to jump over or fall, one way when nobody comes back | `gm_construct` |
+| thin strips along the borders | large areas, cut again for shorter borders: fewer points in a path | `gm_lakeview` |
+| deep water, the 3D skybox | left out | |
+
+## Tricks of the mappers
+
+| Trick | What is done | Seen on |
+|---|---|---|
+| **toxic water, a live cable** (`trigger_hurt`) | areas of their own, cut along the danger, marked "avoid" while it is on | `d1_canals_05` |
+| **water that rises or falls** | the floor under it is in the mesh; while it is covered no path leads in, and the ways out stay | `d1_canals_03` |
+| invisible floors that close a map under its terrain | no mesh, except where one really walks | `gm_white_forest_valley` |
+| walls made of entities: glass, `func_brush`, breakables, props fixed in place | the way is closed | `rp_downtown_v4c_v2` |
+| doors, even locked | never a wall: somebody may open it | `gm_late` |
+| folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
+| rocks, boats, towers, planks made of props | their top is a floor | |
+| `func_nav_avoid`, `func_nav_prefer`, `func_nav_blocker` of the mapper | their marks are put back on the new mesh | |
+
+## Around the mesh
+
+| | |
+|---|---|
+| marks of the moment (locked door, flooded floor, danger) | never in a saved mesh |
+| a map cleanup | the marks of the water, of the dangers and of the doors are right again |
+| the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
+| other addons | indoors / outdoors, buildings and rooms, hooks ([API.md](API.md)) |
+
+## Known, and not handled
+
+| Case | Why |
+|---|---|
+| breakable props and grates that open a way, doors that open, lifts | the mesh does not follow them yet |
+| an invisible wall for NPCs only, taken away later by the map (`d1_canals_07`) | a trick of one map: left as it is |

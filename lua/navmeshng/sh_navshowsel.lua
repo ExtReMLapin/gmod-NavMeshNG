@@ -27,17 +27,62 @@ Sel.ID_BITS = 18
 -- a coordinate travels as a signed 18-bit number of half units
 Sel.COORD_BITS = 18
 
--- what an area is, for its colour: the first that fits. The number travels on Sel.KIND_BITS
-Sel.KIND_BITS = 3
-Sel.NORMAL, Sel.CROUCH, Sel.STAIRS, Sel.BLOCKED, Sel.CLIFF = 0, 1, 2, 3, 4
+-- WHAT IS SAID OF AN AREA (owner, 2026-12-29: a colour or a drawing for each flag one can see). All its marks travel, on Sel.MARK_BITS: bit k - 1 = MARKS[k]. The area has the colour of the first of its marks that
+-- has one, green when none has, and the drawing of every one of them: slanted lines, crossed lines, treads, a second frame, or a white symbol in its middle (strokes, from -1 to 1).
+-- Numbers and not NAV_MESH_...: the client has not all these names. The text is that of the legend (cl_navmenu.lua)
+Sel.GREEN = Color(60, 230, 90)
+Sel.WHITE = Color(255, 255, 255, 230)
 
-function Sel.KindOf(area)
-	if area:IsBlocked() then return Sel.BLOCKED end
-	if area:HasAttributes(NAV_MESH_CROUCH) then return Sel.CROUCH end
-	if area:HasAttributes(NAV_MESH_STAIRS) then return Sel.STAIRS end
-	if area:HasAttributes(NAV_MESH_CLIFF) then return Sel.CLIFF end
+Sel.MARKS = {
+	{key = "blocked", color = Color(255, 70, 60), text = "blocked: no path goes through"}, -- not a flag: IsBlocked
+	{key = "avoid", flag = 128, color = Color(255, 90, 200), text = "avoid: danger, or water that moves"},
+	{key = "crouch", flag = 1, color = Color(190, 110, 255), text = "one has to crouch"},
+	{key = "stairs", flag = 4096, color = Color(70, 170, 255), text = "stairs"},
+	{key = "cliff", flag = 32768, color = Color(255, 150, 50), text = "beside a deep drop"},
+	{key = "jump", flag = 2, text = "jump", strokes = {{-1, -0.6, 0, 0.8, 1, -0.6, -1, -0.6}}},
+	{key = "nojump", flag = 8, text = "no jump", strokes = {{-1, -1, 1, 1}, {-1, 1, 1, -1}}},
+	{key = "precise", flag = 4, text = "precise steps", strokes = {{-1, 0, 0, 1, 1, 0, 0, -1, -1, 0}}},
+	{key = "stop", flag = 16, text = "stop", strokes = {{-1, -1, -1, 1, 1, 1, 1, -1, -1, -1}}},
+	{key = "stand", flag = 1024, text = "stand", strokes = {{-1, 1, 1, 1}, {0, 1, 0, -1}}},
+	{key = "walk", flag = 64, text = "walk", strokes = {{-0.5, 1, 0.5, 0, -0.5, -1}}},
+	{key = "run", flag = 32, text = "run", strokes = {{-1, 1, 0, 0, -1, -1}, {0, 1, 1, 0, 0, -1}}},
+	{key = "transient", flag = 256, text = "may change", strokes = {{-1, 1, 1, 1, -1, -1, 1, -1, -1, 1}}},
+	{key = "dont_hide", flag = 512, text = "no hiding", strokes = {{-1, 0, 0, 0.7, 1, 0, 0, -0.7, -1, 0}, {0, 0.3, 0, -0.3}}},
+	{key = "no_hostages", flag = 2048, text = "no hostages", strokes = {{-1, 1, -1, -1}, {1, 1, 1, -1}, {-1, 0, 1, 0}}},
+	{key = "cost", flag = 0x20000000, text = "its own cost", strokes = {{-1, 0, 1, 0}, {0, 1, 0, -1}}},
+	{key = "elevator", flag = 0x40000000, text = "lift", strokes = {{-0.6, 0.3, 0, 1, 0.6, 0.3}, {-0.6, -0.3, 0, -1, 0.6, -0.3}}}
+}
 
-	return Sel.NORMAL
+Sel.MARK_BITS = #Sel.MARKS
+Sel.BIT = {} -- key -> its bit
+
+for k, m in ipairs(Sel.MARKS) do Sel.BIT[m.key] = 2 ^ (k - 1) end
+
+local marksOf = {} -- [the flags of an area] = its marks: a mesh has few different ones
+
+function Sel.MarksOf(area)
+	local flags = area:GetAttributes()
+	local marks = marksOf[flags]
+
+	if not marks then
+		marks = 0
+
+		for _, m in ipairs(Sel.MARKS) do
+			if m.flag and bit.band(flags, m.flag) ~= 0 then marks = marks + Sel.BIT[m.key] end
+		end
+
+		marksOf[flags] = marks
+	end
+
+	return area:IsBlocked() and marks + Sel.BIT.blocked or marks
+end
+
+function Sel.ColorOf(marks)
+	for k, m in ipairs(Sel.MARKS) do
+		if m.color and bit.band(marks, 2 ^ (k - 1)) ~= 0 then return m.color end
+	end
+
+	return Sel.GREEN
 end
 
 local MAXQ = 131071
@@ -205,35 +250,73 @@ local function floorAt(S, i, x, y)
 	return north + (south - north) * v
 end
 
--- The lines that hatch an area, beside its colour: slanted where one crouches, across the rise on stairs, none elsewhere. A list of {ax, ay, az, bx, by, bz}; pure
+-- The lines that draw the marks of an area, beside its colour. A list of {ax, ay, az, bx, by, bz, color}; pure
 Sel.HATCH = 24 -- u between two slanted lines, along x
+Sel.CROSS = 48
 Sel.TREAD = 16
 Sel.MAX_HATCH = 64 -- lines of one area at most: on a large one they are farther apart
+Sel.FRAME = 5 -- u from the border to the second frame
+Sel.SYMBOL = 10 -- u: half of a symbol, less in a small area
 
 function Sel.Hatch(S, i)
-	local kind, out = S.kind[i], {}
+	local marks, out = S.marks[i], {}
 
-	if kind ~= Sel.CROUCH and kind ~= Sel.STAIRS then return out end
+	if marks == 0 then return out end
 
 	local x0, y0 = math.min(S.x0[i], S.x1[i]), math.min(S.y0[i], S.y1[i])
 	local w, h = math.abs(S.x1[i] - S.x0[i]), math.abs(S.y1[i] - S.y0[i])
+	local color
 
-	local function line(ax, ay, bx, by) out[#out + 1] = {ax, ay, floorAt(S, i, ax, ay), bx, by, floorAt(S, i, bx, by)} end
+	local function line(ax, ay, bx, by) out[#out + 1] = {ax, ay, floorAt(S, i, ax, ay), bx, by, floorAt(S, i, bx, by), color} end
 
-	if kind == Sel.CROUCH then
-		local every = math.max(Sel.HATCH, (w + h) / Sel.MAX_HATCH)
+	local function slanted(every, crossed)
+		every = math.max(every, (w + h) / Sel.MAX_HATCH)
 
-		for d = every, w + h - 1, every do line(x0 + math.min(d, w), y0 + math.max(d - w, 0), x0 + math.max(d - h, 0), y0 + math.min(d, h)) end
-
-		return out
+		for d = every, w + h - 1, every do
+			local ax, ay, bx, by = math.min(d, w), math.max(d - w, 0), math.max(d - h, 0), math.min(d, h)
+			line(x0 + ax, y0 + ay, x0 + bx, y0 + by)
+			if crossed then line(x0 + w - ax, y0 + ay, x0 + w - bx, y0 + by) end
+		end
 	end
 
-	local alongX = math.abs(S.zNE[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zSW[i]) >= math.abs(S.zSW[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zNE[i])
-	local length = alongX and w or h
-	local every = math.max(Sel.TREAD, length / Sel.MAX_HATCH)
+	local draw = {
+		avoid = function() slanted(math.min(Sel.CROSS, (w + h) / 2), true) end,
+		crouch = function() slanted(math.min(Sel.HATCH, (w + h) / 2)) end,
+		stairs = function()
+			local alongX = math.abs(S.zNE[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zSW[i]) >= math.abs(S.zSW[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zNE[i])
+			local length = alongX and w or h
+			local every = math.max(Sel.TREAD, length / Sel.MAX_HATCH)
 
-	for d = every, length - 1, every do
-		if alongX then line(x0 + d, y0, x0 + d, y0 + h) else line(x0, y0 + d, x0 + w, y0 + d) end
+			for d = every, length - 1, every do
+				if alongX then line(x0 + d, y0, x0 + d, y0 + h) else line(x0, y0 + d, x0 + w, y0 + d) end
+			end
+		end,
+		cliff = function()
+			local f = math.min(Sel.FRAME, w / 4, h / 4)
+			local ax, ay, bx, by = x0 + f, y0 + f, x0 + w - f, y0 + h - f
+			line(ax, ay, bx, ay) line(bx, ay, bx, by) line(bx, by, ax, by) line(ax, by, ax, ay)
+		end
+	}
+
+	local symbols = {}
+
+	for k, m in ipairs(Sel.MARKS) do
+		if bit.band(marks, 2 ^ (k - 1)) ~= 0 then
+			color = m.color
+			if draw[m.key] then draw[m.key]() end
+			if m.strokes then symbols[#symbols + 1] = m.strokes end
+		end
+	end
+
+	color = Sel.WHITE
+	local r = math.min(Sel.SYMBOL, h * 0.35, w * 0.35 / math.max(#symbols, 1))
+
+	for q, strokes in ipairs(symbols) do
+		local x, y = x0 + w / 2 + (q - (#symbols + 1) / 2) * r * 2.6, y0 + h / 2
+
+		for _, s in ipairs(strokes) do
+			for p = 1, #s - 3, 2 do line(x + s[p] * r, y + s[p + 1] * r, x + s[p + 2] * r, y + s[p + 3] * r) end
+		end
 	end
 
 	return out

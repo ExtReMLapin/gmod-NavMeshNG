@@ -30,7 +30,7 @@ A better way to solve this problem would be a native multithreaded generator but
 | **Replaces the engine's generator** | `navmesh.BeginGeneration()` gives this mesh |
 | **Backups** | a navmesh it replaces is copied first |
 
-The bugs of the engine, how each part works and what it cannot do: **[DETAILS.md](DETAILS.md)**.
+Every engine bug fixed and every special case handled, in one list: **[FEATURES.md](FEATURES.md)**. How each part works and what it cannot do: **[DETAILS.md](DETAILS.md)**.
 
 ### Indoors and outdoors
 
@@ -113,7 +113,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 102 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 117 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

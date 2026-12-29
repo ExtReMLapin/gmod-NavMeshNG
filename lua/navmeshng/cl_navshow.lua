@@ -1,5 +1,5 @@
 -- The navmesh viewer, client half (the server half is sv_navshow.lua; the choice of what to draw is sh_navshowsel.lua). No window, no text: with `sv_cheats 1` and `navmeshng_navshow 1` (or the box of the Q menu) the live
--- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: LINE below), a ladder of the mesh is drawn in white with a line to each floor it leads to, a link is a yellow line
+-- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: Sel.MARKS), a ladder of the mesh is drawn in white with a line to each floor it leads to, a link is a yellow line
 -- from the border of an area toward the facing edge of its neighbour (two areas that touch get a small tick on their shared edge), a link one can take one way only is an ARROW. The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
 -- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
 -- chosen again only when the player has moved: standing still costs nothing but the drawing. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
@@ -14,14 +14,17 @@ local Sel = NavMeshNG.NavShowSel
 local HOOK = "navmeshng_navshow"
 local K_CLEAR, K_BEGIN, K_AREAS, K_LINKS, K_END, K_LADDERS, K_CHANGE, K_LADDER = 0, 1, 2, 3, 4, 5, 6, 7
 
--- [what the area is (sh_navshowsel.lua)] = the line and the fill: green, crouched violet, stairs blue, blocked red, over a deep drop orange
-local LINE, FILL = {}, {}
+-- the fill of an area: its colour (sh_navshowsel.lua), faint
+local fills = {}
 
-for kind, c in pairs({[Sel.NORMAL] = {60, 230, 90}, [Sel.CROUCH] = {190, 110, 255}, [Sel.STAIRS] = {70, 170, 255}, [Sel.BLOCKED] = {255, 70, 60}, [Sel.CLIFF] = {255, 150, 50}}) do
-	LINE[kind], FILL[kind] = Color(c[1], c[2], c[3]), Color(c[1], c[2], c[3], kind == Sel.NORMAL and 38 or 60)
+local function fillOf(marks)
+	local c = Sel.ColorOf(marks)
+	fills[c] = fills[c] or Color(c.r, c.g, c.b, c == Sel.GREEN and 38 or 60)
+
+	return fills[c]
 end
 
-local WHITE = Color(255, 255, 255, 230) -- the ladders, as the drawing of the rooms has them
+local WHITE = Sel.WHITE -- the ladders, as the drawing of the rooms has them
 local YELLOW = Color(255, 215, 60)
 local LINK_LIFT = 0.5 -- the line of a link lies half a unit over the plane of the areas: clear of the faint fill, and not floating
 
@@ -59,7 +62,7 @@ end
 
 local function resetData()
 	freeAll()
-	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}, kind = {}}
+	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}, marks = {}}
 	V.L = Sel.NewLinks()
 	V.D = {}
 	V.info, V.whole = nil, false
@@ -153,7 +156,7 @@ local function writeBlock(b)
 	b.meshes, b.rows, b.writtenAt, b.stale = {}, #b.areas + #b.links, RealTime(), false
 
 	writeMeshes(b, MATERIAL_QUADS, 4, #b.areas, function(k)
-		local c = FILL[S.kind[b.areas[k]]]
+		local c = fillOf(S.marks[b.areas[k]])
 		corners(S, b.areas[k], 0)
 		vertex(p1, c) vertex(p2, c) vertex(p3, c) vertex(p4, c)
 	end)
@@ -163,21 +166,21 @@ local function writeBlock(b)
 	writeMeshes(b, MATERIAL_LINES, 2, #b.areas * 4, function(k)
 		local side, i = k % 4, b.areas[math.ceil(k / 4)]
 		if side == 1 then corners(S, i, 0) end
-		vertex(side == 1 and p1 or side == 2 and p2 or side == 3 and p3 or p4, LINE[S.kind[i]])
-		vertex(side == 1 and p2 or side == 2 and p3 or side == 3 and p4 or p1, LINE[S.kind[i]])
+		vertex(side == 1 and p1 or side == 2 and p2 or side == 3 and p3 or p4, Sel.ColorOf(S.marks[i]))
+		vertex(side == 1 and p2 or side == 2 and p3 or side == 3 and p4 or p1, Sel.ColorOf(S.marks[i]))
 	end)
 
 	local hatch = {}
 
 	for _, i in ipairs(b.areas) do
-		for _, h in ipairs(Sel.Hatch(S, i)) do hatch[#hatch + 1] = {h, LINE[S.kind[i]]} end
+		for _, h in ipairs(Sel.Hatch(S, i)) do hatch[#hatch + 1] = h end
 	end
 
 	writeMeshes(b, MATERIAL_LINES, 2, #hatch, function(k)
-		local h, c = hatch[k][1], hatch[k][2]
+		local h = hatch[k]
 		setP(a, h[1], h[2], h[3])
 		setP(b2, h[4], h[5], h[6])
-		vertex(a, c) vertex(b2, c)
+		vertex(a, h[7]) vertex(b2, h[7])
 	end)
 
 	local links, heads = {}, {}
@@ -292,7 +295,7 @@ local function drawImmediate()
 	for k = 1, near.n do
 		for _, i in ipairs(near[k].areas) do
 			corners(S, i, lift)
-			render.DrawQuad(p1, p2, p3, p4, FILL[S.kind[i]])
+			render.DrawQuad(p1, p2, p3, p4, fillOf(S.marks[i]))
 		end
 	end
 
@@ -311,7 +314,7 @@ local function drawImmediate()
 
 	for k = 1, near.n do
 		for _, i in ipairs(near[k].areas) do
-			local c = LINE[S.kind[i]]
+			local c = Sel.ColorOf(S.marks[i])
 			corners(S, i, lift)
 			render.DrawLine(p1, p2, c, false)
 			render.DrawLine(p2, p3, c, false)
@@ -321,7 +324,7 @@ local function drawImmediate()
 			for _, h in ipairs(Sel.Hatch(S, i)) do
 				setP(a, h[1], h[2], h[3] + lift)
 				setP(b2, h[4], h[5], h[6] + lift)
-				render.DrawLine(a, b2, c, false)
+				render.DrawLine(a, b2, h[7], false)
 			end
 		end
 
@@ -480,17 +483,14 @@ local function readLadder()
 	return l
 end
 
-local function readKind(S, n)
-	S.kind[n] = net.ReadUInt(Sel.KIND_BITS)
-	if not LINE[S.kind[n]] then S.kind[n] = Sel.NORMAL end
-end
+local function readMarks(S, n) S.marks[n] = net.ReadUInt(Sel.MARK_BITS) end
 
 -- some areas are not what they were: where they are, their colour, their links
 local function readChanges()
 	for _ = 1, net.ReadUInt(6) do
 		local i, list = net.ReadUInt(Sel.ID_BITS), {}
 		Sel.ReadArea(V.S, i)
-		readKind(V.S, i)
+		readMarks(V.S, i)
 
 		for q = 1, net.ReadUInt(10) do
 			local j = net.ReadUInt(Sel.ID_BITS)
@@ -532,7 +532,7 @@ net.Receive("navmeshng_navshow", function()
 		local S = V.S
 
 		for _ = 1, net.ReadUInt(10) do
-			readKind(S, Sel.ReadArea(S))
+			readMarks(S, Sel.ReadArea(S))
 		end
 	elseif kind == K_LADDERS then
 		for _ = 1, net.ReadUInt(7) do V.D[#V.D + 1] = readLadder() end
