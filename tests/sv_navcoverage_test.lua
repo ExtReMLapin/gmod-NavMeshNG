@@ -125,7 +125,7 @@ local function reader(s)
 	return function(ofs, len) return s:sub(ofs + 1, ofs + len) end
 end
 
--- faces: {verts = {{x, y, z}, ...}, normal = {nx, ny, nz}, dist, flags, disp}; disps: {start, power, verts = {{vx, vy, vz, dist}, ...}}
+-- faces: {verts = {{x, y, z}, ...}, normal = {nx, ny, nz}, dist, side, flags, disp}; disps: {start, power, verts = {{vx, vy, vz, dist}, ...}}
 local function makeBsp(faces, disps)
 	local planes, verts, edges, surf, texinfo, flist, dinfo, dverts = {}, {}, {i32(0)}, {}, {}, {}, {}, {}
 	local nv, ne = 0, 1
@@ -144,7 +144,7 @@ local function makeBsp(faces, disps)
 		end
 
 		nv = nv + #f.verts
-		flist[#flist + 1] = u16(k - 1) .. "\0\0" .. i32(first) .. u16(#f.verts) .. u16(k - 1) .. u16(f.disp or -1) .. u16(0) .. string.rep("\0", 40)
+		flist[#flist + 1] = u16(k - 1) .. string.char(f.side or 0) .. "\0" .. i32(first) .. u16(#f.verts) .. u16(k - 1) .. u16(f.disp or -1) .. u16(0) .. string.rep("\0", 40)
 	end
 
 	local vstart = 0
@@ -373,7 +373,7 @@ return ({
 			end
 		},
 		{
-			name = "NM-15 NavBsp: a face whose plane looks down (side 1 flips it) or is steeper than 0.7 is not a floor",
+			name = "NM-15 NavBsp: a face whose plane looks down or is steeper than 0.7 is not a floor",
 			func = function()
 				local s = makeBsp({
 					{verts = square(0, 0, 256, 256, 100), normal = {0, 0, -1}, dist = -100},
@@ -383,6 +383,27 @@ return ({
 
 				expect(st.floorFaces).to.equal(0)
 				expect(#pts).to.equal(0)
+			end
+		},
+		{
+			name = "NM-15 NavBsp: the plane of a face looks out of the solid whatever the face's side: the slab under a ceiling is no floor, a ramp stored with side 1 is one",
+			func = function()
+				-- as vbsp writes them (side = planenum & 1): the four faces of real maps that have their plane within 0.7 of the vertical
+				local s = makeBsp({
+					{verts = square(0, 0, 256, 256, 0), normal = {0, 0, 1}, dist = 0, side = 0}, -- a floor
+					{verts = square(0, 0, 256, 256, 200), normal = {0, 0, -1}, dist = -200, side = 1}, -- a ceiling
+					{verts = {{1000, 0, 0}, {1256, 0, 0}, {1256, 256, 192}, {1000, 256, 192}}, normal = {0, -0.6, 0.8}, dist = 0, side = 1}, -- a ramp
+					{verts = {{2000, 0, 200}, {2256, 0, 200}, {2256, 256, 392}, {2000, 256, 392}}, normal = {0, 0.6, -0.8}, dist = -160, side = 0} -- under a ramp
+				})
+				local pts, st = NB.FloorPoints(NB.Parse(reader(s)), {})
+				local floor, ceiling, ramp, under = 0, 0, 0, 0
+
+				for _, p in ipairs(pts) do
+					if p[1] >= 2000 then under = under + 1 elseif p[1] >= 1000 then ramp = ramp + 1 elseif p[3] > 100 then ceiling = ceiling + 1 else floor = floor + 1 end
+				end
+
+				expect("floor " .. floor .. ", ramp " .. ramp .. ", ceiling " .. ceiling .. ", under " .. under).to.equal("floor 10, ramp 7, ceiling 0, under 0")
+				expect(st.floorFaces).to.equal(2)
 			end
 		},
 		{
@@ -430,6 +451,20 @@ return ({
 				expect(pts).notTo.beNil()
 				expect(#pts).to.beGreaterThan(100)
 				expect(st.floorFaces).to.beGreaterThan(10)
+			end
+		},
+		{
+			name = "NM-15 NavBsp: the floor points of the loaded map are above its floors, not in the slabs over its ceilings (the engine says what is solid)",
+			func = function()
+				local pts = NB.MapPoints({})
+				local solid = 0
+
+				for _, p in ipairs(pts) do
+					if bit.band(util.PointContents(Vector(p[1], p[2], p[3])), CONTENTS_SOLID) ~= 0 then solid = solid + 1 end
+				end
+
+				-- brushes that overlap and the terrain bury some: 1 to 8 % on five maps; with the ceilings 31 % on gm_construct
+				expect(solid / #pts).to.beLessThan(0.15)
 			end
 		},
 		{
