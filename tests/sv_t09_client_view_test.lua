@@ -256,6 +256,7 @@ local function useMesh(areas)
 
 	replace(navmesh, "GetAllNavAreas", function() return list end)
 	replace(navmesh, "GetNavAreaCount", function() return #list end)
+	replace(NavMeshNG.NavShow, "MapLadders", function() return {} end) -- nor are the ladders of the map this map's (those another file made go away at the next frame only)
 end
 
 -- a row of n squares of 100 u along +x, linked both ways, then one square beside the first with no link (behind a wall)
@@ -856,6 +857,87 @@ return ({
 				V.whole = false
 				expect(look()).to.equal("Draw the navmesh to see its colours here.")
 				noErrors(C)
+			end
+		},
+		{
+			name = "l1c. the part of a ladder no bot can use is drawn too, in grey, under the white one it goes on from (owner, 2026-12-29), and the legend says so only when the map has some",
+			func = function()
+				local NS, ladder = NavMeshNG.NavShow, {}
+				local whole = {foot = Vector(150, 120, -300), head = Vector(150, 120, 200), normal = Vector(0, -1, 0), width = 32, entity = true, x0 = 150, y0 = 102, x1 = 150, y1 = 102}
+				local alone = {foot = Vector(400, 120, 0), head = Vector(400, 120, 160), normal = Vector(0, -1, 0), width = 32, entity = true, x0 = 400, y0 = 102, x1 = 400, y1 = 102}
+
+				local function view(map)
+					useMesh({{100, 0, 100, 0, ladders = {ladder}}, {100, 150, 100, 200, ladders = {ladder}}})
+					ladderOf(ladder, 1, 2)
+					replace(NS, "MapLadders", function() return map end)
+					NS.holders = setmetatable({}, {__mode = "k"}) -- nobody holds the mesh of the view before
+					local _, C = liveView()
+					local env, item = C.env, nil
+					local V, white, grey = env.NavMeshNG.NavShowView, {n = 0, low = 1e9}, {n = 0, low = 1e9, high = -1e9}
+					C.frame(WAVE, false, false)
+
+					for i = 3, #C.quads do -- after the two areas
+						local q = C.quads[i]
+						local t = q.r > 200 and white or grey
+						expect(q.r == q.g and q.g == q.b).to.beTrue()
+						t.n, t.low, t.high = t.n + 1, math.min(t.low, q.z), math.max(t.high or q.z, q.z)
+					end
+
+					env.NavMeshNG.NavPanel.Status = function() return "ours", 2 end
+					env.vgui = {Create = function() return {SetTall = function() end} end}
+					env.surface.DrawLine = function() end
+					env.NavMeshNG.Menu.Legend({AddItem = function(_, p) item = p end})
+					C.texts = {}
+					item:Think()
+					item:Paint(300, 200)
+					noErrors(C)
+
+					return V, white, grey, table.HasValue(C.texts, "part of a ladder no bot can use"), C, NS
+				end
+
+				local V, white, grey, said = view({})
+				expect(#V.D).to.equal(1)
+				local n, lines = white.n, 2 * 4 + 2
+				expect(n > 10).to.beTrue()
+				expect(grey.n).to.equal(0)
+				expect(said).to.beFalse()
+
+				local C
+				V, white, grey, said, C, NS = view({whole, alone})
+				expect(#V.D).to.equal(1) -- the numbers of the nav ladders are those of the server
+				expect(#V.U).to.equal(2)
+				expect(white.n).to.equal(n)
+				expect(white.low >= 0).to.beTrue()
+				expect(grey.n > 10).to.beTrue()
+				expect(grey.low < -290 and grey.high > 100).to.beTrue()
+				expect(C.lines).to.equal(lines) -- it leads to no floor
+				expect(said).to.beTrue()
+
+				-- a change of the nav ladder finds it
+				navmesh.GetAllNavAreas()[2].GetLadders = function() return {} end
+				C.deliver(look(NS))
+				expect(#V.D).to.equal(1)
+				expect(V.D[1].joins[2].one).to.beTrue()
+				expect(#V.U).to.equal(2)
+				noErrors(C)
+
+				-- written once into the graphics card: the same two colours
+				local greys, whites = 0, 0
+				C.env.Mesh = function() return {IsValid = function() return true end, Destroy = function() end, Draw = function() end} end
+				C.env.mesh = {Begin = function() end, End = function() end, Position = function() end, AdvanceVertex = function() end,
+					Color = function(r, g, b) if r == g and g == b then if r > 200 then whites = whites + 1 else greys = greys + 1 end end end}
+				C.env.cam = {PushModelMatrix = function() end, PopModelMatrix = function() end}
+				C.env.EyeVector = function() return Vector(1, 0, 0) end
+				C.convars.navmeshng_navshow_fast.value = "1"
+				C.now = C.now + 1
+				for _ = 1, 20 do C.frame(WAVE, false, false) end
+				expect(V.fastFailed).to.beFalse()
+				expect(greys).to.equal(grey.n * 4)
+				expect(whites >= white.n * 4).to.beTrue() -- and the lines to its floors
+
+				-- the drawing goes off: it goes too
+				V.LetGo()
+				expect(#V.U).to.equal(0)
 			end
 		},
 		{

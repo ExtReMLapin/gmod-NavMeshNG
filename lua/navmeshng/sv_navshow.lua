@@ -5,6 +5,7 @@
 --   * Who may ask: sv_cheats on, an admin, or a single-player game (Allowed). The switch is a CHEAT convar, replicated: on a dedicated server it is set from the server console.
 --   * The drawing settings are replicated convars the client reads as it draws: navmeshng_navshow_radius (ONE distance for the three axes: a cube then a sphere), _max_draw, _lift, _fast.
 --   * When another mesh is ready (NavMeshNG_MeshReady), those who were sent the old one are told (K_CLEAR) and their client asks again.
+--   * The ladders of the map (NS.MapLadders) are sent whole: the nav ladders, then the parts no bot can use (NS.Unused), which the client draws in grey. They are read with the mesh, not watched.
 --   * While somebody has the mesh, NS.Watch looks at it again, a few areas every 0.1 s, and sends what is no longer as it was sent: a link cut or given back, a mark, a corner, a ladder, whoever changed it (the
 --     water that moves, a locked door, a repair, another addon). Who knows what it changed says so (NS.Touch) and it goes at once.
 --   * navmeshng_navshow_refresh (server console or an admin) sends the live mesh again to everyone who has the switch on: after a generation, a repair or a navmesh.Reset.
@@ -21,6 +22,8 @@ if not Sel then
 	NavMeshNG.Include("navmeshng/sh_navshowsel.lua")
 	Sel = NavMeshNG.NavShowSel
 end
+
+local max, min = math.max, math.min
 
 NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END, NS.K_LADDERS, NS.K_CHANGE, NS.K_LADDER = 0, 1, 2, 3, 4, 5, 6, 7
 NS.AREAS_PER_MSG = 300 -- 300 areas of 8 coordinates of 18 bits: about 5.4 KB a message
@@ -94,6 +97,103 @@ function NS.ReadLadder(l)
 	return r
 end
 
+-- The ladders the map has, as one sees them, whatever a bot can use of them: {foot, head, normal, width (as NS.ReadLadder), x0, y0, x1, y1 = where the climber's line is, or the brush, entity = a func_useableladder}
+-- (1 to 8 ms; 45 ms on d1_canals_11, whose static props are compressed)
+function NS.MapLadders()
+	local NL = NavMeshNG.Require("NavLadder")
+	local out, found = {}, ents.FindByClass("func_useableladder")
+	local props = found[1] and NL.Props() or {}
+
+	for _, e in ipairs(found) do
+		local c = NL.FromEntity(e, props)
+
+		if c then
+			local s = c.face or c
+			out[#out + 1] = {foot = Vector(s.bx, s.by, c.z0), head = Vector(s.x, s.y, c.z1), normal = Vector(s.nx, s.ny, 0), width = c.width, entity = true,
+				x0 = min(c.sx, c.fx), y0 = min(c.sy, c.fy), x1 = max(c.sx, c.fx), y1 = max(c.sy, c.fy)}
+		end
+	end
+
+	for _, b in ipairs(NL.MergeBoxes(NavMeshNG.Require("NavBsp").MapLadders() or {})) do
+		local side, z = nil, (b[3] + b[6]) / 2
+
+		-- drawn on the side that has room for a climber
+		for _, c in ipairs(NL.FromBox(b)) do
+			local free = not util.TraceLine({start = Vector(c.x + c.nx, c.y + c.ny, z), endpos = Vector(c.sx, c.sy, z), mask = MASK_SOLID_BRUSHONLY}).Hit
+			if not side or free and not side.free then side, c.free = c, free end
+		end
+
+		out[#out + 1] = {foot = Vector(side.x, side.y, b[3]), head = Vector(side.x, side.y, b[6]), normal = Vector(side.nx, side.ny, 0), width = side.width, x0 = b[1], y0 = b[2], x1 = b[4], y1 = b[5]}
+	end
+
+	return out
+end
+
+-- the point of a ladder at this height
+local function at(l, z)
+	return l.foot + (l.head - l.foot) * math.Clamp((z - l.foot.z) / max(l.head.z - l.foot.z, 1), 0, 1)
+end
+
+-- the middle of the heights two ladders share, or nil
+local function shared(a, b)
+	local low, high = max(a.foot.z, b.foot.z), min(a.head.z, b.head.z)
+
+	return high > low and (low + high) / 2 or nil
+end
+
+-- is a climber of the ladder l on the ladder m of the map
+local function climbs(l, m)
+	local z = shared(l, m)
+
+	if not z then return false end
+
+	local NL = NavMeshNG.Require("NavLadder")
+	local p = at(l, z) + l.normal * NL.STAND
+	local dx, dy = max(m.x0 - p.x, p.x - m.x1, 0), max(m.y0 - p.y, p.y - m.y1, 0)
+
+	return dx * dx + dy * dy < NL.LINE * NL.LINE
+end
+
+-- Pure: the parts of the ladders of the map that no nav ladder (as NS.ReadLadder) covers, so no bot uses them: over water, over a drop, or the whole of a ladder that leads to no floor (owner, 2026-12-29: a ladder cut in its
+-- middle looks like a bug). As ladders with no join, unused = true, on the line of the nav ladder they go on from. An end that goes on less than NL.STOREY past its nav ladder leads to the same floor: it is not told
+function NS.Unused(map, ladders)
+	local NL = NavMeshNG.Require("NavLadder")
+	local out = {}
+
+	for k, m in ipairs(map) do
+		local used, nav = {}, nil
+
+		for _, l in ipairs(ladders) do
+			if climbs(l, m) then used[#used + 1], nav = l, nav or l end
+		end
+
+		-- a brush in the place of an entity is the same ladder (the entities come first)
+		for i = 1, m.entity and 0 or k - 1 do
+			if map[i].entity and climbs(map[i], m) then used[#used + 1] = map[i] end
+		end
+
+		table.sort(used, function(a, b) return a.foot.z < b.foot.z end)
+
+		local least = used[1] and NL.STOREY or NL.MIN_RISE
+		local from = nav or m
+		local shift = nav and at(nav, shared(nav, m)) - at(m, shared(nav, m)) or Vector(0, 0, 0)
+		local z = m.foot.z
+
+		local function rest(to)
+			if to - z >= least then out[#out + 1] = {foot = at(m, z) + shift, head = at(m, to) + shift, normal = from.normal, width = from.width, joins = {}, unused = true} end
+		end
+
+		for _, l in ipairs(used) do
+			rest(l.foot.z)
+			z = max(z, l.head.z)
+		end
+
+		rest(m.head.z)
+	end
+
+	return out
+end
+
 local function has(list, v)
 	for _, x in ipairs(list) do if x == v then return true end end
 
@@ -125,7 +225,7 @@ local function flatten(snap)
 	return L
 end
 
--- + live[i] = the area, index[its ID] = i, out[i] = the numbers of the areas it leads to, nav[k] = the ladder of ladders[k], known[its ID] = k
+-- + live[i] = the area, index[its ID] = i, out[i] = the numbers of the areas it leads to, nav[k] = the ladder of ladders[k], known[its ID] = k, unused = what else the ladders of the map have (NS.Unused)
 function NS.Snapshot()
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
@@ -150,6 +250,7 @@ function NS.Snapshot()
 	for i = 1, n do snap.out[i] = linksOf(snap, i) end
 
 	snap.links = flatten(snap)
+	snap.unused = NS.Unused(NS.MapLadders(), snap.ladders)
 
 	return snap
 end
@@ -250,6 +351,7 @@ local function writeLadder(l)
 	net.WriteInt(math.Round(math.Clamp(l.normal.x, -1, 1) * 127), 8)
 	net.WriteInt(math.Round(math.Clamp(l.normal.y, -1, 1) * 127), 8)
 	net.WriteUInt(math.Clamp(math.Round(l.width), 1, 255), 8)
+	net.WriteBool(l.unused == true)
 	net.WriteUInt(#l.joins, 3)
 
 	for _, j in ipairs(l.joins) do
@@ -281,7 +383,8 @@ function NS.Send(ply)
 	snap.links = flatten(snap)
 	NS.StartWatch()
 
-	local plan, cut = NS.Plan(snap.n, snap.links.n, #snap.ladders)
+	local ladders = table.Add(table.Add({}, snap.ladders), snap.unused) -- a nav ladder that changes meanwhile is sent again after the end
+	local plan, cut = NS.Plan(snap.n, snap.links.n, #ladders)
 
 	if cut then
 		print("[navmeshng] navshow: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
@@ -311,7 +414,7 @@ function NS.Send(ply)
 			net.WriteUInt(b.kind, 3)
 			net.WriteUInt(b.to - b.from + 1, 7)
 
-			for i = b.from, b.to do writeLadder(snap.ladders[i]) end
+			for i = b.from, b.to do writeLadder(ladders[i]) end
 		elseif b.kind == NS.K_LINKS then
 			net.WriteUInt(b.kind, 3)
 			-- links to an area past the cut are written as a link to itself: harmless, and the count stays what the plan says

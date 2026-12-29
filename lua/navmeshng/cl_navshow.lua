@@ -1,5 +1,5 @@
 -- The navmesh viewer, client half (the server half is sv_navshow.lua; the choice of what to draw is sh_navshowsel.lua). No window, no text: with `sv_cheats 1` and `navmeshng_navshow 1` (or the box of the Q menu) the live
--- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: Sel.MARKS), a ladder of the mesh is drawn in white with a line to each floor it leads to, a link is a yellow line
+-- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: Sel.MARKS), a ladder of the mesh is drawn in white with a line to each floor it leads to, the part of a ladder of the map no bot can use in grey, a link is a yellow line
 -- from the border of an area toward the facing edge of its neighbour (two areas that touch get a small tick on their shared edge), a link one can take one way only is an ARROW. The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
 -- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
 -- chosen again only when the player has moved: standing still costs nothing but the drawing. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
@@ -24,7 +24,7 @@ local function fillOf(marks)
 	return fills[c]
 end
 
-local WHITE = Sel.WHITE -- the ladders, as the drawing of the rooms has them
+local WHITE, GREY = Sel.WHITE, Sel.GREY -- the ladders, as the drawing of the rooms has them, and what no bot can use of them
 local YELLOW = Color(255, 215, 60)
 local LINK_LIFT = 0.5 -- the line of a link lies half a unit over the plane of the areas: clear of the faint fill, and not floating
 
@@ -36,6 +36,7 @@ local AGAIN = 1 -- s: a block that still receives areas or links is not written 
 V.S = nil -- the areas: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz (flat arrays)
 V.L = nil -- the links: Sel.NewLinks
 V.D = nil -- the ladders: {foot, head, normal, width, joins = {{top, to, one, head}...}, quads, x0..z1 (its box), meshes}
+V.U = nil -- the parts of the ladders of the map no bot can use, the same with unused = true and no join
 V.info = nil -- the begin message: counts, and whether the mesh was cut
 V.whole = false -- the end message has come
 V.drawn = {areas = 0, links = 0, cut = false}
@@ -56,6 +57,7 @@ end
 local function freeAll()
 	for _, b in ipairs(blocks and blocks.list or {}) do free(b) end
 	for _, l in ipairs(V.D or {}) do free(l) end
+	for _, l in ipairs(V.U or {}) do free(l) end
 
 	blocks, near, nearLadders, laddersSeen = nil, nil, {}, 0
 end
@@ -64,7 +66,7 @@ local function resetData()
 	freeAll()
 	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}, marks = {}}
 	V.L = Sel.NewLinks()
-	V.D = {}
+	V.D, V.U = {}, {}
 	V.info, V.whole = nil, false
 end
 
@@ -209,9 +211,10 @@ end
 -- a ladder is written like a block: its rails and rungs, then the lines to the floors it leads to
 local function writeLadder(l)
 	l.meshes = {}
+	local c = l.unused and GREY or WHITE
 
 	writeMeshes(l, MATERIAL_QUADS, 4, #l.quads, function(k)
-		for _, p in ipairs(l.quads[k]) do vertex(p, WHITE) end
+		for _, p in ipairs(l.quads[k]) do vertex(p, c) end
 	end)
 
 	l.fills = #l.meshes
@@ -302,7 +305,7 @@ local function drawImmediate()
 	local up = Vector(0, 0, lift)
 
 	for _, l in ipairs(nearLadders) do
-		for _, q in ipairs(l.quads) do render.DrawQuad(q[1] + up, q[2] + up, q[3] + up, q[4] + up, WHITE) end
+		for _, q in ipairs(l.quads) do render.DrawQuad(q[1] + up, q[2] + up, q[3] + up, q[4] + up, l.unused and GREY or WHITE) end
 
 		for _, j in ipairs(l.joins) do
 			render.DrawLine((j.top and l.head or l.foot) + up, j.to + up, WHITE, false)
@@ -366,15 +369,17 @@ local function choose(eye)
 		end
 	end
 
-	if near and not changed and laddersSeen == #V.D and eye:DistToSqr(from) <= MOVED * MOVED then return end
+	if near and not changed and laddersSeen == #V.D + #V.U and eye:DistToSqr(from) <= MOVED * MOVED then return end
 
 	near, from = Sel.Near(blocks, eye, cfg), Vector(eye.x, eye.y, eye.z)
 	V.drawn.areas, V.drawn.links, V.drawn.cut = near.areas, near.links, near.cut
 
-	nearLadders, laddersSeen = {}, #V.D
+	nearLadders, laddersSeen = {}, #V.D + #V.U
 
-	for _, l in ipairs(V.D) do
-		if Sel.Dist2(l, eye.x, eye.y, eye.z) <= cfg.radius * cfg.radius then nearLadders[#nearLadders + 1] = l elseif l.meshes then free(l) end
+	for _, list in ipairs({V.D, V.U}) do
+		for _, l in ipairs(list) do
+			if Sel.Dist2(l, eye.x, eye.y, eye.z) <= cfg.radius * cfg.radius then nearLadders[#nearLadders + 1] = l elseif l.meshes then free(l) end
+		end
 	end
 
 	-- the memory of what is far behind; one more block of distance, so that a step back and forth writes nothing again
@@ -434,7 +439,7 @@ end
 
 V.RefreshHook = refreshHook
 
--- What there is to explain in the mesh that is drawn, for the legend (cl_navmenu.lua): {marks = the marks of all its areas together, plain = an area has none, ladder, link, one = a link one way only}, or nil when there is no
+-- What there is to explain in the mesh that is drawn, for the legend (cl_navmenu.lua): {marks = the marks of all its areas together, plain = an area has none, ladder, unused = a part of one no bot can use, link, one = a link one way only}, or nil when there is no
 -- whole mesh. Looked at again once a second at most, while somebody asks: the mesh changes
 local seen, seenAt = nil, -1
 
@@ -443,7 +448,7 @@ function V.Seen()
 	if seen and RealTime() - seenAt < 1 then return seen end
 
 	local S, L = V.S, V.L
-	seen, seenAt = {marks = 0, plain = false, ladder = #V.D > 0, link = false, one = false}, RealTime()
+	seen, seenAt = {marks = 0, plain = false, ladder = #V.D > 0, unused = #V.U > 0, link = false, one = false}, RealTime()
 
 	for i = 1, S.n do
 		local m = S.marks[i]
@@ -489,6 +494,7 @@ local function readLadder()
 	local nx = net.ReadInt(8) / 127
 	l.normal = Vector(nx, net.ReadInt(8) / 127, 0):GetNormalized()
 	l.width = net.ReadUInt(8)
+	l.unused = net.ReadBool()
 
 	for i = 1, net.ReadUInt(3) do
 		local top = net.ReadBool()
@@ -561,7 +567,11 @@ net.Receive("navmeshng_navshow", function()
 			readMarks(S, Sel.ReadArea(S))
 		end
 	elseif kind == K_LADDERS then
-		for _ = 1, net.ReadUInt(7) do V.D[#V.D + 1] = readLadder() end
+		for _ = 1, net.ReadUInt(7) do
+			local l = readLadder()
+			local list = l.unused and V.U or V.D -- apart: a change names a nav ladder by its number
+			list[#list + 1] = l
+		end
 	elseif kind == K_LINKS then
 		local L = V.L
 

@@ -149,7 +149,10 @@ local function legendRows(seen)
 		if bit.band(seen.marks, 2 ^ (k - 1)) ~= 0 then table.insert(m.strokes and symbols or rows, {text = m.text, marks = 2 ^ (k - 1)}) end
 	end
 
-	if seen.ladder then rows[#rows + 1] = {text = "a ladder", color = Sel.WHITE, lines = {{30, 4, 0, 30, 36}, {50, 4, 0, 50, 36}, {30, 12, 0, 50, 12}, {30, 20, 0, 50, 20}, {30, 28, 0, 50, 28}}} end
+	local ladder = {{30, 4, 0, 30, 36}, {50, 4, 0, 50, 36}, {30, 12, 0, 50, 12}, {30, 20, 0, 50, 20}, {30, 28, 0, 50, 28}}
+
+	if seen.ladder then rows[#rows + 1] = {text = "a ladder", color = Sel.WHITE, lines = ladder} end
+	if seen.unused then rows[#rows + 1] = {text = "part of a ladder no bot can use", color = Sel.GREY, lines = ladder} end
 	if seen.link then rows[#rows + 1] = {text = "a link between two areas", color = LINK, lines = {{14, 20, 0, 66, 20}}} end
 	if seen.one then rows[#rows + 1] = {text = "a link one can take one way only", color = LINK, lines = {{14, 20, 0, 66, 20}, {54, 28, 0, 66, 20}, {54, 12, 0, 66, 20}}} end
 
@@ -179,7 +182,7 @@ function M.Legend(panel)
 	function legend:Think()
 		local seen = NavMeshNG.NavPanel.Status() ~= "busy" and NavMeshNG.NavShowView.Seen()
 		words = not seen and (seen == false and "The colours come when the generation is finished." or "Draw the navmesh to see its colours here.") or nil
-		local now = words or string.format("%d %s %s %s %s", seen.marks, tostring(seen.plain), tostring(seen.ladder), tostring(seen.link), tostring(seen.one))
+		local now = words or string.format("%d %s %s %s %s %s", seen.marks, tostring(seen.plain), tostring(seen.ladder), tostring(seen.unused), tostring(seen.link), tostring(seen.one))
 
 		if now ~= key then
 			local tall = ROW

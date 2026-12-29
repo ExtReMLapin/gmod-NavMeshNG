@@ -4,6 +4,7 @@
 --   c. Plan cuts a snapshot into batches: a begin, the areas in chunks, the links in chunks, an end; nothing lost, nothing twice, a chunk never over the cap
 --   d. Allowed: sv_cheats on, or an admin, or a single-player game; nobody else
 --   e. the area number fits the 18 bits of the message (a mesh bigger than that is cut and says so)
+--   h. Unused: the parts of the ladders of the map that no nav ladder covers
 
 local NS
 
@@ -182,6 +183,101 @@ return ({
 			name = "g. the writer of one area is shared (NS.WriteArea), for the shockwave",
 			func = function()
 				expect(isfunction(NS.WriteArea)).to.beTrue()
+			end
+		},
+		{
+			name = "h. what no nav ladder covers of a ladder of the map: under it, between two, over it, on its own line; the whole of one that has none (owner, 2026-12-29: d1_canals_03, a ladder that goes on under the grate)",
+			func = function()
+				-- a func_useableladder: its wall 18 u behind the line of the climber, who is on its +y side
+				local function entity(x, y, z0, z1)
+					return {foot = Vector(x, y - 18, z0), head = Vector(x, y - 18, z1), normal = Vector(0, 1, 0), width = 32, entity = true, x0 = x, y0 = y, x1 = x, y1 = y}
+				end
+
+				local function nav(x, y, z0, z1, ny)
+					return {foot = Vector(x, y, z0), head = Vector(x, y, z1), normal = Vector(0, ny or 1, 0), width = 30, joins = {}}
+				end
+
+				local function told(map, ladders)
+					local out = {}
+
+					for i, r in ipairs(NS.Unused(map, ladders)) do
+						expect(r.unused).to.beTrue()
+						expect(#r.joins).to.equal(0)
+						out[i] = string.format("%d %d %d..%d", r.foot.x, r.foot.y, r.foot.z, r.head.z)
+					end
+
+					return table.concat(out, ", ")
+				end
+
+				local grate = entity(-2296, -963, -1676, -1052)
+				-- the nav ladder is 1 u out of the wall: the rest goes on from it, not beside it
+				expect(told({grate}, {nav(-2296, -980, -1263, -1040)})).to.equal("-2296 -980 -1676..-1263")
+				expect(told({grate}, {nav(-2296, -981, -1263, -1040), nav(-2296, -981, -1700, -1500)})).to.equal("-2296 -981 -1500..-1263")
+				expect(told({grate}, {nav(-2296, -981, -1700, -1400)})).to.equal("-2296 -981 -1400..-1052")
+				expect(told({grate}, {nav(-2296, -981, -1704, -1263), nav(-2296, -981, -1263, -1040)})).to.equal("")
+				expect(told({grate}, {})).to.equal("-2296 -981 -1676..-1052")
+				expect(NS.Unused({grate}, {})[1].width).to.equal(32)
+				expect(NS.Unused({grate}, {nav(-2296, -980, -1263, -1040)})[1].width).to.equal(30)
+
+				-- an end that goes on a little past its floor (a rail to hold) leads somewhere
+				expect(told({entity(0, 0, 0, 240)}, {nav(0, -18, 10, 200)})).to.equal("")
+
+				-- the ladder on the other side of the same wall, and one beside it, are others
+				expect(told({entity(0, 0, 0, 200)}, {nav(0, -20, 0, 200, -1)})).to.equal("0 -18 0..200")
+				expect(told({entity(0, 0, 0, 200)}, {nav(64, -18, 0, 200)})).to.equal("0 -18 0..200")
+				-- and so is one over it
+				expect(told({entity(0, 0, 0, 200)}, {nav(0, -18, 300, 500)})).to.equal("0 -18 0..200")
+			end
+		},
+		{
+			name = "h2. a ladder brush in the place of an entity is the same ladder; one of its own is told too, whichever side is climbed; a flat one (the edge of a pool) is none",
+			func = function()
+				local function brush(z0, z1)
+					return {foot = Vector(0, -14, z0), head = Vector(0, -14, z1), normal = Vector(0, 1, 0), width = 32, x0 = -16, y0 = -18, x1 = 16, y1 = -14}
+				end
+
+				local line = {foot = Vector(0, -18, 0), head = Vector(0, -18, 200), normal = Vector(0, 1, 0), width = 32, entity = true, x0 = 0, y0 = 0, x1 = 0, y1 = 0}
+				local function count(map, ladders) return #NS.Unused(map, ladders) end
+
+				expect(count({line, brush(0, 200)}, {})).to.equal(1)
+				expect(count({brush(0, 200)}, {})).to.equal(1)
+				expect(count({brush(0, 200)}, {{foot = Vector(0, -14, 0), head = Vector(0, -14, 200), normal = Vector(0, 1, 0), width = 32}})).to.equal(0)
+				expect(count({brush(0, 200)}, {{foot = Vector(0, -18, 0), head = Vector(0, -18, 200), normal = Vector(0, -1, 0), width = 32}})).to.equal(0)
+				expect(count({brush(-1, 0)}, {})).to.equal(0)
+			end
+		},
+		{
+			name = "h3. a ladder that leans: the rest follows its slope",
+			func = function()
+				local leans = {foot = Vector(0, 0, 0), head = Vector(0, -100, 400), normal = Vector(0, 1, 0), width = 32, entity = true, x0 = 0, y0 = -82, x1 = 0, y1 = 18}
+				local rest = NS.Unused({leans}, {{foot = Vector(0, -50, 200), head = Vector(0, -100, 400), normal = Vector(0, 1, 0), width = 32}})
+				expect(#rest).to.equal(1)
+				expect(rest[1].foot:Distance(Vector(0, 0, 0)) < 0.01).to.beTrue()
+				expect(rest[1].head:Distance(Vector(0, -50, 200)) < 0.01).to.beTrue()
+			end
+		},
+		{
+			name = "h4. the ladders of the loaded map are read (its entities and its brushes), and a snapshot holds the rest of them",
+			func = function()
+				local map = NS.MapLadders()
+				local entities = 0
+
+				for _, m in ipairs(map) do
+					expect(m.foot.z < m.head.z).to.beTrue()
+					expect(m.normal:Length() > 0.99).to.beTrue()
+					expect(m.x0 <= m.x1 and m.y0 <= m.y1).to.beTrue()
+					if m.entity then entities = entities + 1 end
+				end
+
+				expect(entities).to.equal(#ents.FindByClass("func_useableladder"))
+
+				local real = NS.MapLadders
+				NS.MapLadders = function() return {{foot = Vector(9000, 9000, 0), head = Vector(9000, 9000, 300), normal = Vector(1, 0, 0), width = 32, x0 = 9000, y0 = 9000, x1 = 9000, y1 = 9000}} end
+				local ok, snap = pcall(NS.Snapshot)
+				NS.MapLadders = real
+				expect(ok).to.beTrue()
+				expect(#snap.unused).to.equal(1)
+				expect(snap.unused[1].head).to.equal(Vector(9000, 9000, 300))
 			end
 		}
 	}

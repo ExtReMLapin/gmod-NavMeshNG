@@ -32,6 +32,7 @@ Sel.COORD_BITS = 18
 -- Numbers and not NAV_MESH_...: the client has not all these names. The text is that of the legend (cl_navmenu.lua)
 Sel.GREEN = Color(60, 230, 90)
 Sel.WHITE = Color(255, 255, 255, 230)
+Sel.GREY = Color(135, 135, 135, 230) -- the part of a ladder of the map that no bot can use
 
 Sel.MARKS = {
 	{key = "blocked", color = Color(255, 70, 60), text = "blocked: no path goes through"}, -- not a flag: IsBlocked

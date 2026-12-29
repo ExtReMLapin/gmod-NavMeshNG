@@ -53,6 +53,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | a map cleanup | the marks of the water, of the dangers and of the doors are right again |
 | the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
 | the flags of an area (`NAV_MESH_...`) | each one of the game: what it means, whether it is set here and when: [the table](DETAILS.md#the-flags-of-an-area) |
+| a ladder that goes on past what a bot can use, or leads to no floor | drawn whole in the live view: white for the nav ladder, grey for the rest (`d1_canals_03`, `d1_canals_05`) |
 | other addons | indoors / outdoors, buildings and rooms, hooks ([API.md](API.md)) |
 | a bot on its way when a passage closes | a hook gives the areas that changed: it computes its path again only when one of them is on it ([API.md](API.md#a-path-that-is-no-longer-right)) |
 | a generation that a super admin stops | it stays stopped until the next map or until a person asks again: another addon that wants a mesh does not start it again |
