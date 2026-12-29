@@ -105,13 +105,6 @@ out.lua_kb_after_sample = math.Round(collectgarbage("count"))
 local t1 = SysTime()
 local R = NG.Rectangles(G, opt)
 out.rectSeconds, out.rects = math.Round(SysTime() - t1, 3), R.count
--- ng5 item 2: args.merge = true joins coplanar neighbours of the same width (NG.Merge), the rectangle count before and after is reported
-if A.merge then
-	local tm = SysTime()
-	local merged
-	R, merged = NG.Merge(G, R, {maxCells = A.maxCells, planeTol = A.mergeTol, planeTolAbove = A.mergeTol})
-	out.rectsBeforeMerge, out.merged, out.mergeSeconds, out.rects = out.rects, merged, math.Round(SysTime() - tm, 3), R.count
-end
 job:step()
 
 local t2 = SysTime()

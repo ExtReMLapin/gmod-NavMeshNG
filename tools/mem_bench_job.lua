@@ -4,7 +4,7 @@
 -- for good (convars it turns on are put back, every structure is released, the live mesh is never replaced unless args.apply).
 --   lua_job path=<worktree>\tools\navmesh\mem_bench_job.lua slice_ms=40 timeout_s=1200 args={parts={"ng","rooms",...}, ...}
 -- parts (default: all that apply to the map):
---   ng        the Lua generator (lua/navmeshng/navgen/sv_navgen.lua): cells (NG.Sample), rectangles, links, the clearance sidecar `clr` (NG.ClearanceTable); args.seedMode "mesh" (the
+--   ng        the Lua generator (lua/navmeshng/navgen/sv_navgen.lua): cells (NG.Sample), rectangles, links; args.seedMode "mesh" (the
 --             centres of the loaded areas, as the gate) or "world" (spawns, .ain nodes, a lattice; args.bounds, args.spacing, args.maxFloors as navgen_build_job); args.decomp
 --   rooms     the model of rooms (soldier/sv_rooms.lua: R.Ensure, the coroutine build), and the share of its graph `g`
 --   navread   the .nav reader (sv_navread.lua: NR.Parse of maps/<map>.nav): the file string and the parsed tables
@@ -142,16 +142,6 @@ if want("ng") and (out.areas > 0 or A.seedMode == "world") then
 				for a = 1, R.count do for _ in pairs(L.adj[a]) do n = n + 1 end end
 				return L, {links = n}
 			end)
-			if L then
-				part("ng.clr", function()
-					local ids = {}
-					for i = 1, R.count do ids[i] = i end
-					local clr = NG.ClearanceTable(L, ids)
-					local n = 0
-					for _ in pairs(clr) do n = n + 1 end
-					return clr, {entries = n}
-				end)
-			end
 		end
 		-- everything of the generator released together: what is left is a leak of the module
 		local before = settle()

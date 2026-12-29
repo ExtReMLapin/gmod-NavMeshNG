@@ -1,7 +1,7 @@
 -- NG5 WALK A/B (items 1, 2, 3): builds the Lua mesh of gm_construct IN MEMORY with the generator options args.gen (the shipped mesh gives the seeds and is put back at the end), then walks
 -- real soldiers (NavMeshNG.Nav.MoveTo, like navgen_gate_job.lua / walk_job.lua) over a list of start/goal pairs, each pair args.runs times (6), and counts per pair: ok, stalls (2 s with less
 -- than 16 u of progress), timeouts and the positions of the stalls. Run ONE variant per client and compare the results of two clients (the pool): the machine load moves the stalls too.
---   args = {name = "lip", gen = {lipVar = 8, merge = false, jumps = false, drops = false}, runs = 6, pairs = {"w1", "w17", "ramp"} or explicit {{sx, sy, sz, gx, gy, gz, yaw}, ...}, only = "ramp"}
+--   args = {name = "lip", gen = {lipVar = 8, jumps = false, drops = false}, runs = 6, pairs = {"w1", "w17", "ramp"} or explicit {{sx, sy, sz, gx, gy, gz, yaw}, ...}, only = "ramp"}
 -- Pair names: "w<N>" = walk N of the 30 of (seed 4242, the pairs walk_job.lua draws on the SHIPPED mesh), "ramp" = from the foot of the ramp 465 to the plateau 450 across the lip at -3458,-1020.
 -- CAUTION: "w<N>" depends on the ORDER of navmesh.GetAllNavAreas(), which changes after the job puts the shipped mesh back: run map_load before each job (a second job on the same map load draws
 -- other pairs: measured, walks of 9 s instead of 21 s that never touch the lip), or pass the coordinates (every result lists them as `pair`).
@@ -77,7 +77,6 @@ local ok, err = pcall(function()
 	local W = NG.TraceWorld({entities = GEN.entities}) -- O3 E14: gen.entities = 1 (doors that open are not walls), 2 (and glass is)
 	local G = NG.Sample(W, seeds, opt)
 	local R = NG.Rectangles(G, opt)
-	if GEN.merge then R = NG.Merge(G, R, {planeTol = GEN.mergeTol, planeTolAbove = GEN.mergeTol}) end
 	job:step()
 	local L = NG.Links(G, R, {lipVar = GEN.lipVar, minPortal = GEN.minPortal, riserMax = GEN.riserMax})
 	if GEN.drops then NG.DropLinks(W, G, R, L, {}) end

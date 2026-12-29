@@ -4,7 +4,7 @@
 --   lua_job realm=server path=<worktree>\tools\navmesh\navgen_gate_job.lua timeout_s=900
 -- or inside tools/run_all_jobs.lua (job name navgen_gate_job). It needs gm_construct. The loaded mesh is put back at the end (navmesh.Load of the shipped file).
 -- Result: PASS, or an error that lists every threshold that was missed with its measured value. args.only = "static" skips the walks; args.walks overrides the walk count.
--- ng5 options (all OFF by default, the gate measures the default generator): args.merge = true (NG.Merge), args.lipVar = 8 (NG.PruneLips), args.jumps = true (NG.JumpLinks): run the gate with each to see
+-- ng5 options (all OFF by default, the gate measures the default generator): args.lipVar = 8 (NG.PruneLips), args.jumps = true (NG.JumpLinks): run the gate with each to see
 -- whether an option may become a default; a gate that is RED with an option is the answer "keep it off".
 --
 -- THE THRESHOLDS (one table, one measured value and date each; raise a limit only with a written reason ):
@@ -122,7 +122,6 @@ local ok, err = pcall(function()
 	local W = NG.TraceWorld({entities = A.entities, headroom = A.headroom}) -- O3 E14: args.entities = 1 (doors that open are not walls)
 	local G = NG.Sample(W, seeds, opt)
 	local R = NG.Rectangles(G, opt)
-	if A.merge then R = NG.Merge(G, R, {planeTol = A.mergeTol, planeTolAbove = A.mergeTol}) end -- ng5 option (default off): the gate is also run with it to see what it would do (args.mergeTol: a tighter plane tolerance for the merge)
 	job:step()
 	local L = NG.Links(G, R, {minPortal = A.minPortal, lipVar = A.lipVar, riserMax = A.riserMax}) -- args.minPortal = 0 builds the mesh as it was before ng4 (the gate must be RED then); args.lipVar (ng5, 8) cuts the lip links
 	if A.jumps then NG.JumpLinks(W, G, R, L, {}) end -- ng5 option (default off)

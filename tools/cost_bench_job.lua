@@ -8,7 +8,7 @@
 --   lua_min     function(area, from, ladder, elev, length): the smallest Lua cost (length + from:GetCostSoFar())
 --   lua_attr    + from:GetAttributes() / area:GetAttributes() per call (an engine call each)
 --   lua_attr_c  + the attributes read once per area id into a table (GetID call + table lookup per call)
---   lua_clr     + one lookup in a clearance table keyed from * 16777216 + to (what NG.MakeCostFunc does: two GetID calls, a multiply, a table read)
+--   lua_clr     + one lookup in a clearance table keyed from * 16777216 + to (two GetID calls, a multiply, a table read)
 --   soldier     the soldier's own cost (NavMeshNG.Nav.Compute = pathCost of soldier/sv_nav.lua), with every convar of the batch as set by args.cvars
 -- and then the price of annotating the LINKS of the loaded mesh with a free width (NavMeshNG.NavClear, when the addon has it): every link, time and traces.
 -- Run: lua_job path=<worktree>\tools\navmesh\cost_bench_job.lua args={pairs=120, rounds=3, cvars={navmeshng_nav_attributes=1}} timeout_s=900

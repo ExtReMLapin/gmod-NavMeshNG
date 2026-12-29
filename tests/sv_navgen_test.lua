@@ -2385,81 +2385,6 @@ return ({
 			end
 		},
 		{
-			-- ng5 item 2 ( sliver absorption and Valve's merge of coplanar neighbours): two rectangles with the same extent on the shared side, the same plane within
-			-- the tolerances and every seam move accepted by the flood are ONE rectangle when the size cap allows it
-			name = "ng5 merge: NG.Merge joins coplanar neighbours of the same width (a room cut into 5 x 5 pieces becomes one; a plane break, a different width or the size cap stop it) and keeps R.id and the links valid",
-			func = function()
-				local W = world(ring(0, 0, 260, 260))
-				local G = NG.Sample(W, {{130, 130, 0}})
-				local R = NG.Rectangles(G, {maxCells = 5, decomp = "greedy"}) -- ng6: the 4 x 4 pieces of the greedy cover with the cap of 5 (the fat cover cuts the room otherwise)
-
-				expect(R.count).to.equal(16)
-				expect(NG.Merge).to.exist()
-
-				local M, merged = NG.Merge(G, R, {})
-
-				expect(M.count).to.equal(1)
-				expect(merged).to.equal(15)
-				expect(M.x0[1]).to.equal(1)
-				expect(M.x1[1]).to.equal(19)
-				expect(M.y0[1]).to.equal(1)
-				expect(M.y1[1]).to.equal(19)
-
-				for c = 1, G.count do expect(M.id[c]).to.equal(1) end
-
-				-- the size cap: at most 10 cells on a side leaves 4 rectangles (10 + 9 on each axis), each cell in exactly one
-				local C = NG.Merge(G, R, {maxCells = 10})
-
-				expect(C.count).to.equal(4)
-
-				for r = 1, C.count do
-					expect(C.x1[r] - C.x0[r] + 1).to.beLessThan(11)
-					expect(C.y1[r] - C.y0[r] + 1).to.beLessThan(11)
-				end
-
-				for c = 1, G.count do
-					local r = C.id[c]
-
-					expect(r >= 1 and r <= C.count).to.beTrue()
-					expect(G.ix[c] >= C.x0[r] and G.ix[c] <= C.x1[r] and G.iy[c] >= C.y0[r] and G.iy[c] <= C.y1[r]).to.beTrue()
-				end
-
-				local L = NG.Links(G, C)
-
-				for a = 1, C.count do
-					for b in pairs(L.adj[a]) do expect(L.adj[b][a]).to.beTrue() end
-				end
-
-				-- a plane break (a raised half, 10 u, over the tolerance of 5) is not merged across: still two rectangles
-				local S = world(ring(0, 0, 260, 260), function(x) return x > 130 and 10 or 0 end)
-				local G2 = NG.Sample(S, {{30, 130, 0}, {200, 130, 10}})
-				local R2 = NG.Rectangles(G2, {maxCells = 5, decomp = "greedy"})
-				local M2 = NG.Merge(G2, R2, {})
-
-				expect(M2.count).to.equal(2)
-
-				-- a different width on the shared side: an L (a corridor of 3 cells joined to a block of 5) keeps its pieces
-				local walls = ring(0, 0, 130, 130)
-
-				walls[#walls + 1] = {52, 0, 130, 52, -500, 200}
-
-				local E = world(walls)
-				local G3 = NG.Sample(E, {{26, 26, 0}, {26, 100, 0}})
-				local R3 = NG.Rectangles(G3, {maxCells = 3, decomp = "greedy"})
-				local M3 = NG.Merge(G3, R3, {})
-
-				for c = 1, G3.count do
-					local r = M3.id[c]
-
-					expect(G3.ix[c] >= M3.x0[r] and G3.ix[c] <= M3.x1[r] and G3.iy[c] >= M3.y0[r] and G3.iy[c] <= M3.y1[r]).to.beTrue()
-				end
-
-				local M4 = NG.Merge(G, R, {})
-
-				expect(M4.count).to.equal(M.count) -- deterministic
-			end
-		},
-		{
 			-- ng5 item 3: which rule judges a link. The analyser sweeps every link horizontally; a drop (a fall) and a jump (a climb) are one-way with a height change over the step and must be judged by their own rule.
 			name = "ng5 link rule: NG.LinkRule(dz, oneWay, step) says walk (within a step), drop (down over a step) or jump (up over a step), one-way or not (a jump and its short fall back are a two-way pair)",
 			func = function()
@@ -2508,10 +2433,6 @@ return ({
 				expect(L.jump[ground][top]).to.beTrue()
 				expect(L.jump[top][ground]).to.beNil() -- a climb is one way
 				expect(L.drop[top][ground]).to.beTrue() -- the way back is a short fall
-				expect(NG.LinkKind(L, ground, top)).to.equal("jump")
-				expect(NG.LinkKind(L, top, ground)).to.equal("drop")
-				expect(NG.LinkKind(L, 999, 998)).to.beNil()
-
 				local C = NG.Connectivity(G, R, L)
 
 				expect(C.fractionRects).to.equal(1) -- the two floors are one strongly connected part now
@@ -2591,7 +2512,6 @@ return ({
 				expect(st.missing).to.equal(1)
 				expect(L.ladder[low][up]).to.beTrue()
 				expect(L.ladder[up][low]).to.beTrue()
-				expect(NG.LinkKind(L, low, up)).to.equal("ladder")
 				expect(L.adj[low][up]).to.beNil() -- not a walk link
 
 				local C = NG.Connectivity(G, R, L)
@@ -2674,79 +2594,18 @@ return ({
 			end
 		},
 		{
-			-- ng5 item 4: the portal of a link as the funnel wants it (the widest run of the pair, from the cells; lo/hi of NG4), walking from a to b
-			name = "ng5 portal segment: NG.PortalSegment(G, R, L, a, b) gives the shared edge of two rectangles as {lx, ly, rx, ry} seen walking from a to b, and the funnel over a chain of rectangles of an open room is a straight line",
+			-- ng5 item 5: a size-aware cost of a link from its clearance, as pure data
+			name = "ng5 clearance cost: NG.ClearanceCost(c, width, length) is the length on a roomy link, grows as the clearance nears the body, is high under it (or -1 with hard)",
 			func = function()
-				local W = world(ring(0, 0, 260, 260))
-				local G = NG.Sample(W, {{130, 130, 0}})
-				local R = NG.Rectangles(G, {maxCells = 10, decomp = "greedy"}) -- ng6: the greedy cover's west and east pieces
-				local L = NG.Links(G, R)
-				local a, b = R.id[NG.Find(G, 1, 1, 0)], R.id[NG.Find(G, 12, 1, 0)] -- west and east pieces, one row of the room
+				local function cost(c, w, opt) return NG.ClearanceCost(c, w, 100, opt) end
 
-				expect(a).notTo.equal(b)
-				expect(L.adj[a][b]).to.beTrue()
-				expect(NG.PortalSegment).to.exist()
-
-				local lx, ly, rx, ry = NG.PortalSegment(G, R, L, a, b)
-
-				-- walking +x: left is +y; the edge is vertical (constant x) and as long as the run of cells
-				expect(lx).to.equal(rx)
-				expect(ly).to.beGreaterThan(ry)
-				expect(ly - ry).to.beGreaterThan(100)
-
-				local lx2, ly2, rx2, ry2 = NG.PortalSegment(G, R, L, b, a)
-
-				expect(lx2).to.equal(rx2)
-				expect(ly2).to.beLessThan(ry2)
-
-				local pts = NG.Funnel({{20, 100, 20, 100}, {lx, ly, rx, ry}, {240, 100, 240, 100}}, 13)
-
-				expect(#pts).to.equal(2)
-			end
-		},
-		{
-			-- ng5 item 5: a size-aware link cost from the per-link clearance, as pure data. The engine has no per-link slot, so the table is a sidecar and the cost is a closure over it
-			name = "ng5 link cost: NG.LinkCost(L, a, b, width, length) is the length on a roomy link, grows as the clearance nears the body, is high under it (or -1 with hard); NG.ClearanceTable and NG.MakeCostFunc give the closure for PathFollower:Compute",
-			func = function()
-				expect(NG.LinkCost).to.exist()
-
-				local L = {adj = {{[2] = true, [3] = true, [4] = true, [5] = true}}, clear = {{[2] = 26, [3] = 39, [4] = 52, [5] = 300}}, drop = {{[6] = true}}, jump = {{}}, ladder = {{}}}
-
-				local function cost(b, w, opt) return NG.LinkCost(L, 1, b, w, 100, opt) end
-
-				expect(cost(5, 26)).to.equal(100) -- roomy
-				expect(cost(4, 26)).to.equal(100) -- exactly two bodies: no penalty
-				expect(cost(3, 26)).to.aboutEqual(100 * 1.25, 1e-6) -- halfway between a body and two
-				expect(cost(2, 26)).to.aboutEqual(150, 1e-6) -- exactly the body: half as much again
-				expect(cost(2, 27)).to.beGreaterThan(5000) -- narrower than the body: a high cost
-				expect(cost(2, 27, {hard = true})).to.equal(-1)
-				expect(cost(3, 26) < cost(2, 26)).to.beTrue()
-				expect(NG.LinkCost(L, 1, 9, 26, 100)).to.equal(-1) -- no such link
-
-				-- a drop has no clearance: its kind sets the cost
-				expect(NG.LinkCost(L, 1, 6, 26, 100)).to.beGreaterThan(100)
-
-				local clr = NG.ClearanceTable(L, {[1] = 10, [2] = 20, [3] = 30, [4] = 40, [5] = 50})
-
-				expect(clr[10 * 16777216 + 20]).to.equal(26)
-				expect(clr[10 * 16777216 + 50]).to.equal(300)
-				expect(clr[20 * 16777216 + 10]).to.beNil()
-
-				local function area(id, z, cost0)
-					return {
-						GetID = function(self) assert(self ~= nil) return id end,
-						GetCenter = function(self) return Vector(id * 100, 0, z) end,
-						GetCostSoFar = function(self) return cost0 or 0 end
-					}
-				end
-
-				local f = NG.MakeCostFunc(clr, 26)
-
-				expect(f(area(20, 0), nil, nil, nil, 0)).to.equal(0) -- the first area of the path
-				expect(f(area(50, 0), area(10, 0, 7), nil, nil, 100)).to.equal(7 + 100)
-				expect(f(area(20, 0), area(10, 0, 7), nil, nil, 100)).to.aboutEqual(7 + 150, 1e-6)
-				expect(NG.MakeCostFunc(clr, 27)(area(20, 0), area(10, 0), nil, nil, 100)).to.beGreaterThan(5000)
-				expect(f(area(77, 0), area(10, 0, 3), nil, nil, 100)).to.equal(3 + 100) -- a link with no entry (a drop, a ladder, a link of another mesh): the plain length
+				expect(cost(300, 26)).to.equal(100) -- roomy
+				expect(cost(52, 26)).to.equal(100) -- exactly two bodies: no penalty
+				expect(cost(39, 26)).to.aboutEqual(100 * 1.25, 1e-6) -- halfway between a body and two
+				expect(cost(26, 26)).to.aboutEqual(150, 1e-6) -- exactly the body: half as much again
+				expect(cost(26, 27)).to.beGreaterThan(5000) -- narrower than the body: a high cost
+				expect(cost(26, 27, {hard = true})).to.equal(-1)
+				expect(cost(39, 26) < cost(26, 26)).to.beTrue()
 			end
 		},
 		{
