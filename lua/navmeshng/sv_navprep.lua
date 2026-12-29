@@ -29,7 +29,6 @@ NP.FINE_CELL = 13
 NP.SAVE_DIR = "navmeshng_nav"
 NP.LADDERS_MAX = 10000 -- O3: above this many areas the ladders are not joined to a built mesh at the end (one call: 7 s on 39 561 areas); NAVREVIEW1-b: only when gsol_ladders_slice_ms is 0, otherwise the joins run in slices
 NP.PIECES_MAX = 20000 -- O3: above this many areas the report does not count the connected pieces (a walk over every link in one frame: 11 s on gm_boreas)
-NP.SLICE = 0.008 -- seconds of work per frame while a generation runs (the default of navmeshng_navprep_ms_per_frame)
 
 NavMeshNG.AddCvar("navmeshng_fallback_generate", "0", "1: on a map with neither a navmesh nor a node graph (.ain), build a coarse mesh in memory with the addon's generator (a few seconds to a minute, spread over frames; never written to maps/); 0: soldiers cannot walk there (N-3)")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cell", "13", "Side in units of the grid of the mesh built on a map with none: 13 (the default since 2026-12-13: the most and the best areas; when the map is too big for it, the 26 u grid is used instead, once) or 26 (the body's width: a quarter of the memory and time)")

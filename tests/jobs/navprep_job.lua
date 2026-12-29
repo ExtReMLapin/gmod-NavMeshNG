@@ -20,7 +20,7 @@ local out = {map = game.GetMap()}
 local spawned = {}
 local cmd = concommand.GetTable()["navmeshng_nav_prepare"]
 local origOpen = file.Open
-local sliceTop = NP.SLICE
+local sliceTop = NavMeshNG.SliceSeconds
 local savedGen = GetConVar("navmeshng_fallback_generate"):GetString() -- archived: put back whatever happens
 
 local function cleanup()
@@ -90,15 +90,14 @@ local ok, err = pcall(function()
 	check(not NP.Busy(), "an unknown argument started a generation")
 
 	-- 3. `generate` from the console: in memory, over several frames, never to maps/
-	local realSlice = NP.SLICE
-	NP.SLICE = 0.0003 -- this map is small: a tiny slice makes the sampling share its frames visibly
+	NavMeshNG.SliceSeconds = function() return 0.0003 end -- this map is small: a tiny slice makes the sampling share its frames visibly
 	cmd(NULL, "navmeshng_nav_prepare", {"generate"})
 	check(NP.Busy(), "the command did not start the generation")
 	local frames0 = FrameNumber()
 	local st = NP.Status()
 	check(st and st.phase, "no status while running")
 	local took = waitIdle(120)
-	NP.SLICE = realSlice
+	NavMeshNG.SliceSeconds = sliceTop
 	out.generateFrames, out.generateSeconds = FrameNumber() - frames0, took
 	check(out.generateFrames > 10, "the generation ran in " .. out.generateFrames .. " frames: not spread over frames")
 	check(NP.last and NP.last.areas >= 100, "no result: " .. tostring(NP.last and NP.last.areas))
@@ -249,7 +248,7 @@ end)
 
 -- the map's own mesh back
 file.Open = origOpen
-NP.SLICE = sliceTop
+NavMeshNG.SliceSeconds = sliceTop
 GetConVar("navmeshng_fallback_generate"):SetString(savedGen)
 cleanup()
 navmesh.Reset()
