@@ -20,9 +20,11 @@ if not Sel then
 	Sel = NavMeshNG.NavShowSel
 end
 
-NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END = 0, 1, 2, 3, 4
+NS.K_CLEAR, NS.K_BEGIN, NS.K_AREAS, NS.K_LINKS, NS.K_END, NS.K_LADDERS = 0, 1, 2, 3, 4, 5
 NS.AREAS_PER_MSG = 300 -- 300 areas of 8 coordinates of 18 bits: about 5.4 KB a message
 NS.LINKS_PER_MSG = 700 -- 700 links of two 18-bit numbers: about 3.2 KB a message
+NS.LADDERS_PER_MSG = 100 -- 100 ladders of about 250 bits: about 3 KB a message
+NS.JOIN = 32 -- u: the line from the end of a ladder goes this far into the area it leads to
 NS.INTERVAL = 0.1 -- seconds between two batches to one player
 
 NS.HOST_INTERVAL = 0.02 -- the host of the game has no network to spare (62 726 areas took 21 s with the other one)
@@ -63,16 +65,42 @@ function NS.ReadArea(snap, a, i)
 	snap.zNW[i], snap.zNE[i], snap.zSE[i], snap.zSW[i] = nw.z, ne.z, se.z, sw.z
 end
 
+local ENDS = {"GetBottomArea", "GetTopForwardArea", "GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}
+
+-- a nav ladder and the floors it leads to: joins = {{top, to = a point in the area}, ...}
+function NS.ReadLadder(l)
+	local r = {foot = l:GetBottom(), head = l:GetTop(), normal = l:GetNormal(), width = l:GetWidth(), joins = {}}
+
+	for i, get in ipairs(ENDS) do
+		local a = l[get](l)
+
+		if IsValid(a) then
+			local p = a:GetClosestPointOnArea(i == 1 and r.foot or r.head)
+			local way = a:GetCenter() - p
+			local far = way:Length()
+			r.joins[#r.joins + 1] = {top = i > 1, to = far > NS.JOIN and p + way * (NS.JOIN / far) or a:GetCenter()}
+		end
+	end
+
+	return r
+end
+
 function NS.Snapshot()
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
 	local snap = NS.NewSnapshot(n)
-	local index = {}
+	local index, seen = {}, {}
+	snap.kind, snap.ladders = {}, {}
 
 	for i = 1, n do
 		local a = live[i]
 		index[a:GetID()] = i
 		NS.ReadArea(snap, a, i)
+		snap.kind[i] = Sel.KindOf(a)
+
+		for _, l in ipairs(a:GetLadders()) do
+			if not seen[l:GetID()] then seen[l:GetID()], snap.ladders[#snap.ladders + 1] = true, NS.ReadLadder(l) end
+		end
 	end
 
 	local L = snap.links
@@ -94,9 +122,9 @@ function NS.Snapshot()
 	return snap
 end
 
--- The batches of a send, in order: {kind = K_BEGIN}, the areas in chunks {kind = K_AREAS, from, to}, the links in chunks, {kind = K_END}. A mesh of more areas than the message can number is
+-- The batches of a send, in order: {kind = K_BEGIN}, the areas in chunks {kind = K_AREAS, from, to}, the links in chunks, the ladders in chunks, {kind = K_END}. A mesh of more areas than the message can number is
 -- cut at MAX_AREAS (second result true) and the links that point past the cut are left out by the sender.
-function NS.Plan(nAreas, nLinks)
+function NS.Plan(nAreas, nLinks, nLadders)
 	local cut = nAreas > NS.MAX_AREAS
 	local areas = cut and NS.MAX_AREAS or nAreas
 	local plan = {{kind = NS.K_BEGIN}}
@@ -107,6 +135,10 @@ function NS.Plan(nAreas, nLinks)
 
 	for from = 1, nLinks, NS.LINKS_PER_MSG do
 		plan[#plan + 1] = {kind = NS.K_LINKS, from = from, to = math.min(from + NS.LINKS_PER_MSG - 1, nLinks)}
+	end
+
+	for from = 1, nLadders or 0, NS.LADDERS_PER_MSG do
+		plan[#plan + 1] = {kind = NS.K_LADDERS, from = from, to = math.min(from + NS.LADDERS_PER_MSG - 1, nLadders)}
 	end
 
 	plan[#plan + 1] = {kind = NS.K_END}
@@ -147,6 +179,26 @@ local function writeArea(snap, i)
 	net.WriteInt(Sel.Q(snap.zSW[i]), Sel.COORD_BITS)
 end
 
+local function writePoint(v)
+	net.WriteInt(Sel.Q(v.x), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(v.y), Sel.COORD_BITS)
+	net.WriteInt(Sel.Q(v.z), Sel.COORD_BITS)
+end
+
+local function writeLadder(l)
+	writePoint(l.foot)
+	writePoint(l.head)
+	net.WriteInt(math.Round(math.Clamp(l.normal.x, -1, 1) * 127), 8)
+	net.WriteInt(math.Round(math.Clamp(l.normal.y, -1, 1) * 127), 8)
+	net.WriteUInt(math.Clamp(math.Round(l.width), 1, 255), 8)
+	net.WriteUInt(#l.joins, 3)
+
+	for _, j in ipairs(l.joins) do
+		net.WriteBool(j.top)
+		writePoint(j.to)
+	end
+end
+
 NS.WriteArea = writeArea -- shared with the shockwave (sv_navwave.lua): one area, the same bits
 
 -- Sends the live mesh to one player, one batch every NS.INTERVAL seconds. Returns true when a send started, false and a reason otherwise.
@@ -161,7 +213,7 @@ function NS.Send(ply)
 	sending[name] = nil
 
 	local snap = NS.Snapshot()
-	local plan, cut = NS.Plan(snap.n, snap.links.n)
+	local plan, cut = NS.Plan(snap.n, snap.links.n, #snap.ladders)
 	local step = 0
 	local steps = #plan
 
@@ -204,7 +256,15 @@ function NS.Send(ply)
 			net.WriteUInt(b.kind, 3)
 			net.WriteUInt(b.to - b.from + 1, 10)
 
-			for i = b.from, b.to do writeArea(snap, i) end
+			for i = b.from, b.to do
+				writeArea(snap, i)
+				net.WriteUInt(snap.kind[i], Sel.KIND_BITS)
+			end
+		elseif b.kind == NS.K_LADDERS then
+			net.WriteUInt(b.kind, 3)
+			net.WriteUInt(b.to - b.from + 1, 7)
+
+			for i = b.from, b.to do writeLadder(snap.ladders[i]) end
 		elseif b.kind == NS.K_LINKS then
 			net.WriteUInt(b.kind, 3)
 			-- links to an area past the cut are written as a link to itself: harmless, and the count stays what the plan says

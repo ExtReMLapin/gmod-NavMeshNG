@@ -270,8 +270,11 @@ return ({
 					expect(list[1].top[3]).to.equal(200)
 				end
 
-				-- 120 u over the floor is not the top of the ladder
-				expect(#find(world({wall, slab[1], slab[2], slab[3], {0, 0, 250, 600, 400, 420}}), {boxes = {{246, 274, 0, 250, 306, 320}}})).to.equal(0)
+				-- 120 u over the floor: the end of the ladder leads nowhere, the floor on the way does (owner, 2026-12-29: the floors along a ladder count, not its ends)
+				local list = find(world({wall, slab[1], slab[2], slab[3], {0, 0, 250, 600, 400, 420}}), {boxes = {{246, 274, 0, 250, 306, 320}}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
 			end
 		},
 		{
@@ -334,6 +337,81 @@ return ({
 				expect(#list).to.equal(1)
 				expect(list[1].top[3]).to.equal(200)
 				expect(#find(world({BUILDING}), {boxes = {{246, 274, 0, 250, 306, 150}}})).to.equal(0)
+			end
+		},
+		{
+			name = "the floors along a ladder are joined one to the next, wherever its two ends are: a very long ladder used between two platforms, one that serves three floors (owner, 2026-12-29)",
+			func = function()
+				-- a wall 1600 u high, the ladder from 400 to 1500, a platform beside it at 700 and another at 1200: the ends of the ladder lead nowhere
+				local wall, low, high = {250, 0, 600, 600, 0, 1600}, {200, 310, 250, 360, 690, 700}, {200, 310, 250, 360, 1190, 1200}
+				local box = {246, 274, 400, 250, 306, 1500}
+				local list, st = find(world({wall, low, high}), {boxes = {box}})
+				expect(#list).to.equal(1)
+				expect(st.refused).to.equal(0)
+				expect(list[1].bottom[3]).to.equal(700)
+				expect(list[1].top[3]).to.equal(1200)
+				expect(list[1].drop == true).to.beFalse()
+
+				-- one platform only, or a ceiling between the two: nothing to join
+				list, st = find(world({wall, low}), {boxes = {box}})
+				expect(#list).to.equal(0)
+				expect(st.refused).to.equal(1)
+				expect(#find(world({wall, low, high, {150, 200, 250, 360, 900, 1190}}), {boxes = {box}})).to.equal(0)
+
+				-- the ground, a platform half way and the roof
+				list = find(world({{250, 0, 600, 600, 0, 400}, {200, 310, 250, 360, 190, 200}}), {boxes = {{246, 274, 0, 250, 306, 400}}})
+				expect(#list).to.equal(2)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
+				expect(list[2].bottom[3]).to.equal(200)
+				expect(list[2].top[3]).to.equal(400)
+				expect(list[1].top[2] > 306).to.beTrue()
+
+				-- a thing 40 u high beside the foot is no floor to stop at
+				expect(#find(world({BUILDING, {200, 310, 250, 360, 0, 40}}), {boxes = {BRUSH}})).to.equal(1)
+			end
+		},
+		{
+			name = "a platform the climber jumps to, 30 u past the side of the ladder (gm_chinatown3, -1598 693)",
+			func = function()
+				local W = world({{250, 0, 600, 600, 0, 600}, {150, 352, 250, 500, 80, 88}})
+				local list = find(W, {boxes = {{246, 280, 0, 250, 300, 110}}})
+				expect(#list).to.equal(1)
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(88)
+			end
+		},
+		{
+			name = "a floor on the way that got no area is passed: the ladder joins the floor under it to the one over it, in the mesh and in the generator's links",
+			func = function()
+				local z = 10000
+				local low, high = navmesh.CreateNavArea(Vector(9000, 9000, z), Vector(9100, 9100, z)), navmesh.CreateNavArea(Vector(9110, 9000, z + 400), Vector(9210, 9100, z + 400))
+				local made = {}
+				undo[#undo + 1] = function()
+					for _, l in ipairs(made) do if l:IsValid() then l:Remove() end end
+
+					low:Remove()
+					high:Remove()
+				end
+
+				local chain = {}
+				local function part(a, b) return {kind = "brush", x = 9105, y = 9050, nx = -1, ny = 0, width = 32, bottom = a, top = b, chain = chain} end
+				local stops = {{9080, 9050, z}, {9080, 9300, z + 200}, {9130, 9050, z + 400}}
+				local st = NL.Make({part(stops[1], stops[2]), part(stops[2], stops[3])})
+				made = st.ladders
+				expect(st.made).to.equal(1)
+				expect(st.unjoined).to.equal(0)
+				expect(st.ladders[1]:GetBottomArea():GetID()).to.equal(low:GetID())
+				expect(st.ladders[1]:GetTopForwardArea():GetID()).to.equal(high:GetID())
+				expect(near(st.ladders[1]:GetTop().z, z + 400, 1)).to.beTrue()
+
+				local G = {cell = 13, col = {}, nxt = {}, ix = {0, 5}, iy = {0, 0}, zv = {0, 400}}
+				G.col[NG.Key(0, 0)], G.col[NG.Key(5, 0)] = 1, 2
+				local L = {}
+				local n, ls = NG.LadderLinks(G, {id = {1, 2}, count = 2}, L, {{bottom = {0, 0, 0}, top = {500, 0, 200}, chain = chain}, {bottom = {500, 0, 200}, top = {65, 0, 400}, chain = chain}})
+				expect(n).to.equal(2)
+				expect(ls.placed).to.equal(1)
+				expect(L.ladder[1][2]).to.beTrue()
 			end
 		},
 		{

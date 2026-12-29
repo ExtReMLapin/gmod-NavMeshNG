@@ -7,6 +7,8 @@
 -- All the reading goes through the generator's world seam W (NG.TraceWorld; floor, below, fits, sweep), so the tests run it on made-up worlds.
 --   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, drop (true: it begins too high to be climbed from the floor, one only goes down it), x, y (NL.STAND behind the line: a body NL.STAND in front of the ladder is on it; nearer when the wall is), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points;
 --                                         an inclined one: x, y, sx, sy are those of its upper end, bx, by its wall at the lower end
+--                                         A ladder with several floors along it gives one record from each floor to the next (owner, 2026-12-29), however far its own two ends go; they share the table chain
+--   NL.Bridge(list, has) -> list          the same, without the floors of a chain where has(x, y, z) is false: the pieces under and over such a floor become one
 --   NL.Props(opt) -> {{pos, ang, lo, hi}, ...}      the models of ladders in the map (entities and static props), with the box of the model
 --   NL.FaceOf(a, b, props) -> nx, ny | nil           pure: the side a line is climbed from, by the models
 --   NL.TellLandings(opt) -> number        the landings of the ladders in memory, told to the soldier addon (a .nav does not keep them)
@@ -30,6 +32,8 @@ NL.RISE = 10 -- a landing up to 34 u over the end of the ladder: the climber lea
 NL.FOOT_DROP = 64 -- a ladder may begin this high over the floor: a player reaches it with a jump
 NL.FALL = 200 -- one that begins higher, up to this, is only gone down: the fall from its end hurts nobody (gm_k9: a duct 288 u over a sewer, its ladder ends 128 u over the floor)
 NL.OVER = 100 -- a ladder may go on this far over the floor where one steps off, or end under the ceiling over that floor
+NL.STOREY = 72 -- two floors along a ladder nearer than this in height are one: a crate beside the foot is no place to stop at
+NL.HOP = 64 -- u past the side of the ladder: the farthest floor beside it that the climber jumps to
 NL.MIN_RISE = 24 -- less than this between the two floors is a step, not a ladder
 NL.DISMOUNT_REACH = 100 -- an info_ladder_dismount this near the top of the line is one of this ladder
 NL.DISMOUNT_EDGE = 16 -- half a player: one whose centre is this far past the edge of a floor rests on that floor
@@ -418,7 +422,7 @@ local function endsOf(W, c, dismounts)
 		if not (passes(W, fx, fy, foot[3], fx, fy, c.z0) and passes(W, fx, fy, c.z0, sx, sy, top[3])) then return nil, "no room to go down" end
 	end
 
-	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = sx, sy = sy, bottom = foot, top = top}
+	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, wx = c.wx, wy = c.wy, width = c.width, sx = sx, sy = sy, bottom = foot, top = top}
 end
 
 -- the ladder of a candidate, or nil and why. The side its model shows, when a body can use it. One that stands free faces away from its landing. In a corner: the wall the landing is behind (of two, the one whose landing is nearer the height of the upper end), else the nearest one
@@ -501,11 +505,200 @@ local function firstOf(W, candidates, dismounts)
 			local l, w = NL.Ends(W, c, dismounts)
 			why = why or w
 
-			if l then return l end
+			if l then return l, nil, c end
 		end
 	end
 
 	return nil, why
+end
+
+-- What else is along the ladder. The floors a climber can step off to, from lo to hi: under him, behind the wall (an opening in it), beside the ladder, behind him; the nearest way of each height, from the lowest up
+local function floorsOf(W, c, sx, sy, lo, hi)
+	local wx, wy = c.wx or c.x, c.wy or c.y
+	local spots, found = {}, {}
+
+	for d = 0, 20, 10 do spots[#spots + 1] = {sx + c.nx * d, sy + c.ny * d} end
+	for _, d in ipairs({20, 30, 40, 50}) do spots[#spots + 1] = {wx - c.nx * d, wy - c.ny * d} end
+
+	for _, d in ipairs({20, 44, NL.HOP}) do
+		for s = -1, 1, 2 do spots[#spots + 1] = {sx - c.ny * (c.width / 2 + d) * s, sy + c.nx * (c.width / 2 + d) * s} end
+	end
+
+	for _, d in ipairs({30, 40}) do spots[#spots + 1] = {sx + c.nx * d, sy + c.ny * d} end
+
+	for i, p in ipairs(spots) do
+		local from = hi
+
+		while from > lo do
+			local z, walkable = W.below(p[1], p[2], from)
+
+			if z and (z < lo or z > from) then break end
+
+			if z then
+				if walkable and stands(W, p[1], p[2], z) and passes(W, sx, sy, z, p[1], p[2], z) then found[#found + 1] = {p[1], p[2], z, i} end
+
+				from = z - 8
+			elseif walkable == "solid" then
+				from = from - 32
+			else
+				break
+			end
+		end
+	end
+
+	table.sort(found, function(a, b)
+		if a[3] ~= b[3] then return a[3] < b[3] end
+
+		return a[4] < b[4]
+	end)
+
+	-- a step apart they are one floor
+	local floors, base = {}, nil
+
+	for _, p in ipairs(found) do
+		if not base or p[3] - base > 18 then
+			base = p[3]
+			floors[#floors + 1] = p
+		elseif p[4] < floors[#floors][4] then
+			floors[#floors] = p
+		end
+	end
+
+	return floors
+end
+
+local function segment(l, bottom, top, chain, drop)
+	local s = {}
+
+	for k, v in pairs(l) do s[k] = v end
+
+	s.bottom, s.top, s.chain, s.drop = bottom, top, chain, drop or nil
+
+	return s
+end
+
+-- the ladder l cut at each floor along it, and carried on over and under its two ends: records that follow each other (l.chain: the same table for all)
+local function cutAt(W, c, l)
+	local low, high = l.bottom, l.top
+	local floors = floorsOf(W, c, l.sx, l.sy, l.drop and low[3] or min(low[3], c.z0 - NL.FOOT_DROP), max(high[3], c.z1 - NL.RISE + 34))
+	local stops = {low}
+
+	local function free(a, b) return passes(W, l.sx, l.sy, max(a, min(c.z0, b)), l.sx, l.sy, b) end
+
+	for _, p in ipairs(floors) do
+		if p[3] >= stops[#stops][3] + NL.STOREY and p[3] <= high[3] - NL.STOREY then stops[#stops + 1] = {p[1], p[2], p[3]} end
+	end
+
+	stops[#stops + 1] = high
+
+	for _, p in ipairs(floors) do
+		local last = stops[#stops][3]
+
+		if p[3] >= last + NL.STOREY and free(last, p[3]) then stops[#stops + 1] = {p[1], p[2], p[3]} end
+	end
+
+	for i = l.drop and 0 or #floors, 1, -1 do
+		local p = floors[i]
+
+		if p[3] <= stops[1][3] - NL.STOREY and free(p[3], stops[1][3]) then table.insert(stops, 1, {p[1], p[2], p[3]}) end
+	end
+
+	if #stops == 2 then return {l} end
+
+	local list, chain = {}, {}
+
+	for i = 2, #stops do list[i - 1] = segment(l, stops[i - 1], stops[i], chain, i == 2 and l.drop) end
+
+	return list
+end
+
+-- a ladder whose own ends lead nowhere: the floors along it that a body can climb between
+local function alongOf(W, c)
+	local best = {}
+
+	for _, s in ipairs(c.strict and {0, c.width / 3, -c.width / 3} or {0}) do
+		for _, d in ipairs(c.strict and {0, NL.STAND - NL.STAND_NEAR} or {0}) do
+			local sx, sy = c.sx - c.nx * d - c.ny * s, c.sy - c.ny * d + c.nx * s
+			local l = {kind = c.kind, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = sx, sy = sy}
+			local list, last, chain = {}, nil, nil
+
+			for _, p in ipairs(floorsOf(W, c, sx, sy, c.z0 - NL.FALL, c.z1 - NL.RISE + 34)) do
+				local z = p[3]
+
+				if not last then
+					last = {p[1], p[2], z}
+				elseif z >= last[3] + NL.STOREY then
+					local here, drop = {p[1], p[2], z}, last[3] < c.z0 - NL.FOOT_DROP
+
+					if passes(W, sx, sy, drop and last[3] or max(last[3], min(c.z0, z)), sx, sy, z) then
+						chain = chain or {}
+						list[#list + 1] = segment(l, last, here, chain, drop)
+					else
+						chain = nil
+					end
+
+					last = here
+				end
+			end
+
+			if #list > #best then best = list end
+		end
+	end
+
+	return best
+end
+
+-- the records of one ladder (none and why)
+local function pathsOf(W, candidates, dismounts)
+	local l, why, c = firstOf(W, candidates, dismounts)
+
+	if l then
+		if l.bx and (abs(l.x - l.bx) > 8 or abs(l.y - l.by) > 8) then return {l} end -- an inclined one: only its two ends
+
+		return cutAt(W, {z0 = c.z0, z1 = c.z1, x = l.x, y = l.y, wx = l.wx, wy = l.wy, nx = l.nx, ny = l.ny, width = l.width}, l)
+	end
+
+	local best = {}
+
+	for _, q in ipairs(candidates) do
+		if not q.fx or abs(q.sx - q.fx) <= 8 and abs(q.sy - q.fy) <= 8 then
+			for _, side in ipairs(q.face and {q.face} or q.sides or {q}) do
+				local list = alongOf(W, side == q and q or setmetatable(side, {__index = q}))
+
+				if #list > #best then best = list end
+			end
+		end
+	end
+
+	return best, why
+end
+
+-- The records of a list with the floors of their chain that have no place in the mesh taken out: has(point). The ladder then goes from the floor under it to the one over it
+function NL.Bridge(list, has)
+	local out, i = {}, 1
+
+	while i <= #list do
+		local l = list[i]
+		out[#out + 1] = l
+		i = i + 1
+
+		while l.chain and list[i] and list[i].chain == l.chain do
+			local n = list[i]
+
+			if has(out[#out].top) then
+				out[#out + 1] = n
+			else
+				out[#out] = segment(out[#out], out[#out].bottom, n.top, l.chain, out[#out].drop)
+			end
+
+			i = i + 1
+		end
+
+		-- the lowest or the highest floor of the chain without a place: the rest of the ladder is good all the same
+		if l.chain and out[#out] ~= l and not has(out[#out].top) then out[#out] = nil end
+	end
+
+	return out
 end
 
 -- the ladders of the loaded map. opt.entities (candidates), opt.boxes, opt.dismounts ({x, y, z}) replace the map's (tests); opt.yield hands the frame back
@@ -548,29 +741,31 @@ function NL.Find(W, opt)
 	end
 
 	for _, c in ipairs(entities) do
-		local l, why = firstOf(W, {c}, dismounts)
+		local found, why = pathsOf(W, {c}, dismounts)
 
-		if l then list[#list + 1] = l else refuse(c.sx, c.sy, c.z0, why) end
+		for _, l in ipairs(found) do list[#list + 1] = l end
+
+		if not found[1] then refuse(c.sx, c.sy, c.z0, why) end
 		if opt.yield then opt.yield() end
 	end
 
 	local fromEntities = #list
 
 	for _, b in ipairs(boxes) do
-		local l, why = firstOf(W, NL.FromBox(b))
-		local same = false
+		local found, why = pathsOf(W, NL.FromBox(b))
+		local before, new = #list, false
 
-		for i = 1, l and #list or 0 do
-			if NL.Same(l, list[i]) or i <= fromEntities and onLine(b, l, list[i]) then same = true break end
+		for _, l in ipairs(found) do
+			local same = false
+
+			for i = 1, before do
+				if NL.Same(l, list[i]) or i <= fromEntities and onLine(b, l, list[i]) then same = true break end
+			end
+
+			if not same then list[#list + 1], new = l, true end
 		end
 
-		if same then
-			st.same = st.same + 1
-		elseif l then
-			list[#list + 1] = l
-		else
-			refuse(b[1], b[2], b[3], why)
-		end
+		if not found[1] then refuse(b[1], b[2], b[3], why) elseif not new then st.same = st.same + 1 end
 
 		if opt.yield then opt.yield() end
 	end
@@ -661,6 +856,10 @@ function NL.Join(lad, low, high, drop)
 	end
 end
 
+local function joinable(list)
+	return NL.Bridge(list, function(p) return NL.AreaAt(unpack(p)) ~= nil end)
+end
+
 local function has(list, lad)
 	for _, l in ipairs(list or {}) do
 		if l:GetID() == lad:GetID() then return true end
@@ -692,7 +891,7 @@ function NL.Make(list, opt)
 
 	for i, h in ipairs(opt and opt.have or {}) do have[i] = h end
 
-	for _, l in ipairs(list) do
+	for _, l in ipairs(joinable(list)) do
 		local same = false
 
 		for _, h in ipairs(have) do same = same or NL.Same(l, h) end
@@ -738,7 +937,7 @@ end
 -- A mesh of ours whose ladders an older version placed (sv_navparts.lua): each ladder of the map that is not at its place is made again there, on the areas as they are, and the one it replaces goes. A nav ladder that
 -- is none of the map's (a mapper's, carried over) stays. opt.list, opt.ladders (tests) as for NL.TellLandings. Returns {changed, same, unjoined (no area at an end: left as it was), made, oneWay, ladders}
 function NL.Refresh(opt)
-	local list = opt and opt.list or NL.Find(NavMeshNG.Require("NavGen").TraceWorld())
+	local list = joinable(opt and opt.list or NL.Find(NavMeshNG.Require("NavGen").TraceWorld()))
 	local st = {made = 0, changed = 0, same = 0, unjoined = 0, oneWay = 0, ladders = {}}
 
 	if not list[1] then return st end
@@ -798,7 +997,7 @@ end
 -- Where the feet land at the top is not in a .nav (nor can it be told from the ladder: beside it, over a wall...). For a mesh that was read from a file it is found again in the map, and told to the soldier
 -- addon under the number of the ladder there. opt.list, opt.ladders (tests) replace what NL.Find finds and the ladders in memory
 function NL.TellLandings(opt)
-	local list = opt and opt.list or NL.Find(NavMeshNG.Require("NavGen").TraceWorld())
+	local list = joinable(opt and opt.list or NL.Find(NavMeshNG.Require("NavGen").TraceWorld()))
 	local told = 0
 
 	if not list[1] then return 0 end

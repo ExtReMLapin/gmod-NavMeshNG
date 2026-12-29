@@ -470,6 +470,19 @@ case("the work is cut in slices: slice() is called, and may stop the work and go
 	expect(stops > 20).to.beTrue()
 end)
 
+case("the function that crashed the game (LuaJIT 2.1.0-beta3, 2026-12-29) is never compiled", function()
+	local kept = {}
+	local env = {NavMeshNG = {}, jit = {off = function(f, inner) kept[#kept + 1] = {f, inner} end}}
+	local source = NavMeshNG.Read("navmeshng/sv_roomfind.lua")
+	local run = CompileString(source, "roomfind")
+	setfenv(run, setmetatable(env, {__index = _G}))
+	run()
+	expect(#kept).to.equal(1)
+	expect(kept[1][2]).to.beTrue() -- the functions inside it too
+	local line = string.Explode("\n", source)[debug.getinfo(kept[1][1], "S").linedefined]
+	expect(string.find(line, "function sides(", 1, true) ~= nil).to.beTrue()
+end)
+
 return {
 	groupName = "RoomFind: rooms, openings and buildings of a drawn level (server)",
 	beforeAll = function()

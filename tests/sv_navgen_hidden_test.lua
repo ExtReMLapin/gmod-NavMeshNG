@@ -1,15 +1,15 @@
 -- A seed on a floor that the map does not draw (nodraw) starts no flood. The floor is still walked on when another seed leads to it. GLuaTest format, server realm, pure.
 local NG
 
--- a flat floor at z = 0 in the box [0, 520] x [0, 260], not drawn for x >= from
-local function world(from)
+-- a flat floor at z = 0 in the box [0, 520] x [0, 260], not drawn for x >= from (sky: it is the sky that closes the map)
+local function world(from, sky)
 	local W = {}
 
 	function W.fits(x, y, z) return x >= 13 and x <= 507 and y >= 13 and y <= 247 and math.abs(z) < 1 end
 	function W.floor(x, y, zHint) return math.abs(zHint) < 20 and 0 or nil end
 	function W.below() return 0, true end
 	function W.sweep(ax, ay, az, bx, by, bz) return W.fits(ax, ay, az) and W.fits(bx, by, bz) end
-	function W.hidden(x) return x >= from end
+	function W.hidden(x) return x >= from, sky and x >= from end
 
 	return W
 end
@@ -53,6 +53,16 @@ return ({
 				expect(cells(world(0), {spawns = {{260, 130, 146}}}).count > 0).to.beTrue()
 				expect(cells(world(1000), {nodes = {{260, 130, 146}}}).count > 0).to.beTrue() -- a floor one sees: as before
 				expect(NavMeshNG.NavPrep.GEN_VERSION >= 22).to.beTrue()
+			end
+		},
+		{
+			name = "the sky under the map: a ground node that stands on it starts nothing (gm_fugu_lawson, 2026-12-29: its nodes were put every 256 u, on the sky too), a spawn does",
+			func = function()
+				local W = world(0, true)
+				local G = NG.Sample(W, (NG.BuildSeeds(W, {nodes = {{260, 130, 16}}})))
+				expect(G.count).to.equal(0)
+				expect(G.seedsHidden).to.equal(1)
+				expect(NG.Sample(W, (NG.BuildSeeds(W, {spawns = {{260, 130, 16}}}))).count > 0).to.beTrue()
 			end
 		},
 		{

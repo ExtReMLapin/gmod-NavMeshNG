@@ -1,5 +1,5 @@
 -- The navmesh viewer, client half (the server half is sv_navshow.lua; the choice of what to draw is sh_navshowsel.lua). No window, no text: with `sv_cheats 1` and `navmeshng_navshow 1` (or the box of the Q menu) the live
--- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, a link is a yellow line
+-- navmesh is drawn in the world around the player: an area is its outline (four lines at its real corner heights, a few units above the floor) in green and a faint fill, (other colours: LINE below), a ladder of the mesh is drawn in white with a line to each floor it leads to, a link is a yellow line
 -- from the border of an area toward the facing edge of its neighbour (a two-way link is one full line, a one-way link one part pointing the way; two areas that touch get a small tick on their
 -- shared edge). The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
 -- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
@@ -13,10 +13,16 @@ NavMeshNG.NavShowView = V
 
 local Sel = NavMeshNG.NavShowSel
 local HOOK = "navmeshng_navshow"
-local K_CLEAR, K_BEGIN, K_AREAS, K_LINKS, K_END = 0, 1, 2, 3, 4
+local K_CLEAR, K_BEGIN, K_AREAS, K_LINKS, K_END, K_LADDERS = 0, 1, 2, 3, 4, 5
 
-local GREEN = Color(60, 230, 90)
-local FILL = Color(60, 230, 90, 38)
+-- [what the area is (sh_navshowsel.lua)] = the line and the fill: green, crouched violet, stairs blue, blocked red, over a deep drop orange
+local LINE, FILL = {}, {}
+
+for kind, c in pairs({[Sel.NORMAL] = {60, 230, 90}, [Sel.CROUCH] = {190, 110, 255}, [Sel.STAIRS] = {70, 170, 255}, [Sel.BLOCKED] = {255, 70, 60}, [Sel.CLIFF] = {255, 150, 50}}) do
+	LINE[kind], FILL[kind] = Color(c[1], c[2], c[3]), Color(c[1], c[2], c[3], kind == Sel.NORMAL and 38 or 60)
+end
+
+local WHITE = Color(255, 255, 255, 230) -- the ladders, as the drawing of the rooms has them
 local YELLOW = Color(255, 215, 60)
 local LINK_LIFT = 0.5 -- the line of a link lies half a unit over the plane of the areas: clear of the faint fill, and not floating
 
@@ -27,12 +33,14 @@ local AGAIN = 1 -- s: a block that still receives areas or links is not written 
 
 V.S = nil -- the areas: n, x0, y0, x1, y1, zNW, zNE, zSE, zSW, cx, cy, cz (flat arrays)
 V.L = nil -- the links: n, i, j
+V.D = nil -- the ladders: {foot, head, normal, width, joins = {{top, to}...}, quads, x0..z1 (its box), meshes}
 V.info = nil -- the begin message: counts, and whether the mesh was cut
 V.whole = false -- the end message has come
 V.drawn = {areas = 0, links = 0, cut = false}
 
 local hooked = false
 local blocks, near, from, cfg, cfgAt = nil, nil, Vector(1e9, 1e9, 1e9), nil, -1
+local nearLadders, laddersSeen = {}, 0
 
 -- the meshes of a block, given back to the graphics card
 local function free(b)
@@ -45,14 +53,16 @@ end
 
 local function freeAll()
 	for _, b in ipairs(blocks and blocks.list or {}) do free(b) end
+	for _, l in ipairs(V.D or {}) do free(l) end
 
-	blocks, near = nil, nil
+	blocks, near, nearLadders, laddersSeen = nil, nil, {}, 0
 end
 
 local function resetData()
 	freeAll()
-	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}}
+	V.S = {n = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, zNW = {}, zNE = {}, zSE = {}, zSW = {}, cx = {}, cy = {}, cz = {}, kind = {}}
 	V.L = {n = 0, i = {}, j = {}}
+	V.D = {}
 	V.info, V.whole = nil, false
 end
 
@@ -144,17 +154,31 @@ local function writeBlock(b)
 	b.meshes, b.rows, b.writtenAt = {}, #b.areas + #b.links, RealTime()
 
 	writeMeshes(b, MATERIAL_QUADS, 4, #b.areas, function(k)
+		local c = FILL[S.kind[b.areas[k]]]
 		corners(S, b.areas[k], 0)
-		vertex(p1, FILL) vertex(p2, FILL) vertex(p3, FILL) vertex(p4, FILL)
+		vertex(p1, c) vertex(p2, c) vertex(p3, c) vertex(p4, c)
 	end)
 
 	b.fills = #b.meshes
 
 	writeMeshes(b, MATERIAL_LINES, 2, #b.areas * 4, function(k)
-		local side = k % 4
-		if side == 1 then corners(S, b.areas[(k + 3) / 4], 0) end
-		vertex(side == 1 and p1 or side == 2 and p2 or side == 3 and p3 or p4, GREEN)
-		vertex(side == 1 and p2 or side == 2 and p3 or side == 3 and p4 or p1, GREEN)
+		local side, i = k % 4, b.areas[math.ceil(k / 4)]
+		if side == 1 then corners(S, i, 0) end
+		vertex(side == 1 and p1 or side == 2 and p2 or side == 3 and p3 or p4, LINE[S.kind[i]])
+		vertex(side == 1 and p2 or side == 2 and p3 or side == 3 and p4 or p1, LINE[S.kind[i]])
+	end)
+
+	local hatch = {}
+
+	for _, i in ipairs(b.areas) do
+		for _, h in ipairs(Sel.Hatch(S, i)) do hatch[#hatch + 1] = {h, LINE[S.kind[i]]} end
+	end
+
+	writeMeshes(b, MATERIAL_LINES, 2, #hatch, function(k)
+		local h, c = hatch[k][1], hatch[k][2]
+		setP(a, h[1], h[2], h[3])
+		setP(b2, h[4], h[5], h[6])
+		vertex(a, c) vertex(b2, c)
 	end)
 
 	writeMeshes(b, MATERIAL_LINES, 2, #b.links, function(k)
@@ -164,9 +188,33 @@ local function writeBlock(b)
 	end)
 end
 
+-- a ladder is written like a block: its rails and rungs, then the lines to the floors it leads to
+local function writeLadder(l)
+	l.meshes = {}
+
+	writeMeshes(l, MATERIAL_QUADS, 4, #l.quads, function(k)
+		for _, p in ipairs(l.quads[k]) do vertex(p, WHITE) end
+	end)
+
+	l.fills = #l.meshes
+
+	writeMeshes(l, MATERIAL_LINES, 2, #l.joins, function(k)
+		local j = l.joins[k]
+		vertex(j.top and l.head or l.foot, WHITE) vertex(j.to, WHITE)
+	end)
+end
+
 -- the near blocks that are not written yet, or that got more since, the nearest first
 local function writeSome()
 	local t0, now = SysTime(), RealTime()
+
+	for _, l in ipairs(nearLadders) do
+		if not l.meshes then
+			writeLadder(l)
+
+			if SysTime() - t0 > BUDGET then return end
+		end
+	end
 
 	for k = 1, near.n do
 		local b = near[k]
@@ -203,6 +251,12 @@ local function drawBlocks()
 				for q = pass == 1 and 1 or b.fills + 1, pass == 1 and b.fills or #b.meshes do b.meshes[q]:Draw() end
 			end
 		end
+
+		for _, l in ipairs(nearLadders) do
+			if l.meshes and not behind(l, eye, ahead) then
+				for q = pass == 1 and 1 or l.fills + 1, pass == 1 and l.fills or #l.meshes do l.meshes[q]:Draw() end
+			end
+		end
 	end
 
 	cam.PopModelMatrix()
@@ -217,19 +271,33 @@ local function drawImmediate()
 	for k = 1, near.n do
 		for _, i in ipairs(near[k].areas) do
 			corners(S, i, lift)
-			render.DrawQuad(p1, p2, p3, p4, FILL)
+			render.DrawQuad(p1, p2, p3, p4, FILL[S.kind[i]])
 		end
+	end
+
+	local up = Vector(0, 0, lift)
+
+	for _, l in ipairs(nearLadders) do
+		for _, q in ipairs(l.quads) do render.DrawQuad(q[1] + up, q[2] + up, q[3] + up, q[4] + up, WHITE) end
+		for _, j in ipairs(l.joins) do render.DrawLine((j.top and l.head or l.foot) + up, j.to + up, WHITE, false) end
 	end
 
 	render.CullMode(MATERIAL_CULLMODE_CCW)
 
 	for k = 1, near.n do
 		for _, i in ipairs(near[k].areas) do
+			local c = LINE[S.kind[i]]
 			corners(S, i, lift)
-			render.DrawLine(p1, p2, GREEN, false)
-			render.DrawLine(p2, p3, GREEN, false)
-			render.DrawLine(p3, p4, GREEN, false)
-			render.DrawLine(p4, p1, GREEN, false)
+			render.DrawLine(p1, p2, c, false)
+			render.DrawLine(p2, p3, c, false)
+			render.DrawLine(p3, p4, c, false)
+			render.DrawLine(p4, p1, c, false)
+
+			for _, h in ipairs(Sel.Hatch(S, i)) do
+				setP(a, h[1], h[2], h[3] + lift)
+				setP(b2, h[4], h[5], h[6] + lift)
+				render.DrawLine(a, b2, c, false)
+			end
 		end
 
 		for _, l in ipairs(near[k].links) do
@@ -266,10 +334,16 @@ local function choose(eye)
 		end
 	end
 
-	if near and not changed and eye:DistToSqr(from) <= MOVED * MOVED then return end
+	if near and not changed and laddersSeen == #V.D and eye:DistToSqr(from) <= MOVED * MOVED then return end
 
 	near, from = Sel.Near(blocks, eye, cfg), Vector(eye.x, eye.y, eye.z)
 	V.drawn.areas, V.drawn.links, V.drawn.cut = near.areas, near.links, near.cut
+
+	nearLadders, laddersSeen = {}, #V.D
+
+	for _, l in ipairs(V.D) do
+		if Sel.Dist2(l, eye.x, eye.y, eye.z) <= cfg.radius * cfg.radius then nearLadders[#nearLadders + 1] = l elseif l.meshes then free(l) end
+	end
 
 	-- the memory of what is far behind; one more block of distance, so that a step back and forth writes nothing again
 	local far = (cfg.radius + size) ^ 2
@@ -346,6 +420,35 @@ function V.Hooked()
 	return hooked
 end
 
+local function readPoint()
+	local x, y = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
+
+	return Vector(x, y, Sel.Unq(net.ReadInt(Sel.COORD_BITS)))
+end
+
+local function readLadder()
+	local l = {foot = readPoint(), head = readPoint(), joins = {}}
+	local nx = net.ReadInt(8) / 127
+	l.normal = Vector(nx, net.ReadInt(8) / 127, 0):GetNormalized()
+	l.width = net.ReadUInt(8)
+
+	for i = 1, net.ReadUInt(3) do
+		local top = net.ReadBool()
+		l.joins[i] = {top = top, to = readPoint()}
+	end
+
+	l.quads = NavMeshNG.RoomMap.LadderQuads(l)
+	local lo, hi = Vector(l.foot), Vector(l.foot)
+
+	for _, p in ipairs({l.head, l.joins[1] and l.joins[1].to, l.joins[2] and l.joins[2].to}) do
+		for _, k in ipairs({"x", "y", "z"}) do lo[k], hi[k] = math.min(lo[k], p[k]), math.max(hi[k], p[k]) end
+	end
+
+	l.x0, l.y0, l.z0, l.x1, l.y1, l.z1 = lo.x - 16, lo.y - 16, lo.z, hi.x + 16, hi.y + 16, hi.z
+
+	return l
+end
+
 local function ask()
 	net.Start("navmeshng_navshow")
 	net.SendToServer()
@@ -382,7 +485,11 @@ net.Receive("navmeshng_navshow", function()
 			S.x0[n], S.y0[n], S.x1[n], S.y1[n] = x0, y0, x1, y1
 			S.zNW[n], S.zNE[n], S.zSE[n], S.zSW[n] = zNW, zNE, zSE, zSW
 			S.cx[n], S.cy[n], S.cz[n] = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (zNW + zNE + zSE + zSW) * 0.25
+			S.kind[n] = net.ReadUInt(Sel.KIND_BITS)
+			if not LINE[S.kind[n]] then S.kind[n] = Sel.NORMAL end
 		end
+	elseif kind == K_LADDERS then
+		for _ = 1, net.ReadUInt(7) do V.D[#V.D + 1] = readLadder() end
 	elseif kind == K_LINKS then
 		local L = V.L
 

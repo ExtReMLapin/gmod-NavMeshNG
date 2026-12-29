@@ -557,6 +557,13 @@ end
 
 NG.BoxAt = boxAt
 
+-- does the seed sd lie on a floor the map does not draw, that it says nothing of? The sky that closes the map from below is no place even for a ground node: a graph made by a machine has nodes on it
+local function onHidden(W, sd, x, y, z)
+	local hidden, sky = W.hidden(x, y, z)
+
+	return hidden and (sky or not sd[4] or sd[7] == true)
+end
+
 -- the world the flood sees: the body does not fit inside a box (the same seam trick as the water rule: BEFORE the trace of the real test)
 local function skyWorld(W, G, boxes)
 	local fits, fitsLow = W.fits, W.fitsLow
@@ -640,7 +647,7 @@ function NG.Sample(W, seeds, opt)
 				G.seedsSky = G.seedsSky + 1 -- NAVSKY1: a seed in the room of the 3D skybox starts no flood
 			elseif z ~= nil and deepAt and deepAt(x, y, z) then
 				G.seedsWater = G.seedsWater + 1 -- NAVWATER1: a seed on the lake bed starts no flood
-			elseif z ~= nil and (not sd[4] or sd[7]) and W.hidden and W.hidden(x, y, z) then
+			elseif z ~= nil and (not sd[4] or sd[7] or sd[8]) and W.hidden and onHidden(W, sd, x, y, z) then
 				-- no flood starts on a floor that the map does not draw (owner, 2026-12-27): the lattice finds the one that closes the map under the terrain (gm_white_forest_valley: 60 % of the surface of the mesh).
 				-- A real floor of this material, hidden under a model, is still reached on foot, or from a spawn or a ground node (sd[4]) that stands on it: a node under the terrain that falls to it (sd[7]) says nothing of it (gm_lakeview)
 				G.seedsHidden = G.seedsHidden + 1
@@ -964,6 +971,7 @@ function NG.BuildSeeds(W, spec, opt)
 	local function add(list, name)
 		for i = 1, #list do
 			if name ~= "grid" then list[i][4] = true end
+			list[i][8] = name == "nodes" or nil
 			if name == "spawns" then list[i][7] = nil end -- a player who spawns in the air does fall to that floor
 
 			all[#all + 1] = list[i]
@@ -2655,6 +2663,8 @@ function NG.LadderLinks(G, R, L, ladders, opt)
 		return best
 	end
 
+	ladders = NavMeshNG.Require("NavLadder").Bridge(ladders, rectNear)
+
 	for i = 1, #ladders do
 		local a, b = rectNear(ladders[i].bottom), rectNear(ladders[i].top)
 
@@ -3405,7 +3415,7 @@ function NG.TraceWorld(opt)
 		return out.HitPos.z, out.HitNormal.z >= slope and not out.HitSky
 	end
 
-	-- is the floor point (x, y, z) on a face the map does not draw (nodraw)
+	-- is the floor point (x, y, z) on a face the map does not draw (nodraw, or the sky)? The second answer: it is the sky
 	function W.hidden(x, y, z)
 		from:SetUnpacked(x, y, z + 2)
 		to:SetUnpacked(x, y, z - 4)
@@ -3413,7 +3423,7 @@ function NG.TraceWorld(opt)
 		W.traces = W.traces + 1
 		W.floorTraces = W.floorTraces + 1
 
-		return out.Hit and out.HitNoDraw == true
+		return out.Hit and (out.HitNoDraw == true or out.HitSky == true), out.Hit and out.HitSky == true
 	end
 
 	function W.fits(x, y, z)

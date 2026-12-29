@@ -666,12 +666,8 @@ function NP.CollectSpec(opts)
 	local mn, mx = game.GetWorld():GetModelBounds()
 	local spec = {spawns = spawns, nodes = nodes, bounds = {x0 = mn.x, y0 = mn.y, x1 = mx.x, y1 = mx.y, top = mx.z}, spacing = opts.spacing, doors = NP.DoorBoxes()}
 	-- NAVSKY1: the room of the 3D skybox is left out (the lattice, the BSP floor, the flood); spec.skyboxWhy says why there is none
-	local trusted = {}
-
-	for _, p in ipairs(spawns) do trusted[#trusted + 1] = p end
-	for _, p in ipairs(nodes) do trusted[#trusted + 1] = p end
-
-	spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, trusted)
+	-- A map is played where one spawns. Its ground nodes prove nothing: a graph made by a machine has some in the toy too (gm_fugu_lawson: 1 669); they are asked when there is no spawn
+	spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, #spawns > 0 and spawns or nodes)
 	-- NM-15: the map's own floor faces as the last seeds (navmeshng_navgen_bsp_seeds; opts.bspSeeds overrides): read from maps/<map>.bsp in the generation's own slices
 	local bsp = opts.bspSeeds
 

@@ -1471,6 +1471,9 @@ local function sides(W, group)
 	return out
 end
 
+-- LuaJIT 2.1.0-beta3, the one of the game, can crash while it compiles this function (a client, gm_late, 2026-12-29: access violation in lua_shared). It costs nothing to leave it interpreted
+if jit then jit.off(sides, true) end
+
 -- the record of one straight piece of border; feet = one walks through it. nil when nobody fits
 local function record(W, lab, F, edges, feet, bottom, top)
 	local a, b, n, g = W.a, W.b, #edges, W.g

@@ -169,6 +169,28 @@ return ({
 			end
 		},
 		{
+			name = "NP.CollectSpec: the ground nodes in the room of the 3D skybox keep it only on a map with no spawn (gm_fugu_lawson, 2026-12-29: 1 669 nodes of a graph made by a machine, 215 areas in the toy)",
+			func = function()
+				local real, spawns, nodes, open = ES.SkyboxBox, NP.SpawnPoints, NP.GroundNodes, file.Open
+				local box = {-100, -100, 900, 100, 100, 1100}
+				local ok, err = pcall(function()
+					ES.SkyboxBox = function() return box, true end
+					NP.GroundNodes = function() return {{0, 0, 1000}} end
+					file.Open = function() return {Close = function() end} end
+
+					NP.SpawnPoints = function() return {{500, 500, 0}} end
+					expect((NP.CollectSpec({skybox = true, bspSeeds = false}).exclude or {})[1]).to.equal(box)
+					NP.SpawnPoints = function() return {{0, 0, 1000}} end
+					expect(NP.CollectSpec({skybox = true, bspSeeds = false}).exclude).to.beNil()
+					NP.SpawnPoints = function() return {} end
+					expect(NP.CollectSpec({skybox = true, bspSeeds = false}).exclude).to.beNil()
+				end)
+
+				ES.SkyboxBox, NP.SpawnPoints, NP.GroundNodes, file.Open = real, spawns, nodes, open
+				assert(ok, err)
+			end
+		},
+		{
 			name = "NP.SkyboxFor: the engine's box and its `sealed` flag are both read (a sealed box is used, an unsealed one is not), opts.skybox = false and the convar at 0 give none",
 			func = function()
 				local real = ES.SkyboxBox

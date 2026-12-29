@@ -27,6 +27,19 @@ Sel.ID_BITS = 18
 -- a coordinate travels as a signed 18-bit number of half units
 Sel.COORD_BITS = 18
 
+-- what an area is, for its colour: the first that fits. The number travels on Sel.KIND_BITS
+Sel.KIND_BITS = 3
+Sel.NORMAL, Sel.CROUCH, Sel.STAIRS, Sel.BLOCKED, Sel.CLIFF = 0, 1, 2, 3, 4
+
+function Sel.KindOf(area)
+	if area:IsBlocked() then return Sel.BLOCKED end
+	if area:HasAttributes(NAV_MESH_CROUCH) then return Sel.CROUCH end
+	if area:HasAttributes(NAV_MESH_STAIRS) then return Sel.STAIRS end
+	if area:HasAttributes(NAV_MESH_CLIFF) then return Sel.CLIFF end
+
+	return Sel.NORMAL
+end
+
 local MAXQ = 131071
 
 function Sel.Q(v)
@@ -141,6 +154,40 @@ local function floorAt(S, i, x, y)
 	local south = S.zSW[i] + (S.zSE[i] - S.zSW[i]) * u
 
 	return north + (south - north) * v
+end
+
+-- The lines that hatch an area, beside its colour: slanted where one crouches, across the rise on stairs, none elsewhere. A list of {ax, ay, az, bx, by, bz}; pure
+Sel.HATCH = 24 -- u between two slanted lines, along x
+Sel.TREAD = 16
+Sel.MAX_HATCH = 64 -- lines of one area at most: on a large one they are farther apart
+
+function Sel.Hatch(S, i)
+	local kind, out = S.kind[i], {}
+
+	if kind ~= Sel.CROUCH and kind ~= Sel.STAIRS then return out end
+
+	local x0, y0 = math.min(S.x0[i], S.x1[i]), math.min(S.y0[i], S.y1[i])
+	local w, h = math.abs(S.x1[i] - S.x0[i]), math.abs(S.y1[i] - S.y0[i])
+
+	local function line(ax, ay, bx, by) out[#out + 1] = {ax, ay, floorAt(S, i, ax, ay), bx, by, floorAt(S, i, bx, by)} end
+
+	if kind == Sel.CROUCH then
+		local every = math.max(Sel.HATCH, (w + h) / Sel.MAX_HATCH)
+
+		for d = every, w + h - 1, every do line(x0 + math.min(d, w), y0 + math.max(d - w, 0), x0 + math.max(d - h, 0), y0 + math.min(d, h)) end
+
+		return out
+	end
+
+	local alongX = math.abs(S.zNE[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zSW[i]) >= math.abs(S.zSW[i] - S.zNW[i]) + math.abs(S.zSE[i] - S.zNE[i])
+	local length = alongX and w or h
+	local every = math.max(Sel.TREAD, length / Sel.MAX_HATCH)
+
+	for d = every, length - 1, every do
+		if alongX then line(x0 + d, y0, x0 + d, y0 + h) else line(x0, y0 + d, x0 + w, y0 + d) end
+	end
+
+	return out
 end
 
 -- the facing coordinate on one axis: (point on i, point on j, the length of the stretch they share on this axis, 0 when they do not overlap)

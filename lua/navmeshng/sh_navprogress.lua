@@ -43,13 +43,13 @@ function NPG.Title(s)
 end
 
 -- why a mesh that was there is made again, in a coloured tag beside the title, for every player (owner, 2026-12-29): p.newVersion, our mesh was made by a version of the generator that is not kept any more;
--- p.from, p.to: that version (0: the mesh notes none) and ours
+-- p.from, p.to: that version (0: the mesh notes none, "V?") and ours
 function NPG.Tag(s)
 	if not s.newVersion or s.state == 2 then return nil end
 
 	local from, to = s.from or 0, s.to or 0
 
-	return "New generator version" .. (to > 0 and ": " .. (from > 0 and "V" .. from .. " -> " or "") .. "V" .. to or "")
+	return "New generator version" .. (to > 0 and ": " .. "V" .. (from > 0 and from or "?") .. " -> V" .. to or "")
 end
 
 -- the line under the bar, for who may change it (owner, 2026-12-26). key: what the player bound to the spawn menu ("q", nil: nothing); menu: this gamemode has a spawn menu

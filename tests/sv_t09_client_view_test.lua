@@ -240,6 +240,11 @@ local function useMesh(areas)
 
 			return out
 		end
+		o.HasAttributes = function(_, f) return bit.band(a.flags or 0, f) ~= 0 end
+		o.IsBlocked = function() return a.blocked == true end
+		o.GetLadders = function() return a.ladders or {} end
+		o.GetCenter = function() return Vector(x + s / 2, y + s / 2, z) end
+		o.GetClosestPointOnArea = function(_, p) return Vector(math.Clamp(p.x, x, x + s), math.Clamp(p.y, y, y + s), z) end
 		list[i] = o
 	end
 
@@ -635,6 +640,69 @@ return ({
 				C.convars.navmeshng_navshow.value = "0"
 				C.frame(WAVE, false, false)
 				expect(C.count(WAVE)).to.equal(0)
+				noErrors(C)
+			end
+		},
+		{
+			name = "l1. the viewer: an area has the colour of what it is (crouched, stairs, blocked, over a deep drop), a ladder is drawn with a line to the floor at each of its ends (owner, 2026-12-29)",
+			func = function()
+				local ladder = {}
+				local areas = {{0, 0, 100, 0, ladders = {ladder}}, {0, 150, 100, 200, ladders = {ladder}, flags = 1}, {200, 0, 100, 0, flags = 4096}, {400, 0, 100, 0, blocked = true, flags = 1}, {600, 0, 100, 0, flags = 32768}}
+				useMesh(areas)
+				local all = navmesh.GetAllNavAreas()
+				ladder.GetID = function() return 3 end
+				ladder.IsValid = function() return true end
+				ladder.GetBottom = function() return Vector(50, 120, 0) end
+				ladder.GetTop = function() return Vector(50, 120, 200) end
+				ladder.GetNormal = function() return Vector(0, -1, 0) end
+				ladder.GetWidth = function() return 32 end
+				ladder.GetBottomArea = function() return all[1] end
+				ladder.GetTopForwardArea = function() return all[2] end
+				for _, f in ipairs({"GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}) do ladder[f] = function() return NULL end end
+
+				local msgs = record(function()
+					local t
+					local real = NavMeshNG.SafeTimer
+					NavMeshNG.SafeTimer = function(_, _, reps, fn) t = {reps = reps, fn = fn} end
+					local ok, why = NavMeshNG.NavShow.Send(player1())
+					NavMeshNG.SafeTimer = real
+
+					if not ok then error(why) end
+
+					for _ = 1, t.reps do t.fn() end
+				end)
+
+				local convars = {navmeshng_navshow = 1, navmeshng_navshow_radius = 2450, navmeshng_navshow_max_draw = 1500, navmeshng_navshow_lift = 4, navmeshng_navshow_fast = 0}
+				local C = newClient({convars = convars})
+				C.eye = Vector(50, 50, 0)
+				C.deliver(msgs)
+				local V = C.env.NavMeshNG.NavShowView
+				expect(V.S.kind[1]).to.equal(0)
+				expect(V.S.kind[2]).to.equal(1)
+				expect(V.S.kind[3]).to.equal(2)
+				expect(V.S.kind[4]).to.equal(3)
+				expect(V.S.kind[5]).to.equal(4)
+				expect(#V.D).to.equal(1) -- once, though two areas name it
+				expect(V.D[1].foot).to.equal(Vector(50, 120, 0))
+				expect(V.D[1].head).to.equal(Vector(50, 120, 200))
+				expect(#V.D[1].joins).to.equal(2)
+				expect(V.D[1].joins[1].to).to.equal(Vector(50, 68, 0)) -- 32 u inside the area
+				expect(V.D[1].joins[2].to).to.equal(Vector(50, 182, 200))
+
+				C.frame(WAVE, false, false)
+				local colours = {}
+				for i = 1, 5 do colours[C.quads[i].r .. " " .. C.quads[i].g .. " " .. C.quads[i].b] = true end
+				expect(table.Count(colours)).to.equal(5)
+				expect(#C.quads > 5 + 10).to.beTrue() -- the rails and the rungs
+				-- 100 u of floor: 8 slanted lines where one crouches, 6 treads on the stairs
+				expect(C.lines).to.equal(5 * 4 + 2 + 8 + 6)
+
+				-- too far: not drawn
+				C.convars.navmeshng_navshow_radius.value = "500"
+				C.eye = Vector(5000, 50, 0)
+				C.now = C.now + 1
+				C.frame(WAVE, false, false)
+				expect(C.lines).to.equal(0)
 				noErrors(C)
 			end
 		},
