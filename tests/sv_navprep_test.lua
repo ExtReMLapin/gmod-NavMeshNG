@@ -421,8 +421,8 @@ return ({
 				local cells, dones = {}, {}
 				stub(NP, "Start", function(opts, done) cells[#cells + 1] = opts.cell dones[#dones + 1] = done return true end)
 				stub(NavMeshNG, "SafeTimer", function(_, _, _, fn) fn() end)
-				local savedAttempt, savedRefused = NP.attempted, NP.fineRefused
-				NP.attempted, NP.fineRefused = nil, nil
+				local savedAttempt = NP.attempted
+				NP.attempted = nil
 				setCvar("navmeshng_nav_cache", 0)
 				expect(GetConVar("navmeshng_fallback_generate_cell"):GetDefault()).to.equal("13") -- the DEFAULT (an archived config.cfg may hold an older value: the test sets its own below)
 				setCvar("navmeshng_fallback_generate_cell", 13)
@@ -432,7 +432,23 @@ return ({
 				expect(cells[2]).to.equal(26)
 				dones[2](nil, "still too big")
 				expect(#cells).to.equal(2)
-				NP.attempted, NP.fineRefused = savedAttempt, savedRefused
+				NP.attempted = savedAttempt
+			end
+		},
+		{
+			name = "fallback generation: a run on the 13 u grid that is cancelled does not start again on the 26 u one",
+			func = function()
+				local cells, dones = {}, {}
+				stub(NP, "Start", function(opts, done) cells[#cells + 1] = opts.cell dones[#dones + 1] = done return true end)
+				stub(NavMeshNG, "SafeTimer", function(_, _, _, fn) fn() end)
+				local savedAttempt = NP.attempted
+				NP.attempted = nil
+				setCvar("navmeshng_nav_cache", 0)
+				setCvar("navmeshng_fallback_generate_cell", 13)
+				expect(NP.StartFallback()).to.beTrue()
+				dones[1](nil, "cancelled")
+				expect(#cells).to.equal(1)
+				NP.attempted = savedAttempt
 			end
 		},
 		{

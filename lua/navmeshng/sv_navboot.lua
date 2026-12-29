@@ -547,22 +547,7 @@ function NB.RealWorld()
 			return o
 		end
 
-		local function go(cell)
-			local ok, why = NP.Start(opts(cell), function(res, reason)
-				if not res and cell < NP.COARSE_CELL and reason ~= "cancelled" then
-					MsgN("[NavMeshNG] The fine mesh (" .. cell .. " u) was refused: " .. tostring(reason) .. " Trying the " .. NP.COARSE_CELL .. " u grid.")
-					NavMeshNG.SafeTimer("navmeshng_navboot_coarse", 0, 1, function() go(NP.COARSE_CELL) end)
-
-					return
-				end
-
-				done(res, reason)
-			end)
-
-			if not ok then done(nil, why) end
-		end
-
-		go(NP.FallbackCell())
+		NP.StartFineThenCoarse(NP.FallbackCell(), opts, done)
 	end
 
 	function W.save() return NB.SaveMesh() end

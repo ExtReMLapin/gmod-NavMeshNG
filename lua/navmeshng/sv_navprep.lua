@@ -1457,6 +1457,24 @@ function NP.Start(opts, onDone)
 	return true
 end
 
+-- the asked grid; refused (never when cancelled), the 26 u one once. opts(cell) -> the options of NP.Start, done(res, why). Returns what the first NP.Start answered
+function NP.StartFineThenCoarse(cell, opts, done)
+	local ok, why = NP.Start(opts(cell), function(res, reason)
+		if not res and cell < NP.COARSE_CELL and reason ~= "cancelled" then
+			MsgN("[NavMeshNG] The fine mesh (" .. cell .. " u) was refused: " .. tostring(reason) .. " Trying the " .. NP.COARSE_CELL .. " u grid.")
+			NavMeshNG.SafeTimer("navmeshng_navprep_coarse_retry", 0, 1, function() NP.StartFineThenCoarse(NP.COARSE_CELL, opts, done) end)
+
+			return
+		end
+
+		done(res, reason)
+	end)
+
+	if not ok then done(nil, why) end
+
+	return ok, why
+end
+
 -- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph, when navmeshng_fallback_generate is 1. Once per map.
 function NP.StartFallback()
 	if running or NP.attempted == game.GetMap() then
@@ -1490,19 +1508,6 @@ function NP.StartFallback()
 	end
 
 	local function done(res, why)
-		if not res and cell < NP.COARSE_CELL and not NP.fineRefused then
-			-- the owner, 2026-12-13: the fine grid by default; a map too big for it (memory cap) gets the 26 u grid once, never nothing
-			NP.fineRefused = true
-			print("[NavMeshNG] The fine mesh (" .. cell .. " u) was refused: " .. tostring(why) .. " Trying the " .. NP.COARSE_CELL .. " u grid.")
-			cell = NP.COARSE_CELL
-
-			NavMeshNG.SafeTimer("navmeshng_navprep_coarse_retry", 0, 1, function()
-				NP.Start({cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap")}, NP.fallbackDone)
-			end)
-
-			return
-		end
-
 		if res then
 			print(string.format("[NavMeshNG] This map has neither a navmesh nor a node graph: built a mesh of %d walking areas in %.1f s (in memory, cell %d u).", res.areas, res.seconds, res.cell))
 
@@ -1515,9 +1520,11 @@ function NP.StartFallback()
 		end
 	end
 
-	NP.fallbackDone = done
+	return NP.StartFineThenCoarse(cell, function(c)
+		cell = c
 
-	return NP.Start({cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap")}, done)
+		return {cell = c, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap")}
+	end, done)
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
