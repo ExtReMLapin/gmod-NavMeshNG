@@ -15,7 +15,7 @@
 --   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
 --   NavMeshNG.NavBsp.ModelBrushes(read, {models}) / MapBrushes({models})                     the solid brushes of brush entities, as planes (sv_navwalkway.lua)
 --   NavMeshNG.NavBsp.WorldBrushes(read, {mask}) / WorldTree(read) / DispGrid(bsp, face) / WithMap(fn, opt)     the brushes of the world and its tree as flat arrays, the vertices of a displacement, the loaded map's file (sv_navsolid.lua)
---   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
+--   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s), NavMeshNG.NavBsp.Single(x)                                          helpers (tests)
 
 NavMeshNG = NavMeshNG or {}
 
@@ -58,6 +58,15 @@ local function f32(s, i)
 end
 
 NB.F32, NB.U32, NB.I32 = f32, u32, i32
+
+-- x in single precision, as the engine keeps every number
+local function single(x)
+	local big = x * (2 ^ 29 + 1)
+
+	return big - (big - x)
+end
+
+NB.Single = single
 
 -- A lump compressed by the engine's tools: "LZMA", actual size (u32), compressed size (u32), 5 property bytes, then the data. util.Decompress reads the "LZMA alone"
 -- layout (5 property bytes, the actual size as 8 bytes, the data): rebuilt here.
@@ -207,7 +216,7 @@ local function inside(xs, ys, n, x, y)
 end
 
 -- The vertices of the displacement of a face, or nil: n, x, y, z = n x n of them, [i * n + j] from 0. The base quad is taken with its corner nearest the start position first; a vertex is the bilinear point
--- of the quad + its offset vector x distance
+-- of the quad + its offset vector x distance, rounded as the engine does
 function NB.DispGrid(bsp, f)
 	local d, dv = bsp.disp[f.disp], bsp.dispVerts
 
@@ -233,19 +242,26 @@ function NB.DispGrid(bsp, f)
 
 	local x, y, z = {}, {}, {}
 
-	for i = 0, n - 1 do
-		local t = i / (n - 1)
-		-- left edge p0 -> p1, right edge p3 -> p2
-		local lx, ly, lz = vx[p[0]] + (vx[p[1]] - vx[p[0]]) * t, vy[p[0]] + (vy[p[1]] - vy[p[0]]) * t, vz[p[0]] + (vz[p[1]] - vz[p[0]]) * t
-		local rx, ry, rz = vx[p[3]] + (vx[p[2]] - vx[p[3]]) * t, vy[p[3]] + (vy[p[2]] - vy[p[3]]) * t, vz[p[3]] + (vz[p[2]] - vz[p[3]]) * t
+	-- along one axis (v = vx, vy or vz; at = where the axis is in the lump), with the engine's own rounding: the two edges p0 -> p1 and p3 -> p2, the point between them, the offset
+	local function axis(v, at, out)
+		local a, b = v[p[0]], v[p[3]]
+		local left, right = single(single(v[p[1]] - a) / (n - 1)), single(single(v[p[2]] - b) / (n - 1))
 
-		for j = 0, n - 1 do
-			local u, k = j / (n - 1), i * n + j
-			local o = (d.vstart + k) * 20 + 1
-			local dist = f32(dv, o + 12)
-			x[k], y[k], z[k] = lx + (rx - lx) * u + f32(dv, o) * dist, ly + (ry - ly) * u + f32(dv, o + 4) * dist, lz + (rz - lz) * u + f32(dv, o + 8) * dist
+		for i = 0, n - 1 do
+			local l, r = single(a + single(left * i)), single(b + single(right * i))
+			local step = single(single(r - l) / (n - 1))
+
+			for j = 0, n - 1 do
+				local k = i * n + j
+				local o = (d.vstart + k) * 20 + 1
+				out[k] = single(single(l + single(step * j)) + single(f32(dv, o + at) * f32(dv, o + 12)))
+			end
 		end
 	end
+
+	axis(vx, 0, x)
+	axis(vy, 4, y)
+	axis(vz, 8, z)
 
 	return n, x, y, z
 end

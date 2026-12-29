@@ -28,11 +28,12 @@ NS.FREE, NS.BLOCKED, NS.ASK = FREE, BLOCKED, ASK
 local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops, and how far after one it leaves a brush (not one of six straight sides): the two are told apart from PAD before to HAIR after
 local PAD = STOP + NS.HAIR
 local STEEP = 0.1 -- a triangle that looks up less than this is left to the engine: its height is not precise, or it is seen from behind
-local SINGLE = 2 ^ 29 + 1 -- x * SINGLE - (x * SINGLE - x) = x in single precision, as the engine keeps it
 local SKIN = 0.05 -- u: a triangle and a body closer than this, or less deep in one another, are left to the engine
 local FLAT = 0.001 -- a side whose axis is that of the face says nothing more than the face
 local floor, ceil, abs, max, min, sqrt, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.sqrt, math.huge
 local band, rshift, tobit = bit.band, bit.rshift, bit.tobit
+
+local single = NavMeshNG.Require("NavBsp").Single
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- Reading
@@ -392,6 +393,41 @@ function NS.Load(read, opt)
 		return (ask or not open(mx, my, mz)) and ASK or FREE
 	end
 
+	-- a line straight down (x, y, start, and way < 0 below it) and the triangle t: the height where they meet, or -huge; the z of its normal; the height from which the engine must be asked, or -huge
+	local function meet(t, x, y, start, way)
+		local a, b, c = TA[t], TB[t], TC[t]
+		local ax, ay, az, bx, by, bz, cx, cy, cz = VX[a], VY[a], VZ[a], VX[b], VY[b], VZ[b], VX[c], VY[c], VZ[c]
+		local ux, uy, vx, vy, wx, wy = bx - ax, by - ay, cx - bx, cy - by, ax - cx, ay - cy
+		-- on which side of each side the line falls, and how close to it
+		local e0, e1, e2 = ux * (y - ay) - uy * (x - ax), vx * (y - by) - vy * (x - bx), wx * (y - cy) - wy * (x - cx)
+		local g0, g1, g2 = LINE_HAIR * (abs(ux) + abs(uy)), LINE_HAIR * (abs(vx) + abs(vy)), LINE_HAIR * (abs(wx) + abs(wy))
+
+		if not (e0 >= -g0 and e1 >= -g1 and e2 >= -g2 or e0 <= g0 and e1 <= g1 and e2 <= g2) then return -huge, 0, -huge end
+
+		-- two sides from the first corner, and the normal
+		local px, py, pz, qx, qy, qz = single(cx - ax), single(cy - ay), single(cz - az), single(bx - ax), single(by - ay), single(bz - az)
+		local nx, ny, up = py * qz - pz * qy, pz * qx - px * qz, px * qy - py * qx
+		local n = up / sqrt(nx * nx + ny * ny + up * up)
+
+		if not (n > STEEP or n < -STEEP) then return -huge, 0, min(max(az, bz, cz), start) end
+
+		-- the engine's own steps (Moeller-Trumbore), each rounded as there: the same number gives the same mesh
+		local dx, dy = -single(way * qy), single(way * qx)
+		local inverse = single(1 / single(single(dx * px) + single(dy * py)))
+		local ox, oy, oz = single(single(x) - ax), single(single(y) - ay), single(start - az)
+		local kx, ky, kz = single(single(oy * pz) - single(oz * py)), single(single(oz * px) - single(ox * pz)), single(single(ox * py) - single(oy * px))
+		local part = single(single(single(single(kx * qx) + single(ky * qy)) + single(kz * qz)) * inverse)
+		local z = single(start + single(way * part))
+		local bottom = start + way
+
+		-- near a side the height is that of the next triangle; the engine meets one that is a little over the start
+		if abs(e0) <= g0 or abs(e1) <= g1 or abs(e2) <= g2 then return -huge, 0, z < start + 1 and z > bottom - 1 and z + 1 or -huge end
+		if z >= start + 1 or z <= bottom - LINE_HAIR then return -huge, 0, -huge end
+		if z > start - LINE_HAIR or z < bottom + LINE_HAIR or n < 0 then return -huge, 0, z end
+
+		return z, n, -huge
+	end
+
 	-- what a line straight down from (x, y, top) to bottom meets first: FREE, its height and the z of its normal; FREE and nil: nothing; BLOCKED: it starts in a brush; ASK
 	function S.Down(x, y, top, bottom)
 		local ix, iy = floor((x - GX) / SIZE), floor((y - GY) / SIZE)
@@ -401,42 +437,24 @@ function NS.Load(read, opt)
 		local k = ix * CY + iy + 1
 		local best, up = -huge, 0
 		local ask = -huge -- the height from which the engine must be asked: what is under the first floor does not count
+		local start = single(top)
+		local way = single(single(bottom) - start)
 
 		for q = LF[k], LF[k + 1] - 1 do
 			local i = LI[q]
 			local z, nz1 = -huge, 0
 
-			if bottom > Z1[i] + LINE_HAIR or top < Z0[i] - LINE_HAIR or x > X1[i] + LINE_HAIR or x < X0[i] - LINE_HAIR or y > Y1[i] + LINE_HAIR or y < Y0[i] - LINE_HAIR then
+			if bottom > Z1[i] + LINE_HAIR or top + 1 < Z0[i] or x > X1[i] + LINE_HAIR or x < X0[i] - LINE_HAIR or y > Y1[i] + LINE_HAIR or y < Y0[i] - LINE_HAIR then
 				-- far from it
 			elseif i > nz then
-				local t = i - nz
-
-				if TRAY[t] then
-					local a, b, c = TA[t], TB[t], TC[t]
-					local x0, y0, z0, x1, y1, x2, y2 = VX[a], VY[a], VZ[a], VX[b], VY[b], VX[c], VY[c]
-					local ux, uy, vx, vy, wx, wy = x1 - x0, y1 - y0, x2 - x1, y2 - y1, x0 - x2, y0 - y2
-					-- on which side of each side the line falls, and how close to it
-					local e0, e1, e2 = ux * (y - y0) - uy * (x - x0), vx * (y - y1) - vy * (x - x1), wx * (y - y2) - wy * (x - x2)
-					local g0, g1, g2 = LINE_HAIR * (abs(ux) + abs(uy)), LINE_HAIR * (abs(vx) + abs(vy)), LINE_HAIR * (abs(wx) + abs(wy))
-
-					if (e0 >= -g0 and e1 >= -g1 and e2 >= -g2) or (e0 <= g0 and e1 <= g1 and e2 <= g2) then
-						local lift1, lift2 = VZ[b] - z0, VZ[c] - z0
-						local sx, sy, sz = -uy * lift2 - lift1 * wy, ux * lift2 + lift1 * wx, ux * wy - uy * wx -- the normal, not of length 1
-						local len = sqrt(sx * sx + sy * sy + sz * sz)
-						local n = len > 0 and abs(sz) / len or 0
-						local hit = n > STEEP and z0 - (sx * (x - x0) + sy * (y - y0)) / sz or max(z0, VZ[b], VZ[c])
-						local edge = min(abs(e0) - g0, abs(e1) - g1, abs(e2) - g2) <= 0 and 1 or LINE_HAIR -- near its side the height is that of the next triangle
-
-						if n <= STEEP then
-							ask = max(ask, min(hit, top))
-						elseif hit < top + 1 and hit > bottom - edge then
-							if edge == 1 or hit > top - LINE_HAIR or hit < bottom + LINE_HAIR or sz < 0 then ask = max(ask, hit + edge) else z, nz1 = hit, n end
-						end
-					end
+				if TRAY[i - nz] then
+					local doubt
+					z, nz1, doubt = meet(i - nz, x, y, start, way)
+					ask = max(ask, doubt)
 				end
 			else
 				-- the heights where it enters and leaves the brush: the first and the last possible; where it stops; from which height the brush may matter
-				local enter0, enter1, leave0, leave1, stop, out, doubt, miss, n, from = top, top, bottom, bottom, top, false, i > nb, false, 0, top
+				local enter0, enter1, leave0, leave1, stop, out, doubt, miss, at, from = top, top, bottom, bottom, top, false, i > nb, false, 0, top
 
 				for p = FIRST[i], FIRST[i] + COUNT[i] - 1 do
 					if not BEVEL[p] then
@@ -453,8 +471,8 @@ function NS.Load(read, opt)
 
 							if d2 <= 0 then
 								enter0, enter1 = min(enter0, top - (d1 - PAD) / c), min(enter1, top - (d1 + HAIR) / c)
-								local at = top - (d1 - STOP) / c
-								if at < stop then stop, n = at, c end
+								local z1 = top - (d1 - STOP) / c
+								if z1 < stop then stop, at = z1, p end
 							end
 						elseif d2 > 0 then
 							leave0, leave1 = max(leave0, top - (d1 + HAIR) / c), max(leave1, top - (d1 - PAD) / c)
@@ -465,7 +483,12 @@ function NS.Load(read, opt)
 				if not miss and (not out or enter0 >= leave1) then
 					if doubt or out and enter1 <= leave0 then ask = max(ask, from + 1)
 					elseif not out then return BLOCKED
-					else z, nz1 = stop, n end
+					else
+						-- the engine's own steps again: how far over the plane it starts and ends, the part of the way, the height
+						local flat, c = single(single(NX[at] * x) + single(NY[at] * y)), NZ[at]
+						local d1, d2 = single(single(flat + single(c * start)) - ND[at]), single(single(flat + single(c * single(bottom))) - ND[at])
+						z, nz1 = single(start + single(single(single(d1 - STOP) * single(1 / single(d1 - d2))) * way)), c
+					end
 				end
 			end
 
@@ -479,12 +502,7 @@ function NS.Load(read, opt)
 		if ask > -huge and ask >= best or not open(x, y, top) then return ASK end
 		if best == -huge then return FREE end
 
-		-- the height as the engine gives it, its rounding included: start + part of the way * way. The same number gives the same mesh, to the last digit
-		local part, start = (top - best) / (top - bottom) * SINGLE, top * SINGLE
-		part, start = part - (part - part / SINGLE), start - (start - top)
-		best = (start - part * (top - bottom)) * SINGLE
-
-		return FREE, best - (best - best / SINGLE), up
+		return FREE, best, up
 	end
 
 	return S
