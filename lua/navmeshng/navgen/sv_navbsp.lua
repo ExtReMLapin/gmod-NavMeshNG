@@ -14,7 +14,8 @@
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
 --   NavMeshNG.NavBsp.ModelBrushes(read, {models}) / MapBrushes({models})                     the solid brushes of brush entities, as planes (sv_navwalkway.lua)
---   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s)                                          helpers (tests)
+--   NavMeshNG.NavBsp.WorldBrushes(read, {mask}) / WorldTree(read) / DispGrid(bsp, face) / WithMap(fn, opt)     the brushes of the world and its tree as flat arrays, the vertices of a displacement, the loaded map's file (sv_navsolid.lua)
+--   NavMeshNG.NavBsp.F32(s, i), NavMeshNG.NavBsp.Lzma(s), NavMeshNG.NavBsp.Single(x)                                          helpers (tests)
 
 NavMeshNG = NavMeshNG or {}
 
@@ -58,6 +59,15 @@ end
 
 NB.F32, NB.U32, NB.I32 = f32, u32, i32
 
+-- x in single precision, as the engine keeps every number
+local function single(x)
+	local big = x * (2 ^ 29 + 1)
+
+	return big - (big - x)
+end
+
+NB.Single = single
+
 -- A lump compressed by the engine's tools: "LZMA", actual size (u32), compressed size (u32), 5 property bytes, then the data. util.Decompress reads the "LZMA alone"
 -- layout (5 property bytes, the actual size as 8 bytes, the data): rebuilt here.
 function NB.Lzma(s)
@@ -89,6 +99,13 @@ local function headerOf(read)
 	if not header or #header < 8 + 64 * 16 or sub(header, 1, 4) ~= "VBSP" then return nil, "not a Source BSP (no VBSP header)" end
 
 	return header
+end
+
+-- one lump of the file, or nil
+function NB.Lump(read, n)
+	local header = headerOf(read)
+
+	return header and lumpOf(read, header, n)
 end
 
 -- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
@@ -175,7 +192,7 @@ function NB.Parse(read, opt)
 
 	for k = 0, floor(#s / 176) - 1 do
 		local o = k * 176 + 1
-		disp[k] = {sx = f32(s, o), sy = f32(s, o + 4), sz = f32(s, o + 8), vstart = i32(s, o + 12), power = i32(s, o + 20)}
+		disp[k] = {sx = f32(s, o), sy = f32(s, o + 4), sz = f32(s, o + 8), vstart = i32(s, o + 12), tstart = i32(s, o + 16), power = i32(s, o + 20), flags = u32(s, o + 24), contents = i32(s, o + 32)}
 	end
 
 	bsp.planes, bsp.vx, bsp.vy, bsp.vz, bsp.faces, bsp.disp, bsp.dispVerts = planes, vx, vy, vz, faces, disp, raw.DISP_VERTS
@@ -198,6 +215,57 @@ local function inside(xs, ys, n, x, y)
 	return true
 end
 
+-- The vertices of the displacement of a face, or nil: n, x, y, z = n x n of them, [i * n + j] from 0. The base quad is taken with its corner nearest the start position first; a vertex is the bilinear point
+-- of the quad + its offset vector x distance, rounded as the engine does
+function NB.DispGrid(bsp, f)
+	local d, dv = bsp.disp[f.disp], bsp.dispVerts
+
+	if not d or #f.poly ~= 4 or d.power < 2 or d.power > 4 then return nil end
+
+	local vx, vy, vz = bsp.vx, bsp.vy, bsp.vz
+	local n = 2 ^ d.power + 1
+
+	if d.vstart < 0 or (d.vstart + n * n) * 20 > #dv then return nil end
+
+	local c, best = 1, huge
+
+	for i = 1, 4 do
+		local v = f.poly[i]
+		local dd = (vx[v] - d.sx) ^ 2 + (vy[v] - d.sy) ^ 2 + (vz[v] - d.sz) ^ 2
+
+		if dd < best then best, c = dd, i end
+	end
+
+	local p = {}
+
+	for i = 0, 3 do p[i] = f.poly[(c - 1 + i) % 4 + 1] end
+
+	local x, y, z = {}, {}, {}
+
+	-- along one axis (v = vx, vy or vz; at = where the axis is in the lump), with the engine's own rounding: the two edges p0 -> p1 and p3 -> p2, the point between them, the offset
+	local function axis(v, at, out)
+		local a, b = v[p[0]], v[p[3]]
+		local left, right = single(single(v[p[1]] - a) / (n - 1)), single(single(v[p[2]] - b) / (n - 1))
+
+		for i = 0, n - 1 do
+			local l, r = single(a + single(left * i)), single(b + single(right * i))
+			local step = single(single(r - l) / (n - 1))
+
+			for j = 0, n - 1 do
+				local k = i * n + j
+				local o = (d.vstart + k) * 20 + 1
+				out[k] = single(single(l + single(step * j)) + single(f32(dv, o + at) * f32(dv, o + 12)))
+			end
+		end
+	end
+
+	axis(vx, 0, x)
+	axis(vy, 4, y)
+	axis(vz, 8, z)
+
+	return n, x, y, z
+end
+
 -- The floor points of a parsed BSP: on every up-facing world face, the grid points every opt.spacing u inside it and its centre; on every displacement every
 -- NB.DISP_STEP-th vertex. Each point is 2 u above the surface. stats.surface = the floor surface of the up-facing faces (u^2, projected).
 function NB.FloorPoints(bsp, opt)
@@ -218,39 +286,13 @@ function NB.FloorPoints(bsp, opt)
 		if yield and k % 512 == 0 then yield() end
 
 		if f.disp >= 0 and bsp.disp[f.disp] and #f.poly == 4 and band(f.flags, NB.SKIP_FLAGS) == 0 then
-			-- the base quad, its corner nearest the start position first; vertex (i, j) = the bilinear point of the quad + the offset vector x distance
-			local d = bsp.disp[f.disp]
-			local c, best = 1, huge
+			local n, x, y, z = NB.DispGrid(bsp, f)
 
-			for i = 1, 4 do
-				local v = f.poly[i]
-				local dd = (vx[v] - d.sx) ^ 2 + (vy[v] - d.sy) ^ 2 + (vz[v] - d.sz) ^ 2
+			if n then
+				st.disp = st.disp + 1
 
-				if dd < best then best, c = dd, i end
-			end
-
-			local p = {}
-
-			for i = 0, 3 do p[i] = f.poly[(c - 1 + i) % 4 + 1] end
-
-			local n = 2 ^ d.power + 1
-			local dv = bsp.dispVerts
-			st.disp = st.disp + 1
-
-			for i = 0, n - 1, NB.DISP_STEP do
-				local t = i / (n - 1)
-				-- left edge p0 -> p1, right edge p3 -> p2
-				local lx, ly, lz = vx[p[0]] + (vx[p[1]] - vx[p[0]]) * t, vy[p[0]] + (vy[p[1]] - vy[p[0]]) * t, vz[p[0]] + (vz[p[1]] - vz[p[0]]) * t
-				local rx, ry, rz = vx[p[3]] + (vx[p[2]] - vx[p[3]]) * t, vy[p[3]] + (vy[p[2]] - vy[p[3]]) * t, vz[p[3]] + (vz[p[2]] - vz[p[3]]) * t
-
-				for j = 0, n - 1, NB.DISP_STEP do
-					local u = j / (n - 1)
-					local o = (d.vstart + i * n + j) * 20 + 1
-
-					if o + 15 <= #dv then
-						local dist = f32(dv, o + 12)
-						add(lx + (rx - lx) * u + f32(dv, o) * dist, ly + (ry - ly) * u + f32(dv, o + 4) * dist, lz + (rz - lz) * u + f32(dv, o + 8) * dist)
-					end
+				for i = 0, n - 1, NB.DISP_STEP do
+					for j = 0, n - 1, NB.DISP_STEP do add(x[i * n + j], y[i * n + j], z[i * n + j]) end
 				end
 			end
 		else
@@ -308,8 +350,9 @@ function NB.FloorPoints(bsp, opt)
 	return pts, st
 end
 
--- the brushes of the brush entities (the models but the world, 0), as {brush index = its model}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf), that name their LEAFBRUSHES
-local function modelBrushes(read, header)
+-- the brushes of the brush entities (the models but the world, 0; world = true: those of the world), as {brush index = its model}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf),
+-- that name their LEAFBRUSHES
+local function modelBrushes(read, header, world)
 	local models, nodes, leafs, list = lumpOf(read, header, NB.LUMP.MODELS), lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, 17)
 
 	if not (models and nodes and leafs and list) then return nil, "a model lump could not be read (or decompressed)" end
@@ -317,7 +360,7 @@ local function modelBrushes(read, header)
 	local size = i32(header, 5) >= 20 and 32 or 56 -- of a leaf: before version 20 it holds its light
 	local set = {}
 
-	for m = 1, floor(#models / 48) - 1 do
+	for m = world and 0 or 1, world and 0 or floor(#models / 48) - 1 do
 		local stack = {i32(models, m * 48 + 37)}
 
 		while #stack > 0 do
@@ -416,6 +459,81 @@ function NB.ModelBrushes(read, opt)
 	return out
 end
 
+-- The brushes of the world whose contents hold a bit of opt.mask, in flat arrays (a big map has 30 000 of them), or nil and why: {n = brushes, first = {}, count = {} (the planes of each),
+-- nx, ny, nz, nd = {} (the planes, turned out of the brush), bevel = {} (true: a plane the compiler added for bodies, no line meets it), sky = {} (true: a face of the sky)}
+function NB.WorldBrushes(read, opt)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local yield = opt.yield
+	local brushes, sides, planes, textures = lumpOf(read, header, 18), lumpOf(read, header, 19), lumpOf(read, header, NB.LUMP.PLANES), lumpOf(read, header, 6)
+
+	if not (brushes and sides and planes and textures) then return nil, "a brush lump could not be read (or decompressed)" end
+
+	local set, whyNot = modelBrushes(read, header, true)
+
+	if not set then return nil, whyNot end
+
+	local first, count, nx, ny, nz, nd, bevel, sky = {}, {}, {}, {}, {}, {}, {}, {}
+	local n, np = 0, 0
+
+	for k = 0, floor(#brushes / 12) - 1 do
+		local o = k * 12 + 1
+
+		if set[k] and band(i32(brushes, o + 8), opt.mask) ~= 0 then
+			local from, num = i32(brushes, o), i32(brushes, o + 4)
+			n = n + 1
+			first[n], count[n] = np + 1, num
+
+			for s = from, from + num - 1 do
+				local p = u16(sides, s * 8 + 1) * 20 + 1
+				np = np + 1
+				nx[np], ny[np], nz[np], nd[np], bevel[np] = f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12), u8(sides, s * 8 + 7) ~= 0
+				local t = u16(sides, s * 8 + 3) * 72 + 65 -- the flags of its texture
+				sky[np] = t + 3 <= #textures and band(i32(textures, t), SURF_SKY + SURF_SKY2D) ~= 0
+			end
+		end
+
+		if yield and k % 512 == 0 then yield() end
+	end
+
+	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky}
+end
+
+-- The tree that says where the void is: {nx, ny, nz, nd = {} (the plane of node n, from 0), child = {} ([2 n] = what is in front of it, [2 n + 1] = behind), root}, or nil and why. A child below 0 is an end: -1 = solid or the void around the map, -2 = the open air of the map
+function NB.WorldTree(read, opt)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local nodes, leafs, planes, models = lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, NB.LUMP.PLANES), lumpOf(read, header, NB.LUMP.MODELS)
+
+	if not (nodes and leafs and planes and models) or #models < 48 then return nil, "the tree of the map could not be read (or decompressed)" end
+
+	local size = i32(header, 5) >= 20 and 32 or 56
+	local T = {nx = {}, ny = {}, nz = {}, nd = {}, child = {}}
+
+	local function child(n)
+		if n >= 0 then return n end
+
+		return band(i32(leafs, (-1 - n) * size + 1), CONTENTS_SOLID) ~= 0 and -1 or -2
+	end
+
+	for n = 0, floor(#nodes / 32) - 1 do
+		local o = n * 32 + 1
+		local p = i32(nodes, o) * 20 + 1
+		T.nx[n], T.ny[n], T.nz[n], T.nd[n] = f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12)
+		T.child[n * 2], T.child[n * 2 + 1] = child(i32(nodes, o + 4)), child(i32(nodes, o + 8))
+
+		if opt and opt.yield and n % 1024 == 0 then opt.yield() end
+	end
+
+	T.root = child(i32(models, 37))
+
+	return T
+end
+
 -- The static props whose model name holds opt.find: {{model, x, y, z, pitch, yaw, roll}, ...}, or nil and why. They are no entities, and one that is not solid stops no trace: only the file has them.
 -- GAME_LUMP 35: a count, then {id, flags, version, offset in the file, length}; "sprp" holds the names (128 bytes each), the leafs (2 bytes each), then the props, whose first 26 bytes are the same in every version
 function NB.StaticProps(read, opt)
@@ -433,13 +551,14 @@ function NB.StaticProps(read, opt)
 
 	if not dir or #dir < len then return nil, cut end
 
-	local s = ""
+	local s, version = "", 0
 
 	for k = 0, i32(dir, 1) - 1 do
 		local o = k * 16 + 5
 
 		if o + 15 <= #dir and i32(dir, o) == 1936749168 and i32(dir, o + 12) > 0 then
 			local at, size = i32(dir, o + 8), i32(dir, o + 12)
+			version = u16(dir, o + 6)
 
 			-- a compressed one: the length is that of the plain data, its own header has the length in the file
 			if band(u16(dir, o + 4), 1) ~= 0 then
@@ -489,7 +608,7 @@ function NB.StaticProps(read, opt)
 		local name = wanted[u16(s, p + 24)]
 
 		if name then
-			list[#list + 1] = {model = name, x = f32(s, p), y = f32(s, p + 4), z = f32(s, p + 8), pitch = f32(s, p + 12), yaw = f32(s, p + 16), roll = f32(s, p + 20)}
+			list[#list + 1] = {model = name, x = f32(s, p), y = f32(s, p + 4), z = f32(s, p + 8), pitch = f32(s, p + 12), yaw = f32(s, p + 16), roll = f32(s, p + 20), solid = u8(s, p + 30), version = version}
 		end
 
 		if opt.yield and k % 2048 == 0 then opt.yield() end
@@ -499,7 +618,7 @@ function NB.StaticProps(read, opt)
 end
 
 -- fn(read, opt) over the loaded map's file (maps/<map>.bsp on the GAME path: a Workshop map is read from its mounted addon)
-local function withMap(fn, opt)
+function NB.WithMap(fn, opt)
 	local f = file.Open("maps/" .. game.GetMap() .. ".bsp", "rb", "GAME")
 
 	if not f then return nil, "maps/" .. game.GetMap() .. ".bsp could not be opened" end
@@ -516,21 +635,21 @@ local function withMap(fn, opt)
 end
 
 function NB.MapLadders(opt)
-	return withMap(NB.LadderBoxes, opt)
+	return NB.WithMap(NB.LadderBoxes, opt)
 end
 
 function NB.MapLadderProps(opt)
-	return withMap(NB.StaticProps, {find = "ladder", yield = opt and opt.yield})
+	return NB.WithMap(NB.StaticProps, {find = "ladder", yield = opt and opt.yield})
 end
 
 function NB.MapBrushes(opt)
-	return withMap(NB.ModelBrushes, opt)
+	return NB.WithMap(NB.ModelBrushes, opt)
 end
 
 -- The loaded map's floor points. opt as FloorPoints, plus opt.yield.
 function NB.MapPoints(opt)
 	local t0 = SysTime()
-	local bsp, why = withMap(NB.Parse, opt)
+	local bsp, why = NB.WithMap(NB.Parse, opt)
 
 	if not bsp then return nil, why end
 

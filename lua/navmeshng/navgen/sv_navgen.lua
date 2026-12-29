@@ -3209,48 +3209,52 @@ function NG.MakeCostFunc(clr, width, opt)
 	end
 end
 
+-- the hull the real worlds test, from the options of NG.TraceWorld: half its width, the step, its height, the steepest floor, the free air over it (opt.headroom), the height of the crouched one
+function NG.BodyOf(opt)
+	opt = opt or {}
+
+	return (opt.body or D.body) / 2, opt.step or D.step, opt.height or 72, opt.slope or 0.7, opt.headroom or D.headroom or 0, opt.crouchHeight or NG.CROUCH_HEIGHT
+end
+
+-- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a locked func_door*, a named or
+-- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "locked", "breakable", "fixed"), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false / 0 = the world only,
+-- as the engine's generator does (it ignores every entity: that is how a stock .nav comes to cross a glass wall).
+-- Returns what stops a body and what stops a line (two filters of a trace), or nil: only the world does
+function NG.WallFilters(entMode)
+	if not entMode or entMode == 0 then return nil end
+
+	local function lineFilter(ent)
+		if ent:IsWorld() then
+			return true
+		end
+
+		local kind = NavMeshNG.Bridge.ObstacleKind(ent)
+
+		if kind == "glass" then
+			return entMode == 2
+		end
+
+		return kind ~= nil
+	end
+
+	-- the bodies also stop at a prop the map fixed in place; never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
+	return function(ent)
+		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent))
+	end, lineFilter
+end
+
 -- THE REAL WORLD: the three seam functions over util.TraceLine / util.TraceHull with the world-only mask the engine's generator uses. The body hull is
 -- tested from the step height up to its standing height, as tools/analyse.lua does, so the two measure the same thing. Scratch vectors and
 -- trace tables are reused (no allocation per call).
 function NG.TraceWorld(opt)
-	local half = ((opt and opt.body) or D.body) / 2
-	local step = (opt and opt.step) or D.step
-	local height = (opt and opt.height) or 72
-	local slope = (opt and opt.slope) or 0.7 -- nav_slope_limit: a floor steeper than this is not walkable
+	local half, step, height, slope, room, lowTop = NG.BodyOf(opt) -- slope: nav_slope_limit, a floor steeper than this is not walkable
 	local mask = MASK_NPCSOLID_BRUSHONLY
 	local out = {}
 	local from, to, stay = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
 	local lineT = {start = from, endpos = to, mask = mask, output = out}
-	-- GLASS-1: opt.entities makes the body hulls (the sweeps and the `fits` test) see the entities nobody can cross: 1 = a locked func_door*, a named or
-	-- non-glass func_breakable*, a func_wall / func_brush (the obstacle kinds of sv_navobstacle.lua: "locked", "breakable", "fixed"), a prop the map fixed in place, 2 = and a pane of breakable glass too. nil / false = the world only,
-	-- as the engine's generator does (it ignores every entity: that is how a stock .nav comes to cross a glass wall).
-	local entMode = opt and opt.entities
-
-	if entMode == 0 or entMode == false then
-		entMode = nil
-	end
-	local entMask, entFilter, lineFilter = mask, nil, nil
-
-	if entMode then
-		entMask = MASK_NPCSOLID
-		lineFilter = function(ent)
-			if ent:IsWorld() then
-				return true
-			end
-
-			local kind = NavMeshNG.Bridge.ObstacleKind(ent)
-
-			if kind == "glass" then
-				return entMode == 2
-			end
-
-			return kind ~= nil
-		end
-		-- the bodies also stop at a prop the map fixed in place; never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
-		entFilter = function(ent)
-			return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent))
-		end
-	end
+	local entFilter, lineFilter = NG.WallFilters(opt and opt.entities)
+	local entMode = entFilter ~= nil
+	local entMask = entMode and MASK_NPCSOLID or mask
 
 	local hullT = {start = from, endpos = to, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, height)}
 
@@ -3265,11 +3269,9 @@ function NG.TraceWorld(opt)
 	-- endpos of the `fits` trace: about 5 % less per trace (3.40 -> 3.21 us for fits, 3.29 -> 3.11 us for the floor line)
 	-- NAV-CROUCHGATE: the body is proved at the CELL CENTRE on the floor, the area made of the cell reaches half a cell further and its plane floats up to the lift above the floor; under a roof
 	-- that leaves a hand's breadth the area edge has no room (opt.headroom, NG.DEFAULTS.headroom u more of free air over the body in the `fits` tests: standing and crouched)
-	local room = (opt and opt.headroom) or D.headroom or 0
 	local stayT = {start = stay, endpos = stay, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, height + room)}
 	local W = {traces = 0, floorTraces = 0, fitsTraces = 0, sweepTraces = 0} -- per kind: the build job reports what a build spent (A4 M9)
 	-- NM-11: the CROUCHED body, the same hull from the step height up to opt.crouchHeight (NG.CROUCH_HEIGHT), for a cell where the standing one does not fit
-	local lowTop = (opt and opt.crouchHeight) or NG.CROUCH_HEIGHT
 	local lowFrom, lowTo = Vector(0, 0, 0), Vector(0, 0, 0)
 	local lowStay = Vector(0, 0, 0)
 	local lowStayT = {start = lowStay, endpos = lowStay, mask = entMask, filter = entFilter, output = out, mins = Vector(-half, -half, step), maxs = Vector(half, half, lowTop + room)}
@@ -3386,6 +3388,26 @@ function NG.TraceWorld(opt)
 
 		return out.Hit and out.Fraction * maxUp or maxUp
 	end
+
+	return W
+end
+
+-- THE WORLD OF A GENERATION, from one of two PROVIDERS: "map" reads the map file and asks the engine in doubt (sv_navsolid.lua), "trace" is NG.TraceWorld alone. Same questions, same answers: the generator does not
+-- know which one it has. opt = that of NG.TraceWorld, plus provider (nil = navmeshng_navgen_provider) and yield (reading the map takes up to a second or two). W.provider = the one in use, W.providerWhy = why the map was not read
+function NG.World(opt)
+	local W = NG.TraceWorld(opt)
+	local want = opt and opt.provider or NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "trace" or "map"
+	W.provider = "trace"
+
+	if want ~= "map" then return W end
+
+	local NS = NavMeshNG.Require("NavSolid")
+	local S, why = NS.Map(opt)
+
+	if S then return NS.World(W, S, opt) end
+
+	W.providerWhy = tostring(why)
+	print("[NavMeshNG] the map file is not read for this generation, the engine's traces are used (same mesh, slower): " .. W.providerWhy)
 
 	return W
 end

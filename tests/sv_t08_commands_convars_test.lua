@@ -99,9 +99,9 @@ return ({
 	afterEach = restore,
 	cases = {
 		{
-			name = "62 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
+			name = "63 convars (the README's count), each navmeshng_, with a help text, and the engine's default is the one of the list; only the viewer's are not saved, and its switch is a cheat",
 			func = function()
-				expect(#NavMeshNG.CONVARS).to.equal(62)
+				expect(#NavMeshNG.CONVARS).to.equal(63)
 
 				for _, c in ipairs(NavMeshNG.CONVARS) do
 					local name, cv = c[1], GetConVar(c[1])
@@ -146,7 +146,7 @@ return ({
 
 				NavMeshNG.ForgetCvar(name)
 				expect(NavMeshNG.Cvar(name)).to.beNil()
-				expect(#NavMeshNG.CONVARS).to.equal(62)
+				expect(#NavMeshNG.CONVARS).to.equal(63)
 			end
 		},
 		{
@@ -186,7 +186,7 @@ return ({
 					navmeshng_navgen_edge_rows = "edgeRows", navmeshng_navgen_merge = "mergeFlat", navmeshng_navgen_touch_links = "touchLinks", navmeshng_navgen_shift_hold = "shiftHold", navmeshng_navgen_relink = "relink",
 					navmeshng_navgen_stair_exempt = "stairExempt", navmeshng_navgen_ledge_walk = "ledge", navmeshng_navgen_drop_slivers = "dropSlivers", navmeshng_navgen_prune_local = "pruneHops",
 					navmeshng_navgen_entities = false, navmeshng_navgen_bsp_seeds = false, navmeshng_navgen_stairs_flights = false, navmeshng_navgen_ladders = false, navmeshng_navgen_walkways = false, navmeshng_navgen_attributes = false,
-					navmeshng_navgen_headroom = false, navmeshng_navgen_water_depth = false, navmeshng_navgen_skybox = false, navmeshng_fallback_generate_links = false
+					navmeshng_navgen_headroom = false, navmeshng_navgen_water_depth = false, navmeshng_navgen_skybox = false, navmeshng_fallback_generate_links = false, navmeshng_navgen_provider = false
 				}
 
 				for name, field in pairs(options) do
@@ -250,7 +250,7 @@ return ({
 		{
 			name = "BUG: any value of the convars the real traces read (entities, water depth, headroom, ladders, skybox): a generation starts and ends with a reason, never with a Lua error",
 			func = function()
-				sweep({"navmeshng_navgen_entities", "navmeshng_navgen_water_depth", "navmeshng_navgen_headroom", "navmeshng_navgen_ladders", "navmeshng_navgen_walkways", "navmeshng_navgen_skybox", "navmeshng_navgen_bsp_seeds"}, function()
+				sweep({"navmeshng_navgen_entities", "navmeshng_navgen_water_depth", "navmeshng_navgen_headroom", "navmeshng_navgen_ladders", "navmeshng_navgen_walkways", "navmeshng_navgen_skybox", "navmeshng_navgen_bsp_seeds", "navmeshng_navgen_provider"}, function()
 					stub(NP, "PlanMesh", function(W)
 						local p = NP.SpawnPoints()[1] or {0, 0, 0}
 						W.floor(p[1], p[2], p[3])
