@@ -2621,7 +2621,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 end
 
 -- ng5 item 3 LADDER LINKS: the map's ladders (sv_navladder.lua: NL.Find) as links between the rectangle at the foot and
--- the one at the top, both ways, kind "ladder" (L.ladder[a][b]); NG.Connectivity and NG.Keep count them, NG.ToNavMesh connects them in the engine only with opt.ladders (the engine's own
+-- the one at the top, both ways (down only when it begins too high to be climbed: drop), kind "ladder" (L.ladder[a][b]); NG.Connectivity and NG.Keep count them, NG.ToNavMesh connects them in the engine only with opt.ladders (the engine's own
 -- ladder object is what a path climbs: NL.Make makes it). ladders = {{bottom = {x, y, z}, top = {x, y, z}}, ...}: floor points (the foot of the ladder, the landing at its
 -- top). A point is snapped to the nearest cell within two cells (a ladder lies on a wall, its foot is not on a cell centre) and 30 u of height. Returns the number of directed links
 -- and {placed, missing (an end with no cell), same (both ends in one rectangle)}.
@@ -2665,7 +2665,7 @@ function NG.LadderLinks(G, R, L, ladders, opt)
 		else
 			st.placed = st.placed + 1
 
-			if not lad[a][b] then lad[a][b] = true n = n + 1 end
+			if not lad[a][b] and not ladders[i].drop then lad[a][b] = true n = n + 1 end
 			if not lad[b][a] then lad[b][a] = true n = n + 1 end
 		end
 	end

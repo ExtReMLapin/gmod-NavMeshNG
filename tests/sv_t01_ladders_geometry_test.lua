@@ -149,16 +149,18 @@ return ({
 			end
 		},
 		{
-			name = "the foot is a jump under the end of the ladder at most: 64 u is one, 65 u is not",
+			name = "the foot is a jump under the end of the ladder at most: 64 u is one, from 65 u on one only goes down the ladder, and past 200 u it is none",
 			func = function()
 				local function usable(depth)
-					local _, st = find(world({BUILDING}, {ground = function(x) return x < 240 and -depth or 0 end}), {boxes = {BRUSH}})
+					local list = find(world({BUILDING}, {ground = function(x) return x < 240 and -depth or 0 end}), {boxes = {BRUSH}})
 
-					return st.usable
+					return not list[1] and "none" or list[1].drop and "down" or "both"
 				end
 
-				expect(usable(64)).to.equal(1)
-				expect(usable(65)).to.equal(0)
+				expect(usable(64)).to.equal("both")
+				expect(usable(65)).to.equal("down")
+				expect(usable(200)).to.equal("down")
+				expect(usable(201)).to.equal("none")
 			end
 		},
 		{

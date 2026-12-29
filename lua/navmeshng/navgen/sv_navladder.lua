@@ -5,14 +5,14 @@
 -- kept; AFTER, the nav ladder is created and joined both ways to the area at each end. A ladder with no area at one end is not made: no path could use it.
 -- The side a func_useableladder is climbed from is not in the entity: it is read on the ladder one sees (NL.Props, NL.FaceOf), then on the walls, then on the clips.
 -- All the reading goes through the generator's world seam W (NG.TraceWorld; floor, below, fits, sweep), so the tests run it on made-up worlds.
---   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, x, y (NL.STAND behind the line: a body NL.STAND in front of the ladder is on it; nearer when the wall is), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points;
+--   NL.Find(W, opt) -> list, stats        the ladders of the map that a body can use: {kind, drop (true: it begins too high to be climbed from the floor, one only goes down it), x, y (NL.STAND behind the line: a body NL.STAND in front of the ladder is on it; nearer when the wall is), nx, ny (from the wall to the climber), width, sx, sy (the line the climber follows), bottom = {x, y, z}, top = {x, y, z}}, floor points;
 --                                         an inclined one: x, y, sx, sy are those of its upper end, bx, by its wall at the lower end
 --   NL.Props(opt) -> {{pos, ang, lo, hi}, ...}      the models of ladders in the map (entities and static props), with the box of the model
 --   NL.FaceOf(a, b, props) -> nx, ny | nil           pure: the side a line is climbed from, by the models
 --   NL.TellLandings(opt) -> number        the landings of the ladders in memory, told to the soldier addon (a .nav does not keep them)
 --   NL.Make(list, opt) -> stats           the nav ladders, on the areas in memory: {made, same, unjoined, oneWay, ladders}; opt.have = ladders that are there already
 --   NL.Create(top, bottom, width, normal) -> CNavLadder    joined to nothing
---   NL.Join(ladder, low, high)            joins it both ways to its two areas (either may be nil)
+--   NL.Join(ladder, low, high)            joins it both ways to its two areas (either may be nil); drop: down only
 --   NL.AreaAt(x, y, z) -> CNavArea | nil  the area an end is joined to
 --   NL.Same(a, b)                         pure: the same ladder?
 --   NL.Wanted()                           the switch navmeshng_navgen_ladders
@@ -26,6 +26,8 @@ NavMeshNG.AddCvar("navmeshng_navgen_ladders", "1", "1 (default) = the mesh our g
 
 NL.STAND = 18 -- u: the climber's centre in front of a ladder brush
 NL.FOOT_DROP = 64 -- a ladder may begin this high over the floor: a player reaches it with a jump
+NL.FALL = 200 -- one that begins higher, up to this, is only gone down: the fall from its end hurts nobody (gm_k9: a duct 288 u over a sewer, its ladder ends 128 u over the floor)
+NL.OVER = 100 -- a ladder may go on this far over the floor where one steps off, or end under the ceiling over that floor
 NL.MIN_RISE = 24 -- less than this between the two floors is a step, not a ladder
 NL.DISMOUNT_REACH = 100 -- an info_ladder_dismount this near the top of the line is one of this ladder
 NL.DISMOUNT_EDGE = 16 -- half a player: one whose centre is this far past the edge of a floor rests on that floor
@@ -279,22 +281,25 @@ end
 
 -- the floor under the climber, seen from the middle of the ladder (a brush may be sunk in the floor)
 local function footOf(W, c)
+	local reach = c.drop and NL.FALL or NL.FOOT_DROP
+
 	for d = 0, 20, 10 do
 		local x, y = (c.fx or c.sx) + c.nx * d, (c.fy or c.sy) + c.ny * d
 		local z, walkable = W.below(x, y, (c.z0 + c.z1) / 2)
 
-		if z and walkable and z >= c.z0 - NL.FOOT_DROP and stands(W, x, y, z) then return {x, y, z} end
+		if z and walkable and z >= c.z0 - reach and stands(W, x, y, z) then return {x, y, z} end
 	end
 end
 
 -- where the climber steps off: a dismount of the map beyond the wall, another one, then the floor behind the wall, beside the ladder, behind the climber (a hatch), what a body at a dismount rests on
 local function landingOf(W, c, foot, dismounts)
 	local wx, wy = c.wx or c.x, c.wy or c.y
+	local under = c.under or 0
 
 	local function land(x, y, zHint, carried)
-		local z = W.floor(x, y, zHint or c.z1 + 4)
+		local z = W.floor(x, y, zHint or c.z1 + 4 - under)
 
-		if not z or z - foot[3] < NL.MIN_RISE or not stands(W, x, y, z) then return nil end
+		if not z or z - foot[3] < NL.MIN_RISE or under > 0 and z < c.z1 - NL.OVER or not stands(W, x, y, z) then return nil end
 
 		-- the way over: level with that floor, or over the end of the ladder that goes on above it
 		if carried or passes(W, c.sx, c.sy, z, x, y, z) or (c.z1 > z and passes(W, c.sx, c.sy, c.z1, x, y, c.z1)) then return {x, y, z} end
@@ -389,7 +394,7 @@ local function endsOf(W, c, dismounts)
 	-- a brush does not say which side is climbed: the one where a body goes up
 	if c.strict and not passes(W, c.sx, c.sy, foot[3], c.sx, c.sy, top[3]) then return nil, "no room to climb" end
 
-	return {kind = c.kind, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = c.sx, sy = c.sy, bottom = foot, top = top}
+	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, width = c.width, sx = c.sx, sy = c.sy, bottom = foot, top = top}
 end
 
 -- the ladder of a candidate, or nil and why. The side its model shows, when a body can use it. One that stands free faces away from its landing. In a corner: the wall the landing is behind (of two, the one whose landing is nearer the height of the upper end), else the nearest one
@@ -453,6 +458,32 @@ local function onLine(b, l, e)
 	return dx ^ 2 + dy ^ 2 <= NL.LINE ^ 2 and level(l, e)
 end
 
+-- A ladder is taken as it stands first; then, when that gives none, as one whose landing is lower than its end (c.under: looked for from there, so from under the ceiling of a duct); then, a brush only, as one that is
+-- too high over the floor to be climbed (c.drop)
+local TRIES = {{}}
+
+for _, drop in ipairs({false, true}) do
+	for under = drop and 0 or 20, 80, 20 do TRIES[#TRIES + 1] = {under = under, drop = drop or nil} end
+end
+
+local function firstOf(W, candidates, dismounts)
+	local why
+
+	for _, try in ipairs(TRIES) do
+		for _, c in ipairs(candidates) do
+			if not try.drop or c.strict then
+				c.under, c.drop = try.under, try.drop
+				local l, w = NL.Ends(W, c, dismounts)
+				why = why or w
+
+				if l then return l end
+			end
+		end
+	end
+
+	return nil, why
+end
+
 -- the ladders of the loaded map. opt.entities (candidates), opt.boxes, opt.dismounts ({x, y, z}) replace the map's (tests); opt.yield hands the frame back
 function NL.Find(W, opt)
 	opt = opt or {}
@@ -493,7 +524,7 @@ function NL.Find(W, opt)
 	end
 
 	for _, c in ipairs(entities) do
-		local l, why = NL.Ends(W, c, dismounts)
+		local l, why = firstOf(W, {c}, dismounts)
 
 		if l then list[#list + 1] = l else refuse(c.sx, c.sy, c.z0, why) end
 		if opt.yield then opt.yield() end
@@ -502,16 +533,7 @@ function NL.Find(W, opt)
 	local fromEntities = #list
 
 	for _, b in ipairs(boxes) do
-		local l, why
-
-		for _, c in ipairs(NL.FromBox(b)) do
-			local w
-			l, w = NL.Ends(W, c)
-			why = why or w
-
-			if l then break end
-		end
-
+		local l, why = firstOf(W, NL.FromBox(b))
 		local same = false
 
 		for i = 1, l and #list or 0 do
@@ -603,10 +625,10 @@ function NL.AreaAt(x, y, z)
 end
 
 -- not ladder:ConnectTo(area): the engine then chooses the slot itself, by the side the area is on
-function NL.Join(lad, low, high)
+function NL.Join(lad, low, high, drop)
 	if low then
 		lad:SetBottomArea(low)
-		low:ConnectTo(lad)
+		if not drop then low:ConnectTo(lad) end
 	end
 
 	if high then
@@ -629,9 +651,9 @@ local function put(l, low, high, st)
 
 	if not lad then return nil end
 
-	NL.Join(lad, low, high)
+	NL.Join(lad, low, high, l.drop)
 	-- the engine files a ladder under "up" or "down" of an area by the height of the area's CENTRE: on a long slope that can be the wrong list
-	if not (has(low:GetLaddersAtSide(0), lad) and has(high:GetLaddersAtSide(1), lad)) then st.oneWay = st.oneWay + 1 end
+	if not ((l.drop or has(low:GetLaddersAtSide(0), lad)) and has(high:GetLaddersAtSide(1), lad)) then st.oneWay = st.oneWay + 1 end
 
 	NavMeshNG.Bridge.LadderLanding(lad:GetID(), Vector(l.top[1], l.top[2], l.top[3]))
 	st.made = st.made + 1

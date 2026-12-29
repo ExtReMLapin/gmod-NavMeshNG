@@ -220,10 +220,12 @@ return ({
 				expect(#list).to.equal(0)
 				expect(st.refused).to.equal(1)
 
-				-- the brush begins 120 u over the ground
-				expect(#find(world({BUILDING}), {boxes = {{246, 274, 120, 250, 306, 200}}})).to.equal(0)
+				-- the brush begins 240 u over the ground: too high to fall from
+				expect(#find(world({{250, 0, 600, 600, 0, 400}}), {boxes = {{246, 274, 240, 250, 306, 400}}})).to.equal(0)
 				-- 60 u over it: a player reaches it with a jump
-				expect(#find(world({BUILDING}), {boxes = {{246, 274, 58, 250, 306, 200}}})).to.equal(1)
+				list = find(world({BUILDING}), {boxes = {{246, 274, 58, 250, 306, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].drop == true).to.beFalse()
 				expect(#find(world({{250, 0, 600, 600, 0, 16}}), {boxes = {{246, 274, 0, 250, 306, 16}}})).to.equal(0)
 			end
 		},
@@ -252,6 +254,57 @@ return ({
 				expect(list[1].bottom[3]).to.equal(0)
 				expect(list[1].top[3]).to.equal(200)
 				expect(list[1].top[1] < 250).to.beTrue()
+			end
+		},
+		{
+			name = "a ladder that ends under the ceiling of a duct, or goes on 96 u over the floor where one steps off: the landing is that floor, not the top of the ceiling (gm_k9: 7 of 11 ladders were missing)",
+			func = function()
+				-- the shaft of the hatch above, in a duct 49 u high: its floor at 200, its ceiling at 249
+				local wall, slab = {250, 0, 600, 600, 0, 600}, {{0, 0, 190, 600, 184, 200}, {190, 0, 250, 260, 184, 200}, {190, 320, 250, 600, 184, 200}}
+
+				for _, roof in ipairs({{0, 0, 250, 600, 249, 253}, {0, 0, 250, 600, 249, 400}, {0, 0, 250, 600, 330, 400}}) do
+					local W = world({wall, slab[1], slab[2], slab[3], roof})
+					local list = find(W, {boxes = {{246, 274, 0, 250, 306, math.min(roof[5], 296)}}})
+					expect(#list).to.equal(1)
+					expect(list[1].bottom[3]).to.equal(0)
+					expect(list[1].top[3]).to.equal(200)
+				end
+
+				-- 120 u over the floor is not the top of the ladder
+				expect(#find(world({wall, slab[1], slab[2], slab[3], {0, 0, 250, 600, 400, 420}}), {boxes = {{246, 274, 0, 250, 306, 320}}})).to.equal(0)
+			end
+		},
+		{
+			name = "a ladder that begins too high to be reached from the floor (gm_k9: 128 u, under a duct) is one way: down",
+			func = function()
+				local list = find(world({BUILDING}), {boxes = {{246, 274, 120, 250, 306, 200}}})
+				expect(#list).to.equal(1)
+				expect(list[1].drop).to.beTrue()
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
+
+				-- the generator's link, and the engine's ladder
+				local G = {cell = 13, col = {}, nxt = {}, ix = {0, 5}, iy = {0, 0}, zv = {0, 200}}
+				G.col[NG.Key(0, 0)], G.col[NG.Key(5, 0)] = 1, 2
+				local L = {}
+				expect((NG.LadderLinks(G, {id = {1, 2}, count = 2}, L, {{bottom = {0, 0, 0}, top = {65, 0, 200}, drop = true}}))).to.equal(1)
+				expect(L.ladder[2][1]).to.beTrue()
+				expect(L.ladder[1][2]).to.beNil()
+
+				local z = 11000
+				local low, high = navmesh.CreateNavArea(Vector(9000, 9000, z), Vector(9100, 9100, z)), navmesh.CreateNavArea(Vector(9110, 9000, z + 200), Vector(9210, 9100, z + 200))
+				local st = NL.Make({{kind = "brush", x = 9105, y = 9050, nx = -1, ny = 0, width = 32, bottom = {9080, 9050, z}, top = {9130, 9050, z + 200}, drop = true}})
+				undo[#undo + 1] = function()
+					for _, l in ipairs(st.ladders) do if l:IsValid() then l:Remove() end end
+
+					low:Remove()
+					high:Remove()
+				end
+				expect(st.made).to.equal(1)
+				expect(st.oneWay).to.equal(0)
+				expect(st.ladders[1]:GetBottomArea():GetID()).to.equal(low:GetID())
+				expect(#high:GetLaddersAtSide(1)).to.equal(1)
+				expect(#low:GetLadders()).to.equal(0)
 			end
 		},
 		{
