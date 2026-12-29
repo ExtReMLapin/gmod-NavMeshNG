@@ -38,7 +38,7 @@ local function packed(s)
 end
 
 -- brushes: {x0, y0, z0, x1, y1, z1, contents = , sky = its top is sky, planes = more planes {nx, ny, nz, d, bevel}, bare = no plane but those}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
--- void: what is over z = 512 is out of the map. entity = n: the last n brushes are those of the brush entity *1. props: static props {version, size, {model, x, y, z, scale}, ...}
+-- void: what is over z = 512 is out of the map. entity = n: the last n brushes are those of the brush entity *1. props: static props {version, size, {model, x, y, z, scale, solid = 6}, ...}
 local function bsp(brushes, opt)
 	opt = opt or {}
 	local planes, sides, list, leafBrushes, np = {}, {}, {}, {}, 0
@@ -110,7 +110,7 @@ local function bsp(brushes, opt)
 
 			for q = 3, #p do
 				names[#names + 1] = p[q][1] .. string.rep("\0", 128 - #p[q][1])
-				local head = f32(p[q][2]) .. f32(p[q][3]) .. f32(p[q][4]) .. string.rep("\0", 12) .. u16(q - 3) .. string.rep("\0", 4) .. "\6"
+				local head = f32(p[q][2]) .. f32(p[q][3]) .. f32(p[q][4]) .. string.rep("\0", 12) .. u16(q - 3) .. string.rep("\0", 4) .. string.char(p[q].solid or 6)
 				list[#list + 1] = head .. string.rep("\0", p[2] - #head - 4) .. f32(p[q][5])
 			end
 
@@ -138,8 +138,17 @@ local function rest(S, x, y, z) return S.Rest(x, y, z + MID, HALF, HZ) end
 local function move(S, ax, ay, az, bx, by, bz) return S.Move(ax, ay, az + MID + 1, bx, by, bz + MID + 1, HALF, HZ) end
 
 local restore = {}
+local stub
 
-local function stub(t, k, v)
+-- NS.Map on a map in memory, with no entity
+local function loaded(read, opt)
+	stub(NB, "WithMap", function(fn, o) return fn(read, o) end)
+	stub(ents, "GetAll", function() return {} end)
+
+	return NS.Map(opt or {entities = 2})
+end
+
+function stub(t, k, v)
 	restore[#restore + 1] = {t, k, t[k]}
 	t[k] = v
 end
@@ -351,9 +360,8 @@ return ({
 
 				local function load(version, size, scale)
 					local read = bsp({GROUND}, {props = {version, size, {drum, 0, 0, 0, scale}}})
-					stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
 
-					return NS.Map({entities = 0})
+					return loaded(read)
 				end
 
 				local S, why = load(11, 80, 3)
@@ -372,8 +380,7 @@ return ({
 			name = "a prop whose model is not on the server: the engine meets nothing there, only the place of the \"error\" model is asked, not 512 u around",
 			func = function()
 				local read = bsp({GROUND}, {props = {10, 72, {"models/navmeshng_no_such.mdl", 0, 0, 0, 0}}})
-				stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
-				local S = NS.Map({entities = 0})
+				local S = loaded(read)
 				expect(rest(S, 0, 0, 0.03125)).to.equal(NS.ASK)
 				expect(rest(S, 150, 0, 0.03125)).to.equal(NS.FREE)
 			end
@@ -384,9 +391,59 @@ return ({
 				local fern = "models/props_foliage/bramble001a.mdl"
 				if not file.Exists(fern, "GAME") then return end
 				local read = bsp({GROUND}, {props = {10, 72, {"models/props_junk/popcan01a.mdl", -400, 0, 0, 0}, {fern, 0, 0, 0, 0}}})
-				stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
-				local S = NS.Map({entities = 0})
+				local S = loaded(read)
 				expect(rest(S, 40, 0, 0.03125)).to.equal(NS.ASK) -- the can would reach 16 u
+			end
+		},
+		{
+			name = "with navmeshng_navgen_entities 0 the engine's traces have no filter and hit every entity: the map file does not know them, the engine is asked, and the console says nothing (the owner's own choice)",
+			func = function()
+				local said = 0
+				stub(_G, "print", function() said = said + 1 end)
+
+				for _, mode in ipairs({0, "none"}) do
+					local W = NG.World({provider = "map", entities = mode ~= "none" and mode or nil})
+					expect(W.provider).to.equal("trace")
+					expect(W.providerWhy:find("navmeshng_navgen_entities", 1, true) ~= nil).to.beTrue()
+				end
+
+				expect(said).to.equal(0)
+				expect((NS.Map({entities = 0}))).to.beNil()
+				expect(NG.World({provider = "map", entities = 1}).provider).to.equal("map")
+			end
+		},
+		{
+			name = "a static prop that is solid by its box is asked in all of that box, one that reaches 833 u from its place too (bridge_middle), and not further",
+			func = function()
+				local bridge = "models/props_wasteland/bridge_middle.mdl"
+				local e = ents.Create("prop_physics")
+				e:SetModel(bridge)
+				local a, b = e:GetModelBounds()
+				e:Remove()
+				expect(b.x > 800).to.beTrue()
+				local z = (a.z + b.z) / 2 - MID
+				local S = loaded(bsp({{-4096, -4096, -2016, 4096, 4096, -2000}}, {props = {10, 72, {bridge, 0, 0, 0, 0, solid = SOLID_BBOX}}}))
+				expect(rest(S, a.x + 5, a.y + 5, z)).to.equal(NS.ASK)
+				expect(rest(S, b.x - 5, b.y - 5, z)).to.equal(NS.ASK)
+				expect(rest(S, b.x + 60, 0, z)).to.equal(NS.FREE)
+				expect(rest(S, 0, b.y + 60, z)).to.equal(NS.FREE)
+			end
+		},
+		{
+			name = "the models that are read enter the table of the server, that is never full because of it: past NS.MODELS the box of the .mdl is taken, which needs no loading",
+			func = function()
+				local can, drum = "models/props_junk/popcan01a.mdl", "models/props_c17/oildrum001.mdl"
+				local read = bsp({GROUND}, {props = {10, 72, {can, -400, 0, 0, 0}, {drum, 0, 0, 0, 0}}})
+				expect(NS.MODELS <= 4096).to.beTrue() -- half of what the engine holds
+				expect(rest(loaded(read), 27, 27, 0.03125)).to.equal(NS.FREE) -- beside the round drum, over the corner of its box
+				stub(NS, "MODELS", 1)
+				local set, meta = {}, FindMetaTable("Entity")
+				local real = meta.SetModel
+				stub(meta, "SetModel", function(e, m) set[#set + 1] = m return real(e, m) end)
+				local S = loaded(read)
+				expect(#set).to.equal(1)
+				expect(rest(S, 26, 26, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 60, 0, 0.03125)).to.equal(NS.FREE)
 			end
 		},
 		{
@@ -450,6 +507,10 @@ return ({
 
 				expect(yields > 3).to.beTrue()
 				expect(most).to.equal(0)
+				-- until the end of the frame the engine still holds what was removed: it stops nobody
+				local met = 0
+				util.TraceHull({start = Vector(0, 0, 0), endpos = Vector(0, 0, 0), mins = Vector(-16, -16, -40), maxs = Vector(16, 16, 40), mask = MASK_PLAYERSOLID, ignoreworld = true, filter = function(e) if e:GetClass() == "prop_physics" and e:IsMarkedForDeletion() then met = met + 1 end return false end})
+				expect(met).to.equal(0)
 			end
 		},
 		{
@@ -570,17 +631,17 @@ return ({
 				local S = NS.Load(bsp({GROUND, WALL}))
 				local map = NS.Map
 				stub(NS, "Map", function() return S end)
-				expect(NG.World({}).provider).to.equal("map")
-				expect(NG.World({provider = "trace"}).provider).to.equal("trace")
+				expect(NG.World({entities = 2}).provider).to.equal("map")
+				expect(NG.World({provider = "trace", entities = 2}).provider).to.equal("trace")
 				value = 0
-				expect(NG.World({}).provider).to.equal("trace")
+				expect(NG.World({entities = 2}).provider).to.equal("trace")
 				expect(NG.World({}).counts).to.beNil()
-				expect(NG.World({}).providerWhy).to.beNil()
-				expect(NG.World({provider = "map"}).provider).to.equal("map")
+				expect(NG.World({entities = 2}).providerWhy).to.beNil()
+				expect(NG.World({provider = "map", entities = 2}).provider).to.equal("map")
 				expect(#said).to.equal(0)
 
 				NS.Map = function() return nil, "no such file" end
-				local W = NG.World({provider = "map"})
+				local W = NG.World({provider = "map", entities = 2})
 				expect(W.provider).to.equal("trace")
 				expect(W.providerWhy).to.equal("no such file")
 				expect(isfunction(W.fits)).to.beTrue()
@@ -589,8 +650,8 @@ return ({
 
 				NS.Map = map
 				stub(NB, "StaticProps", function() error("an odd lump") end)
-				expect(NG.World({provider = "map"}).provider).to.equal("trace")
-				expect(NG.World({provider = "map"}).providerWhy:find("an odd lump", 1, true) ~= nil).to.beTrue()
+				expect(NG.World({provider = "map", entities = 2}).provider).to.equal("trace")
+				expect(NG.World({provider = "map", entities = 2}).providerWhy:find("an odd lump", 1, true) ~= nil).to.beTrue()
 			end
 		},
 		{

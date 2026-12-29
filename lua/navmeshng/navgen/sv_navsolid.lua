@@ -14,6 +14,8 @@ NavMeshNG.NavSolid = NS
 
 NS.SIZE = 52 -- u: the side of a bucket
 NS.REACH = 31 -- u: a bucket lists what is within this of it: half a body and half its move
+NS.MODELS = 4096 -- the table of models of the server is not filled further than this (half of what the engine holds)
+NS.NO_FILTER = "with navmeshng_navgen_entities 0 the engine's traces stop on every entity, which the map file does not know"
 NS.TALL = 40 -- u: half the height of the tallest body that is answered
 NS.HAIR = 0.01 -- u: closer to a face than this, the engine's single precision decides
 NS.LINE_HAIR = 0.05 -- u: the same for a line: the engine finds the brushes of a line by the halves of the map it crosses
@@ -593,7 +595,7 @@ local function boxPiece(name)
 	local h = f:Read(152)
 	f:Close()
 
-	if not h or #h < 152 then return nil end
+	if not h or #h < 152 or string.sub(h, 1, 4) ~= "IDST" then return nil end
 
 	local F32 = NavMeshNG.Require("NavBsp").F32
 	local piece = {verts = {}, planes = {}}
@@ -655,7 +657,6 @@ end
 
 -- the pieces of the collision model of a static prop, or nil. Only a physics object tells them: that of `maker`, an entity that is never spawned
 local function convexPieces(maker, name)
-	maker:SetModel(name)
 	maker:PhysicsInit(SOLID_VPHYSICS)
 
 	local phys = maker:GetPhysicsObject()
@@ -693,25 +694,31 @@ local function place(piece, pos, ang, scale)
 	return zone
 end
 
--- the pieces of a model, each model read once: get(name) -> pieces, or {} (it cannot be read); a model that is not on this server stops nothing in the engine: the place of the "error" one is told. The entity that tells them is made and removed here, between two yields: a generation can be dropped at any of them (NP.Cancel)
+-- the pieces of a model, each model read once: get(name, box) -> pieces, or {} (it cannot be read); box = true: its box alone. A model that is not on this server stops nothing in the engine: the place of the "error"
+-- one is told. The entity that tells the pieces is made and removed here, between two yields: a generation can be dropped at any of them (NP.Cancel), and nobody can walk into it.
+-- SetModel puts the model in the table of the server (most static props are not in it), which goes to every client, never gets smaller and stops the game at 8192 models: past NS.MODELS no more are loaded, the box
+-- of the .mdl file is taken. It holds the pieces, so more is asked and the mesh is the same
 local function pieceReader()
-	local models = {}
+	local models, last = {}, 0 -- last: the highest place in that table seen here, that of the last model that entered it
 
-	return function(name)
-		if not models[name] then
-			local there = file.Exists(name, "GAME")
-			local maker = there and ents.Create("prop_physics") or NULL
+	return function(name, box)
+		local key = box and name .. "|" or name
+
+		if not models[key] then
+			local maker = not box and last < NS.MODELS and file.Exists(name, "GAME") and ents.Create("prop_physics") or NULL
 			local ok, pieces = false, nil
 
 			if IsValid(maker) then
+				maker:SetModel(name)
+				last = max(last, maker:GetInternalVariable("m_nModelIndex") or 0)
 				ok, pieces = pcall(convexPieces, maker, name)
 				maker:Remove()
 			end
 
-			models[name] = ok and pieces or {boxPiece(there and name or "models/error.mdl")}
+			models[key] = ok and pieces or {boxPiece(name) or boxPiece("models/error.mdl")}
 		end
 
-		return models[name]
+		return models[key]
 	end
 end
 
@@ -724,17 +731,18 @@ local function propZones(read, yield, zones, get)
 		if p.solid ~= 0 then
 			if p.version > 10 and not p.scale then return nil, "static props of version " .. p.version .. " are not understood" end
 
-			local pieces = p.solid == SOLID_VPHYSICS and get(p.model) or {}
+			local shaped = p.solid == SOLID_VPHYSICS
+			local pieces = get(p.model, not shaped)
 			local pos, ang = Vector(p.x, p.y, p.z), Angle(p.pitch, p.yaw, p.roll)
 
 			for _, piece in ipairs(pieces) do
 				zones[#zones + 1] = place(piece, pos, ang, 1)
-				if (p.scale or 1) ~= 1 then zones[#zones + 1] = place(piece, pos, ang, p.scale) end -- whichever the engine takes
+				-- whichever the engine takes: a scale, and a box that does not turn with the prop
+				if (p.scale or 1) ~= 1 then zones[#zones + 1] = place(piece, pos, ang, p.scale) end
+				if not shaped then zones[#zones + 1] = place(piece, pos, angle_zero, p.scale or 1) end
 			end
 
-			-- another kind of solid, or a model that cannot be read: all around it
-			local far = 512 * max(1, p.scale or 1)
-			if #pieces == 0 then zones[#zones + 1] = {p.x - far, p.y - far, p.z - far, p.x + far, p.y + far, p.z + far} end
+			if #pieces == 0 then return nil, "no box can be read for " .. p.model end
 		end
 
 		if yield then yield() end -- the first prop of a model reads it: some ms
@@ -795,18 +803,20 @@ function NS.Map(opt)
 	opt = opt or {}
 	local yield = opt.yield
 	local body, line = NavMeshNG.Require("NavGen").WallFilters(opt.entities)
+
+	if not body then return nil, NS.NO_FILTER end
+
 	local zones = {}
 	local get = pieceReader()
 
 	local ok, S, why = pcall(function()
 		return NavMeshNG.Require("NavBsp").WithMap(function(read)
-			if body then obstacleZones(read, body, line, yield, zones, get) end
-
+			obstacleZones(read, body, line, yield, zones, get)
 			local all, whyNot = propZones(read, yield, zones, get)
 
 			if not all then return nil, whyNot end
 
-			return NS.Load(read, {mask = body and MASK_NPCSOLID or MASK_NPCSOLID_BRUSHONLY, zones = all, yield = yield, memMB = opt.memMB})
+			return NS.Load(read, {mask = MASK_NPCSOLID, zones = all, yield = yield, memMB = opt.memMB})
 		end)
 	end)
 

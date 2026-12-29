@@ -3407,6 +3407,9 @@ function NG.World(opt)
 	if S then return NS.World(W, S, opt) end
 
 	W.providerWhy = tostring(why)
+
+	if why == NS.NO_FILTER then return W end -- a setting, not a fault
+
 	print("[NavMeshNG] the map file is not read for this generation, the engine's traces are used (same mesh, slower): " .. W.providerWhy)
 
 	return W
