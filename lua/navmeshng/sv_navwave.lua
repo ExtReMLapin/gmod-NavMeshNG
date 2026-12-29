@@ -341,18 +341,9 @@ function NW.Start(targets)
 	return true, n
 end
 
--- Is there still work on the fresh mesh? A new part that is computed after a generation (sv_navparts.lua) is added here.
+-- is there still work on the fresh mesh? (the list: NavAfter.Working)
 function NW.Working()
-	local hiding, blocked = NavMeshNG.Require("NavHiding"), NavMeshNG.Require("NavBlocked")
-
-	return NavMeshNG.NavPrep ~= nil and NavMeshNG.NavPrep.Busy()
-		or NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.Working() -- the save
-		or NavMeshNG.ReadyInfo() == nil
-		or NavMeshNG.ZonesServer ~= nil and NavMeshNG.ZonesServer.Busy()
-		or NavMeshNG.RoomsServer ~= nil and NavMeshNG.RoomsServer.Busy()
-		or hiding ~= nil and hiding.Busy()
-		or blocked ~= nil and blocked.Busy()
-		or false
+	return NavMeshNG.NavAfter.Working() ~= nil
 end
 
 -- the end of a generation (sv_navprep.lua): the wave is played once nothing works any more -> 1 when it will come, 0 with the switch at 0
