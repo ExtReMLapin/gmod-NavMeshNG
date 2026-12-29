@@ -9,7 +9,7 @@
 --
 -- A column every 16 u, a cell per floor of a column that has 40 u of air. The columns are read on demand: the start is the points of the navmesh that are under a roof; from a cell the scan goes on
 -- through every free body line, as long as there is a roof, and RIM columns under the open sky. A piece of sky that could be taken for a hole in a roof is then followed until it is known whole or is larger
--- than the largest roofed piece it touches (S.Holes): cut short, the strip around a house reads as a skylight.
+-- than the largest roofed piece it touches (holes, below): cut short, the strip around a house reads as a skylight.
 --
 -- Traps of the engine: terrain stops a line from above only (every wall is asked both ways, and a cell whose ceiling line went through the floor above is the hollow under terrain: left out); a line that starts in
 -- a solid tells where it ends for a brush (FractionLeftSolid) and not for a prop or terrain; the outside of the map is hit like a floor (util.IsInWorld).
@@ -178,10 +178,6 @@ end
 -- Pure: the raw scan -> what counts
 -- raw = {n, x0, y0 (column 0, 0), f, c, pos (ix * 65536 + iy), flag (1 sky, 2 terrain floor, 4 kept, 8 all its neighbours were read, 64 a navmesh area is there), m, link (S.Pack),
 --        reach = the cells reached on foot when they are known (tests), doors = {records of S.Leaf + id}, byId, panes = {{x0, y0, z0, x1, y1, z1, kind, id}}, ladders = {{foot, head}}}
-
-local function columnKey(raw, x, y)
-	return floor((x - raw.x0) / G + 0.5) * 65536 + floor((y - raw.y0) / G + 0.5)
-end
 
 -- [column] = {things whose box (x0, y0)-(x1, y1) comes within a column of it}
 local function overColumns(raw, list, box)
@@ -694,8 +690,6 @@ local function holes(raw, yield)
 	return list
 end
 
-S.Holes = holes
-
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The entities
 
@@ -1055,17 +1049,10 @@ end
 function S.Run(yield, progress)
 	yield, progress = yield or function() end, progress or function() end
 
-	local started, idle = SysTime(), 0
-	local info = {traces = 0, hulls = 0, columns = 0, rounds = 0, followed = 0, cut = 0, kept = 0, cells = 0}
-
-	local function rest()
-		local t = SysTime()
-		yield()
-		idle = idle + SysTime() - t
-	end
+	local info = {traces = 0, columns = 0, followed = 0, cut = 0, kept = 0, cells = 0}
 
 	local areas
-	areas, info.empty = S.Lived(S.Areas(), S.Entities(), rest)
+	areas, info.empty = S.Lived(S.Areas(), S.Entities(), yield)
 	local lo, hi = S.Bounds()
 	local bx, by = floor(lo.x / G) - 2, floor(lo.y / G) - 2
 	local nx, ny = min(65535, floor(hi.x / G) + 3 - bx), min(65535, floor(hi.y / G) + 3 - by)
@@ -1075,8 +1062,7 @@ function S.Run(yield, progress)
 	local blocks = readEntities(raw)
 	raw.ladders = S.Ladders(S.Entities(), areas)
 	hang(raw)
-	local ways = S.Ways(rest)
-	info.ways = #ways
+	local ways = S.Ways(yield)
 
 	-- one Vector per role and one answer: a line makes no garbage
 	local from, to, mins, maxs, p = Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0), Vector(0, 0, 0)
@@ -1215,7 +1201,7 @@ function S.Run(yield, progress)
 
 		for i = first, terrain and raw.n or 0 do flag[i] = flag[i] + NEAR_DISP end
 
-		rest()
+		yield()
 
 		return first * 256 + raw.n - first + 1
 	end
@@ -1256,13 +1242,11 @@ function S.Run(yield, progress)
 			maxs:SetUnpacked(0, 0, top - bottom)
 			from:SetUnpacked(ax, ay, bottom)
 			to:SetUnpacked(ex, ey, bottom)
-			info.hulls = info.hulls + 1
 			sweep(hull)
 
 			if not tr.Hit and not tr.StartSolid then
 				from:SetUnpacked(ex, ey, bottom)
 				to:SetUnpacked(ax, ay, bottom)
-				info.hulls = info.hulls + 1
 				sweep(hull)
 
 				if not tr.Hit and not tr.StartSolid then
@@ -1395,7 +1379,7 @@ function S.Run(yield, progress)
 			end
 		end
 
-		rest()
+		yield()
 	end
 
 	local function nearMesh(i)
@@ -1423,7 +1407,7 @@ function S.Run(yield, progress)
 
 		neighbours(i, visit)
 		flag[i] = flag[i] + DONE
-		rest()
+		yield()
 	end
 
 	local function drain(list)
@@ -1516,7 +1500,7 @@ function S.Run(yield, progress)
 			end
 
 			drain(roofs)
-			rest()
+			yield()
 			ix = ix < ix1 and min(ix + 3, ix1) or ix1 + 1
 		end
 
@@ -1542,7 +1526,7 @@ function S.Run(yield, progress)
 				end
 			end
 
-			rest()
+			yield()
 		end
 	end
 
@@ -1568,7 +1552,7 @@ function S.Run(yield, progress)
 				end
 
 				flag[i] = flag[i] + CLOSED
-				rest()
+				yield()
 			end
 		end
 	end
@@ -1577,11 +1561,10 @@ function S.Run(yield, progress)
 
 	-- 4. the pieces of sky cut short are followed until none can pass for a hole
 	for round = 1, ROUNDS do
-		info.rounds = round
 		closeEdges()
 		markMesh()
-		classify(raw, rest)
-		local list = holes(raw, rest)
+		classify(raw, yield)
+		local list = holes(raw, yield)
 		info.cut = #list
 
 		if #list == 0 or round == ROUNDS or raw.n >= S.MAX_CELLS then break end
@@ -1605,15 +1588,10 @@ function S.Run(yield, progress)
 		progress(info.kept, max(info.kept, expected))
 	end
 
-	info.cells, info.links = raw.n, raw.m
+	info.cells = raw.n
 	info.full = raw.n >= S.MAX_CELLS or raw.m >= LINK - 1024 -- the rest of the map was not read
 	f, c, pos, flag, link, rows = nil, nil, nil, nil, nil, nil -- World lets go of these tables one by one
-	local W = S.World(raw, rest)
-	info.n, info.m = W.n, W.m
-	info.total = SysTime() - started
-	info.seconds = info.total - idle
-
-	return W, info
+	return S.World(raw, yield), info
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
