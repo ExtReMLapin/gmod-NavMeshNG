@@ -3,6 +3,7 @@
 --   NA.Begin(job)                     the generation is over, its job hands its bar over      NA.Job() -> that job, nil when nothing follows
 --   NA.Step() -> phase, share | nil   what works now (a new part computed after a generation is added here and in NavWave.Working)
 --   NA.Progress(phase, done, total) -> taken    the passes feed the bar; false: there is none, the pass shows its own
+--   NA.Bar(j, phase, done, total, finished, ok)   the bar of a job of one phase (the in/out map, the rooms): that one, else its own, kept in j.bar
 --   NA.Tick(), NA.Stop()              one look (every 0.25 s); the bar is given up without a word (another generation starts)
 
 NavMeshNG = NavMeshNG or {}
@@ -72,6 +73,25 @@ function NA.Progress(phase, done, total)
 	NavMeshNG.NavPrep.SendProgress(job)
 
 	return true
+end
+
+-- a failure (ok == false) always has a line of its own
+function NA.Bar(j, phase, done, total, finished, ok)
+	local NP = NavMeshNG.NavPrep
+
+	if not (NP and NP.SendProgress) or ok ~= false and NA.Progress(phase, done, total) then return end
+
+	if not j.bar then
+		j.bar = {progress = NavMeshNG.NavProgress.New({[phase] = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}
+	end
+
+	if finished then
+		j.bar.progress:Finish(ok)
+		NP.SendProgress(j.bar, true)
+	else
+		j.bar.progress:Update(phase, done, total, SysTime())
+		NP.SendProgress(j.bar)
+	end
 end
 
 hook.Add("NavMeshNG_GenerationStarted", NA.TIMER, function() NA.Stop() end)

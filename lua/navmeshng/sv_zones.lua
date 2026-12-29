@@ -208,21 +208,7 @@ local job
 
 -- the bar at the top of the screen, the generator's
 function S.Progress(j, done, total, finished)
-	local NP = NavMeshNG.NavPrep
-
-	if not (NP and NP.SendProgress) or NavMeshNG.NavAfter and NavMeshNG.NavAfter.Progress("zones", done, total) then return end
-
-	if not j.bar then
-		j.bar = {progress = NavMeshNG.NavProgress.New({zones = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}
-	end
-
-	if finished then
-		j.bar.progress:Finish(true)
-		NP.SendProgress(j.bar, true)
-	else
-		j.bar.progress:Update("zones", done, total, SysTime())
-		NP.SendProgress(j.bar)
-	end
+	NavMeshNG.NavAfter.Bar(j, "zones", done, total, finished, true)
 end
 
 local function publish(bytes, map, source)

@@ -386,21 +386,7 @@ end
 
 -- the bar at the top of the screen, the generator's
 function S.Progress(j, done, total, finished, ok)
-	local NP = NavMeshNG.NavPrep
-
-	if not (NP and NP.SendProgress) or ok ~= false and NavMeshNG.NavAfter and NavMeshNG.NavAfter.Progress("rooms", done, total) then return end
-
-	if not j.bar then
-		j.bar = {progress = NavMeshNG.NavProgress.New({rooms = 1}), sendAt = 0, everyone = NavMeshNG.NavBoot ~= nil and NavMeshNG.NavBoot.ProgressForAll()}
-	end
-
-	if finished then
-		j.bar.progress:Finish(ok)
-		NP.SendProgress(j.bar, true)
-	else
-		j.bar.progress:Update("rooms", done, total, SysTime())
-		NP.SendProgress(j.bar)
-	end
+	NavMeshNG.NavAfter.Bar(j, "rooms", done, total, finished, ok)
 end
 
 local function pathOf(level)

@@ -79,6 +79,14 @@ return ({
 				NavMeshNG.ZonesServer.Progress(z, 1, 1, true)
 				expect(z.bar).to.exist()
 				expect(sent[#sent].state).to.equal(1)
+
+				-- a failure has its own line, with the bar of the generation up too
+				NA.Begin(job())
+				local n = #sent
+				NavMeshNG.RoomsServer.Progress(r, 0, 100, true, false)
+				expect(r.bar).to.exist()
+				expect(#sent).to.equal(n + 1)
+				expect(sent[#sent].state ~= 1).to.beTrue()
 			end
 		},
 		{
