@@ -898,11 +898,12 @@ end
 -- within the plane tolerances (the first step of each axis within a step). Same result fields.
 -- NM-11: curCr is the kind (crouch cell or standing cell, G.cr) of the cell the rectangle grows from: only cells of that kind join it (the same rule as `pick` of sv_navgen.lua)
 local curCr = false
+local kinds -- of the cover being made (NG.Kinds)
 
 local function pickFree(G, id, ix, iy, expected, tol, tolUp)
 	local c = G.col[key(ix, iy)]
 	local zv, nxt = G.zv, G.nxt
-	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
+	local cr = kinds
 
 	while c do
 		local d = zv[c] - expected
@@ -983,6 +984,7 @@ function NG.RectScore(w, h)
 end
 
 function NG.AnchoredRectangles(G, opt)
+	kinds = NG.Kinds(G)
 	local tol = (opt and opt.planeTol) or D.planeTol
 	local step = (opt and opt.step) or D.step
 	local cap = (opt and opt.maxCells) or D.maxCells
@@ -1001,7 +1003,7 @@ function NG.AnchoredRectangles(G, opt)
 		if id[c0] == nil then
 			local best, bo, bw, br, bsa, bsb = -1, nil, 1, 0, 0, 0
 
-			curCr = G.cr and G.cr[c0] or false
+			curCr = kinds and kinds[c0] or false
 
 			for o = 1, 4 do
 				local O = ORIENT[o]

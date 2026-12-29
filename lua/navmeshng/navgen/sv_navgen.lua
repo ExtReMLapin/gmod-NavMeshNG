@@ -1047,11 +1047,57 @@ end
 -- NM-11: while a rectangle grows from a cell, only cells of its own kind join: a crouch cell (G.cr) with crouch cells, a standing one with standing ones (the engine's own rule, every node
 -- of an area has the same crouch state, nav_generate.cpp TestArea 3034). curCr is the kind of the cell the growth started from; G.crouchCells is 0 on every mesh without a low ceiling.
 local curCr = false
+local kinds -- of the cover being made (NG.Kinds)
+
+-- the kind of each cell, or nil when there is one kind only: standing (nil), crouched (G.cr), in a damage zone (G.hurt)
+function NG.Kinds(G)
+	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
+
+	if not G.hurt then return cr end
+
+	local list = {}
+
+	for c = 1, G.count do
+		local k = cr and cr[c]
+		list[c] = G.hurt[c] and "hurt " .. tostring(k or "") or k or nil
+	end
+
+	return list
+end
+
+-- the cells whose body touches one of the brushes (NavHurt.Solids) are of a kind of their own, that no pass merges with another. Returns how many
+function NG.MarkHurt(G, solids)
+	local touches, cell, n = NavMeshNG.NavHurt.Touches, G.cell, 0
+	G.noMerge = G.noMerge or {}
+
+	for _, s in ipairs(solids) do
+		for ix = floor((s.x0 - 26) / cell), math.ceil((s.x1 + 26) / cell) do
+			for iy = floor((s.y0 - 26) / cell), math.ceil((s.y1 + 26) / cell) do
+				local c = G.col[key(ix, iy)]
+
+				while c do
+					if not (G.hurt and G.hurt[c]) then
+						local x, y = NG.CellXY(G, c)
+
+						if touches(s, x, y, G.zv[c]) then
+							G.hurt = G.hurt or {}
+							G.hurt[c], G.noMerge[c], n = true, true, n + 1
+						end
+					end
+
+					c = G.nxt[c]
+				end
+			end
+		end
+	end
+
+	return n
+end
 
 local function pick(G, id, ix, iy, expected, tol, tolUp)
 	local c = G.col[key(ix, iy)]
 	local zv, nxt = G.zv, G.nxt
-	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
+	local cr = kinds
 
 	while c do
 		local d = zv[c] - expected
@@ -1167,6 +1213,7 @@ function NG.CrouchRects(G, R)
 end
 
 function NG.GreedyRectangles(G, opt)
+	kinds = NG.Kinds(G)
 	local tol = (opt and opt.planeTol) or D.planeTol
 	local step = (opt and opt.step) or D.step
 	local cap = (opt and opt.maxCells) or D.maxCells
@@ -1187,7 +1234,7 @@ function NG.GreedyRectangles(G, opt)
 		if id[c0] == nil then
 			local ix0, iy0, z0 = G.ix[c0], G.iy[c0], G.zv[c0]
 
-			curCr = G.cr and G.cr[c0] or false
+			curCr = kinds and kinds[c0] or false
 
 			local ex, ey, area, gx, gy = grow(G, id, c0, true, tol, step, cap, tolUp)
 			local ex2, ey2, area2, gx2, gy2 = grow(G, id, c0, false, tol, step, cap, tolUp)

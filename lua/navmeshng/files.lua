@@ -62,6 +62,7 @@ NavMeshNG.LISTS = {
 		"NavWalkway", -- the floor of the moving pieces one walks on (folding stairs, a drawbridge, a hatch), navmeshng_navgen_walkways
 		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
 		"navmeshng/sv_navwater.lua", -- the water that moves: no path into the areas it covers, only out of them
+		"navmeshng/sv_navhurt.lua", -- the damage zones: areas of their own, marked "avoid" while they are on
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",
 		"navmeshng/sv_navsnap.lua", -- NAVSNAP1: the identity of the map (its hash) and the boot check of the mesh

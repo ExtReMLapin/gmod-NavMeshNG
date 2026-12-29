@@ -23,6 +23,7 @@ A better way to solve this problem would be a native multithreaded generator but
 | **Stairs and moving walkways** | stairs are marked; folding stairs, drawbridges and hatches have their floor in the mesh |
 | **Real walls** | glass, breakables and props fixed by the map block the way; a door never does, even locked |
 | **Water that rises** | while moving water covers a floor, no path leads into it, and a bot caught there finds the way out |
+| **Damage zones** | toxic water, a live cable: they have their own areas, marked "avoid" while they are on |
 | **No useless areas** | the 3D skybox, deep water and the invisible floors under the map are left out |
 | **Indoors or outdoors** | one fast call for other addons, on the server and on the client |
 | **Buildings and rooms** | rooms, floors, doors, windows and stairs of each building |
@@ -70,10 +71,11 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navgen_walkways` | 1 | folding stairs, drawbridges, hatches |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map; 1 = not the glass a shot breaks |
 | `navmeshng_navwater` | 1 | paths follow the water that moves |
+| `navmeshng_navhurt` | 1 | damage zones cut out and marked "avoid" |
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
 | `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
 
-61 in all; the others are fine tuning, with their help text in the game.
+62 in all; the others are fine tuning, with their help text in the game.
 
 ## Commands
 

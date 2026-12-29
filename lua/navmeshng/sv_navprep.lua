@@ -328,6 +328,7 @@ function NP.PlanMesh(W, spec, opt)
 
 	if tick then tick(0, 1, "rectangles") end
 	gopt.yield = phased("rectangles")
+	if spec.hurt then NG.MarkHurt(G, spec.hurt) end -- the damage zones: areas of their own (sv_navhurt.lua)
 	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
 
@@ -735,7 +736,7 @@ function NP.TakeCarry(opts)
 	if not (opts.carry == nil and NavMeshNG.Cvar("navmeshng_navgen_carry") == 1 or opts.carry == true) then return nil end
 
 	local ours = NP.MeshOrigin() == "generator"
-	local snap = NavMeshNG.NavWater.Whole(NC.Take, navmesh.GetAllNavAreas(), ours) -- without the AVOID of the moving water: not a person's
+	local snap = NavMeshNG.NavHurt.Whole(NC.Take, navmesh.GetAllNavAreas(), ours) -- without the AVOID of the moving water and of the damage zones: not a person's
 
 	if ours then snap.ladders = {} end
 
@@ -765,6 +766,7 @@ function NP.Generate(opts)
 	local attrs = opts.attributes
 	if attrs == nil then attrs = NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 end
 	local spec = opts.spec or NP.CollectSpec(opts)
+	if spec.hurt == nil and not opts.world then spec.hurt = NavMeshNG.NavHurt.Solids() end
 	if spec.doors == nil and not opts.world then spec.doors = NP.DoorBoxes() end -- NM-16: seed=mesh gives its own spec
 	if spec.exclude == nil and spec.skyboxWhy == nil and not opts.world then spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, NP.SpawnPoints()) end -- NAVSKY1: seed=mesh gives its own spec: the centres of a loaded mesh that holds the toy are not seeds either
 	local ladderStats
@@ -1596,6 +1598,7 @@ function NP.CacheSig(opt)
 		opts = opt.opts or ("e" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_entities")) .. "b" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds")) .. "r" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_edge_reach")) .. "n" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_nudge"))
 			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "y" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_walkways")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))
 			.. (NavMeshNG.Cvar("navmeshng_navwater") == 1 and "" or "m") -- "m": the water that moves counted as the water of the map
+			.. (NavMeshNG.Cvar("navmeshng_navhurt") == 1 and "" or "h") -- "h": no area of its own for a damage zone
 			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
@@ -1695,7 +1698,7 @@ end
 
 -- the mesh in memory as the map's cache. extra.jumpEdges = the climb links by engine area id ({[idA] = {[idB] = true}}, NG.ToNavMesh stats.jumpList), kept by index so that a read mesh gets them back
 function NP.SaveCache(sig, extra)
-	local snap = NavMeshNG.NavWater.Whole(NP.Snapshot)
+	local snap = NavMeshNG.NavHurt.Whole(NP.Snapshot)
 
 	if #snap.areas == 0 then
 		return nil, "no walking areas in memory"
