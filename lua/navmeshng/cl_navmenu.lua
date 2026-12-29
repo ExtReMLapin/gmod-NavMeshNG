@@ -138,18 +138,20 @@ end
 local PLATE, INK, LINK = Color(45, 48, 52), Color(50, 50, 50), Color(255, 215, 60)
 local ROW, WIDE, HIGH = 24, 40, 20 -- a row of the legend, and the small drawing at its head
 
--- the legend of the navmesh, a row for each thing one can see. The small drawings are made of the lines of the map (Sel.Hatch) on an area of 80 x 40 u; the symbols are in two columns
-function M.Legend(panel)
+-- the rows of the legend for what there is on the map (V.Seen), and its height. The small drawings are made of the lines of the map (Sel.Hatch) on an area of 80 x 40 u; the symbols are in two columns
+local function legendRows(seen)
 	local Sel = NavMeshNG.NavShowSel
-	local rows, symbols = {{text = "a floor like any other", marks = 0}}, {}
+	local rows, symbols = {}, {}
 
-	for k, m in ipairs(Sel.MARKS) do table.insert(m.strokes and symbols or rows, {text = m.text, marks = 2 ^ (k - 1)}) end
+	if seen.plain then rows[1] = {text = "a floor like any other", marks = 0} end
 
-	table.Add(rows, {
-		{text = "a ladder", color = Sel.WHITE, lines = {{30, 4, 0, 30, 36}, {50, 4, 0, 50, 36}, {30, 12, 0, 50, 12}, {30, 20, 0, 50, 20}, {30, 28, 0, 50, 28}}},
-		{text = "a link between two areas", color = LINK, lines = {{14, 20, 0, 66, 20}}},
-		{text = "a link one can take one way only", color = LINK, lines = {{14, 20, 0, 66, 20}, {54, 28, 0, 66, 20}, {54, 12, 0, 66, 20}}}
-	})
+	for k, m in ipairs(Sel.MARKS) do
+		if bit.band(seen.marks, 2 ^ (k - 1)) ~= 0 then table.insert(m.strokes and symbols or rows, {text = m.text, marks = 2 ^ (k - 1)}) end
+	end
+
+	if seen.ladder then rows[#rows + 1] = {text = "a ladder", color = Sel.WHITE, lines = {{30, 4, 0, 30, 36}, {50, 4, 0, 50, 36}, {30, 12, 0, 50, 12}, {30, 20, 0, 50, 20}, {30, 28, 0, 50, 28}}} end
+	if seen.link then rows[#rows + 1] = {text = "a link between two areas", color = LINK, lines = {{14, 20, 0, 66, 20}}} end
+	if seen.one then rows[#rows + 1] = {text = "a link one can take one way only", color = LINK, lines = {{14, 20, 0, 66, 20}, {54, 28, 0, 66, 20}, {54, 12, 0, 66, 20}}} end
 
 	local first = #rows
 	table.Add(rows, symbols)
@@ -165,10 +167,31 @@ function M.Legend(panel)
 		end
 	end
 
+	return rows, (first + math.ceil(#symbols / 2)) * ROW
+end
+
+-- the legend of the navmesh: a row for each thing one can see on THIS map, once its mesh is finished and drawn; before, a line that says so (owner, 2026-12-29)
+function M.Legend(panel)
 	local legend = vgui.Create("DPanel", panel)
-	legend:SetTall((first + math.ceil(#symbols / 2)) * ROW)
+	local rows, key, words = {}, nil, nil
+	legend:SetTall(ROW)
+
+	function legend:Think()
+		local seen = NavMeshNG.NavPanel.Status() ~= "busy" and NavMeshNG.NavShowView.Seen()
+		words = not seen and (seen == false and "The colours come when the generation is finished." or "Draw the navmesh to see its colours here.") or nil
+		local now = words or string.format("%d %s %s %s %s", seen.marks, tostring(seen.plain), tostring(seen.ladder), tostring(seen.link), tostring(seen.one))
+
+		if now ~= key then
+			local tall = ROW
+			key, rows = now, {}
+			if seen then rows, tall = legendRows(seen) end
+			self:SetTall(tall)
+		end
+	end
 
 	function legend:Paint(w)
+		if words then draw.SimpleText(words, "DermaDefault", 0, ROW / 2, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
+
 		for _, r in ipairs(rows) do
 			local x, y = math.floor(r.x * w), r.y
 			surface.SetDrawColor(PLATE)

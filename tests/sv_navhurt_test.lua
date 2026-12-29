@@ -88,13 +88,14 @@ return ({
 	end,
 	cases = {
 		{
-			name = "Touches: the body, 26 u wide and 72 u high on its floor, meets the brush or not: beside it, over it, under it, at a slanted side",
+			name = "Touches: the body of a player, 32 u wide and 1 u around (a trigger is felt before it is touched), 72 u high on its floor, meets the brush or not: beside it, over it, under it, at a slanted side",
 			func = function()
 				local b = box(0, 0, 50, 18, 18, 68) -- the cable of d1_canals_05: 18 u, at the height of the chest
 				expect(NH.Touches(b, 9, 9, 0)).to.beTrue()
-				expect(NH.Touches(b, -12, 9, 0)).to.beTrue()
-				expect(NH.Touches(b, -14, 9, 0)).to.beFalse()
-				expect(NH.Touches(b, 9, 32, 0)).to.beFalse()
+				expect(NH.Touches(b, -16, 9, 0)).to.beTrue()
+				expect(NH.Touches(b, -18, 9, 0)).to.beFalse()
+				expect(NH.Touches(b, 9, 34, 0)).to.beTrue()
+				expect(NH.Touches(b, 9, 36, 0)).to.beFalse()
 				expect(NH.Touches(b, 9, 9, 70)).to.beFalse()
 				expect(NH.Touches(b, 9, 9, -30)).to.beFalse()
 
@@ -272,6 +273,19 @@ return ({
 				expect(list[3].solids[1].x0).to.equal(100)
 				NH.State.Zones()
 				expect(asked).to.equal(1) -- the map file is read once
+
+				-- a cable that swings a little is the same zone; one that has moved is another
+				local pos, turn = Vector(0, 0, 0), Angle(2, 3, 0)
+				local cable = trigger({i = 9})
+				cable.GetPos, cable.GetAngles = function() return pos end, function() return turn end
+				stub(NH.State, "Triggers", function() return {cable} end)
+				local key = NH.State.Zones()[1].key
+				pos, turn = Vector(1, 2, 0), Angle(5.5, -4, 1)
+				expect(NH.State.Zones()[1].key).to.equal(key)
+				pos = Vector(40, 0, 0)
+				expect(NH.State.Zones()[1].key == key).to.beFalse()
+				expect(table.Count(NH.S.placed)).to.equal(1) -- the places it has left are forgotten
+				stub(NH.State, "Triggers", function() return {trigger({i = 1})} end)
 
 				-- a map file that cannot be read: the box of the trigger
 				stub(NH, "S", NH.New())

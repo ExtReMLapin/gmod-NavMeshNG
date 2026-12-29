@@ -274,6 +274,23 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a flat area that passes a little under a rounded top (a container, d1_canals_12) is not NO_JUMP: the height is measured from the floor, not from inside the thing",
+			func = function()
+				local a = {x0 = 0, y0 = 0, x1 = 100, y1 = 100, zNW = 0, zNE = 0, zSE = 0, zSW = 0}
+
+				local function rounded(ceiling)
+					local W = world(function() return 6 end, nil, ceiling and function() return ceiling end)
+					local real = W.headroom
+					W.headroom = function(x, y, z, up) return z < 6 and 0 or real(x, y, z, up) end -- the engine: starts in a solid
+
+					return W
+				end
+
+				expect(bit.band(NG.AreaAttributes(rounded(), a, {}), NG.ATTR.NO_JUMP)).to.equal(0)
+				expect(bit.band(NG.AreaAttributes(rounded(86), a, {}), NG.ATTR.NO_JUMP)).to.equal(NG.ATTR.NO_JUMP)
+			end
+		},
+		{
 			name = "AreaAttributes: a ceiling 80 u above the floor is NO_JUMP, one at 120 u is not; a.precise gives PRECISE",
 			func = function()
 				local a = {x0 = 0, y0 = 0, x1 = 52, y1 = 52, zNW = 0, zNE = 0, zSE = 0, zSW = 0}

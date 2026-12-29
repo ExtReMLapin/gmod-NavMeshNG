@@ -434,6 +434,32 @@ end
 
 V.RefreshHook = refreshHook
 
+-- What there is to explain in the mesh that is drawn, for the legend (cl_navmenu.lua): {marks = the marks of all its areas together, plain = an area has none, ladder, link, one = a link one way only}, or nil when there is no
+-- whole mesh. Looked at again once a second at most, while somebody asks: the mesh changes
+local seen, seenAt = nil, -1
+
+function V.Seen()
+	if not V.whole then seen = nil return nil end
+	if seen and RealTime() - seenAt < 1 then return seen end
+
+	local S, L = V.S, V.L
+	seen, seenAt = {marks = 0, plain = false, ladder = #V.D > 0, link = false, one = false}, RealTime()
+
+	for i = 1, S.n do
+		local m = S.marks[i]
+		if m == 0 then seen.plain = true else seen.marks = bit.bor(seen.marks, m) end
+	end
+
+	for k = 1, L.n do
+		if L.i[k] ~= L.j[k] then
+			if L.one[k] then seen.one = true else seen.link = true end
+			if seen.one and seen.link then break end
+		end
+	end
+
+	return seen
+end
+
 -- Is the mesh still arriving? The server ignores a request during a send, so a drawing turned off and on again meanwhile keeps what it has and waits for the rest.
 local heard = -1
 

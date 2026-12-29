@@ -171,9 +171,10 @@ local function isNoJump(W, a)
 	local pts = {{cx, cy}, {(a.x0 + cx) / 2, cy}, {(a.x1 + cx) / 2, cy}}
 
 	for _, p in ipairs(pts) do
-		if W.headroom(p[1], p[2], surface(a, p[1], p[2]) + 1, 200) >= NG.NOJUMP_HEADROOM then
-			return false
-		end
+		local z = surface(a, p[1], p[2])
+		z = W.floor(p[1], p[2], z) or z -- an area is flat, its floor is not always: measured from under the floor there is no room at all
+
+		if W.headroom(p[1], p[2], z + 1, 200) >= NG.NOJUMP_HEADROOM then return false end
 	end
 
 	return true

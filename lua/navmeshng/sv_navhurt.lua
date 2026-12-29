@@ -19,7 +19,7 @@ NavMeshNG.NavHurt = NH
 
 local ID = "navmeshng_navhurt"
 local AVOID = NAV_MESH_AVOID
-local HALF, TALL = 13, 72 -- the body the mesh is made for
+local HALF, TALL = 17, 72 -- the body of a player, and 1 u: a trigger is felt that much before it is touched (measured on d1_canals_05, 225 places: with the 13 u of the mesh, 11 of the 54 that hurt were missed)
 local PLAYERS, NPCS, ALL = 1, 2, 64 -- spawnflags: who feels it
 NH.SMALL = 40 -- u: an area this narrow is marked when its middle is in the zone; a larger one when most of it is
 
@@ -46,7 +46,7 @@ local function dangerous(e)
 		and (e:HasSpawnFlags(PLAYERS) or e:HasSpawnFlags(NPCS) or e:HasSpawnFlags(ALL))
 end
 
--- the zones of the map now: {key, on, solids}; key changes when it moves (8 u: a cable swings)
+-- the zones of the map now: {key, on, solids}; key changes when it moves (8 u, 30 degrees: a cable swings all the time)
 function State.Zones()
 	local S, list, models = NH.S, {}, {}
 
@@ -55,7 +55,7 @@ function State.Zones()
 			local model = tonumber((string.match(e:GetModel() or "", "^%*(%d+)$")))
 			local pos, ang = e:GetPos(), e:GetAngles()
 			list[#list + 1] = {ent = e, model = model, pos = pos, ang = ang, on = e:GetInternalVariable("m_bDisabled") ~= true,
-				key = string.format("%d %d %d %d %s", e:EntIndex(), math.Round(pos.x / 8), math.Round(pos.y / 8), math.Round(pos.z / 8), tostring(ang))}
+				key = string.format("%d %d %d %d %s", e:EntIndex(), math.Round(pos.x / 8), math.Round(pos.y / 8), math.Round(pos.z / 8), string.format("%d %d %d", math.Round(ang.p / 30), math.Round(ang.y / 30), math.Round(ang.r / 30)))}
 			if model and not (S.brushes and S.brushes[model]) then models[model] = true end
 		end
 	end
@@ -66,10 +66,11 @@ function State.Zones()
 		for m in pairs(models) do S.brushes[m] = read[m] or {} end -- none: its box, and the file is not read again
 	end
 
-	S.placed = S.placed or {}
+	local was = S.placed or {}
+	S.placed = {}
 
 	for _, z in ipairs(list) do
-		local solids = S.placed[z.key]
+		local solids = was[z.key]
 
 		if not solids then
 			local brushes = z.model and S.brushes[z.model] or {}
@@ -81,10 +82,9 @@ function State.Zones()
 				solids = {{x0 = lo.x, y0 = lo.y, z0 = lo.z, x1 = hi.x, y1 = hi.y, z1 = hi.z}}
 			end
 
-			S.placed[z.key] = solids
 		end
 
-		z.solids = solids
+		S.placed[z.key], z.solids = solids, solids
 	end
 
 	return list

@@ -2480,6 +2480,32 @@ return ({
 			end
 		},
 		{
+			name = "BUG: no jump link up through a terrain: it stops a body that comes from above, not one that comes from below (d1_canals_12: the concrete under the earth of the canal was joined to its surface)",
+			func = function()
+				local walls = ring(0, 0, 260, 260)
+				walls[#walls + 1] = {135, 0, 260, 260, -500, 45}
+
+				local function links(terrain)
+					local W = world(walls, function(x) return x > 135 and 45 or 0 end)
+					local real = W.sweep
+
+					if terrain then
+						-- at 40 u over the low floor
+						W.sweep = function(ax, ay, az, bx, by, bz) return not (az > 40 and bz < 40) and real(ax, ay, az, bx, by, bz) end
+					end
+
+					local G = NG.Sample(W, {{30, 130, 0}, {200, 130, 45}})
+					local R = NG.Rectangles(G)
+					local L = NG.Links(G, R)
+
+					return NG.JumpLinks(W, G, R, L)
+				end
+
+				expect(links(false)).to.beGreaterThan(0)
+				expect(links(true)).to.equal(0)
+			end
+		},
+		{
 			-- ng5 item 3: ladder-end links from the ladder entities of the map (func_useableladder + info_ladder_dismount, as soldier/sv_ladder.lua reads them): the foot and the landing are floor points in world units
 			name = "ng5 ladders: a ladder joins the rectangle at its foot and the one at its top both ways with kind ladder (connectivity counts it); a ladder whose foot has no floor is counted missing; nothing is connected in the engine unless asked",
 			func = function()

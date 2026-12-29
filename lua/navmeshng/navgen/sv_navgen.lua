@@ -2126,7 +2126,7 @@ function NG.JumpLinks(W, G, R, L, opt)
 								local ok
 
 								if dz > step then
-									ok = sweepFn(x, y, z, x, y, fz) and sweepFn(x, y, fz, wx, wy, fz)
+									ok = sweepFn(x, y, fz, x, y, z) and sweepFn(x, y, fz, wx, wy, fz) -- the rise, looked at from the top: a terrain stops what comes down on it and lets through what comes from under it
 								else
 									ok = sweepFn(x, y, z, wx, wy, z) and (dz > -1e-3 and dz < 1e-3 or sweepFn(wx, wy, z, wx, wy, fz))
 								end

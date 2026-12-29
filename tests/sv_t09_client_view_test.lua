@@ -767,21 +767,56 @@ return ({
 			end
 		},
 		{
-			name = "l1b. the legend of the Q menu: one row for each colour and each symbol, with the drawing the map has (owner, 2026-12-29: no big block of text)",
+			name = "l1b. the legend of the Q menu: a row for each thing that IS on this map, with the drawing the map has, and only when the mesh is there and finished (owner, 2026-12-29)",
 			func = function()
 				local C = newClient({super = true})
 				local env, item, tall = C.env, nil, 0
-				local Sel = env.NavMeshNG.NavShowSel
-				env.vgui = {Create = function() return {SetTall = function(_, h) tall = h end} end}
+				local M, V, Sel = env.NavMeshNG.Menu, env.NavMeshNG.NavShowView, env.NavMeshNG.NavShowSel
+				local state = "ours"
+				env.NavMeshNG.NavPanel.Status = function() return state, 5 end
+				env.vgui = {Create = function() return {SetTall = function(_, h) tall = h end, GetTall = function() return tall end} end}
 				env.surface.DrawLine = function() C.lines = C.lines + 1 end
-				env.NavMeshNG.Menu.Legend({AddItem = function(_, p) item = p end})
-				item:Paint(300, tall)
+				M.Legend({AddItem = function(_, p) item = p end})
 
-				expect(#C.texts).to.equal(#Sel.MARKS + 4) -- normal, ladder, link, arrow
+				local function look()
+					C.now, C.texts, C.lines = C.now + 2, {}, 0
+					item:Think()
+					item:Paint(300, tall)
+
+					return table.concat(C.texts, ", ")
+				end
+
+				-- no drawing: a line that says what to do, no colour
+				expect(look()).to.equal("Draw the navmesh to see its colours here.")
+				expect(tall < 40).to.beTrue()
+
+				-- two marks, a two-way link
+				V.info, V.whole = {}, true
+				V.S.n, V.S.marks = 3, {0, Sel.BIT.avoid + Sel.BIT.nojump, Sel.BIT.avoid}
+				Sel.AddLink(V.L, 1, 2, false)
+				expect(look()).to.equal("a floor like any other, avoid: danger, or water that moves, a link between two areas, no jump")
+				expect(C.lines > 4).to.beTrue()
+				local small = tall
+
+				-- the generation runs: no legend
+				state = "busy"
+				expect(look()).to.equal("The colours come when the generation is finished.")
+				state = "ours"
+
+				-- everything there is
+				V.S.marks[1] = 2 ^ #Sel.MARKS - 1
+				Sel.AddLink(V.L, 2, 3, true)
+				V.D[1] = {}
+				V.S.n, V.S.marks[4] = 4, 0
+				look()
+				expect(#C.texts).to.equal(#Sel.MARKS + 4)
 				for _, m in ipairs(Sel.MARKS) do expect(table.HasValue(C.texts, m.text)).to.beTrue() end
 				for _, text in ipairs(C.texts) do expect(#text <= 40).to.beTrue() end
-				expect(C.lines > #C.texts).to.beTrue()
-				expect(tall > 200 and tall < 500).to.beTrue()
+				expect(tall > small and tall < 500).to.beTrue()
+
+				-- still arriving
+				V.whole = false
+				expect(look()).to.equal("Draw the navmesh to see its colours here.")
 				noErrors(C)
 			end
 		},
