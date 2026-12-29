@@ -123,6 +123,23 @@ return ({
 			end
 		},
 		{
+			name = "the tag beside the title: a mesh made again because the generator has a new version says so to every player (owner, 2026-12-29: 'why again, I did it already'), nothing in the other cases",
+			func = function()
+				local p = NPG.New({sampling = 1})
+				expect(NPG.Encode(p).newVersion).to.beFalse()
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.beNil()
+
+				p.newVersion = true
+				p:Update("sampling", 30, 100, 1)
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.equal("New generator version")
+				p:Finish(true)
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.equal("New generator version")
+				p:Finish(false)
+				expect(NPG.Tag(NPG.Decode(NPG.Encode(p)))).to.beNil() -- failed: the red title alone
+				expect(NPG.Decode({phase = "sampling", pct = 1, state = 0, newVersion = 1}).newVersion).to.beFalse()
+			end
+		},
+		{
 			name = "the hint under the bar: where the automatic generation is turned off, with the player's own key; no key: the menu by its name; no spawn menu in this gamemode: the command",
 			func = function()
 				expect(NPG.Hint("q", true)).to.equal("Automatic generation can be turned off: Q > Utilities > NavMeshNG")

@@ -1195,6 +1195,7 @@ function NP.NetSend(m, targets)
 	net.WriteString(m.phase)
 	net.WriteUInt(m.pct, 7)
 	net.WriteUInt(m.state, 2)
+	net.WriteBool(m.newVersion)
 	net.Send(targets)
 end
 
@@ -1357,6 +1358,7 @@ function NP.Start(opts, onDone)
 	if NavMeshNG.Cvar("navmeshng_navwave") == 0 then weights.sending = nil end
 	if opts.hiding == false or not loadHD().Wanted() then weights.hiding = nil end -- FNAVHIDE: the bar counts the hiding-spot pass only when it will run
 	job.progress = NPG.New(weights)
+	job.progress.newVersion = opts.newVersion == true -- the mesh is made again for a new version of the generator: the bar says so (NPG.Tag)
 	job.to = opts.to -- the player who asked (nil: every superadmin)
 	job.everyone = opts.everyone and true or false -- NAVRELEASE1: every connected player sees the bar
 	job.replace = opts.replace and true or false

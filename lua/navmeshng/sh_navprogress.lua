@@ -3,7 +3,7 @@
 -- draws it). Tests: tests/sh_navprogress_test.lua.
 --   NPG.New(weights) -> p     weights {phase = share of the time}: only the phases listed count, normalised to 1
 --   p:Update(phase, done, total, now)   p:Pct() (0..1, never back, at most 0.99 before Finish)   p:Eta(now) (seconds, nil while unsteady)   p:Finish(ok, text)
---   NPG.Encode(p) -> {phase, pct (0..100), state (0 running, 1 done, 2 failed)}   NPG.Decode(t) -> the same, clamped   NPG.Title(s) the line of the bar   NPG.EndText(info) the ONE chat line of the end
+--   NPG.Encode(p) -> {phase, pct (0..100), state (0 running, 1 done, 2 failed), newVersion}   NPG.Decode(t) -> the same, clamped   NPG.Title(s) the line of the bar   NPG.Tag(s) the coloured tag beside it, or nil   NPG.EndText(info) the ONE chat line of the end
 
 NavMeshNG = NavMeshNG or {}
 
@@ -40,6 +40,11 @@ function NPG.Title(s)
 	end
 
 	return (s.phase == "dump" and DUMP_TITLE or TITLE) .. ": " .. (NPG.LABELS[s.phase] or "...") .. "  " .. s.pct .. " %"
+end
+
+-- why a mesh that was there is made again, in a coloured tag beside the title, for every player (owner, 2026-12-29): p.newVersion, our mesh was made by a version of the generator that is not kept any more
+function NPG.Tag(s)
+	return s.newVersion and s.state ~= 2 and "New generator version" or nil
 end
 
 -- the line under the bar, for who may change it (owner, 2026-12-26). key: what the player bound to the spawn menu ("q", nil: nothing); menu: this gamemode has a spawn menu
@@ -158,16 +163,16 @@ end
 
 local STATE = {running = 0, done = 1, failed = 2}
 
--- the network message: what the bar needs and nothing else (a phase, a percent, a state); the end line is a chat line written by the server
+-- the network message: what the bar needs and nothing else (a phase, a percent, a state, why); the end line is a chat line written by the server
 function NPG.Encode(p)
-	return {phase = p.phase or "", pct = math.floor(p.pct * 100), state = STATE[p.state] or 0}
+	return {phase = p.phase or "", pct = math.floor(p.pct * 100), state = STATE[p.state] or 0, newVersion = p.newVersion == true}
 end
 
 function NPG.Decode(t)
 	local pct = math.Clamp(math.floor(tonumber(t.pct) or 0), 0, 100)
 	local state = tonumber(t.state)
 
-	return {phase = NPG.LABELS[t.phase] and t.phase or "", pct = pct, state = (state == 1 or state == 2) and state or 0}
+	return {phase = NPG.LABELS[t.phase] and t.phase or "", pct = pct, state = (state == 1 or state == 2) and state or 0, newVersion = t.newVersion == true}
 end
 
 return NPG

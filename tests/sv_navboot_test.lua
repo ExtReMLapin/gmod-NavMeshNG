@@ -283,6 +283,24 @@ return ({
 			end
 		},
 		{
+			name = "Run: the generation is told when it only happens because our generator has a new version, and in no other case; a rebuild by hand after it is not one",
+			func = function()
+				for verdict, want in pairs({ours_old = true, stale_map = false, none = false, foreign = false}) do
+					local W = fakeWorld({generateNow = true, generateResult = {areas = 5}, verdict = {verdict = verdict, action = "regenerate", reason = "r"}})
+					local told, real = {}, W.generate
+					W.generate = function(done, save, fresh, newVersion) told[#told + 1] = newVersion == true return real(done, save, fresh, newVersion) end
+					NB.ranFor = nil
+					expect(NB.Run(W).act).to.equal("generate")
+					expect(#told).to.equal(1)
+					expect(verdict .. tostring(told[1])).to.equal(verdict .. tostring(want))
+					expect((NB.Rebuild(W))).to.beTrue()
+					expect(told[2]).to.beFalse()
+				end
+
+				NB.ranFor = nil
+			end
+		},
+		{
 			name = "Run: a mesh that an addon provides is replaced: one line, one generation, the save, the end message, in this order",
 			func = function()
 				NB.ranFor = nil

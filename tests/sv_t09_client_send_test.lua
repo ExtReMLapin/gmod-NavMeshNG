@@ -61,9 +61,10 @@ return ({
 				replace(NP, "NetSend", function(m, targets) for _, p in ipairs(targets) do sent[#sent + 1] = {p = p, m = m} end end)
 				replace(NP, "Generate", function(opts) while true do opts.tick(1, 10, "sampling") coroutine.yield() end end)
 				later(function() NP.Cancel() end)
-				expect(NP.Start({everyone = true}, function() end)).to.beTrue()
+				expect(NP.Start({everyone = true, newVersion = true}, function() end)).to.beTrue()
 
 				expect(#sent).to.equal(1)
+				expect(sent[1].m.newVersion).to.beTrue() -- why it runs (the tag of the bar), for those who are there and for those who join
 				sent = {}
 
 				local ply = fakePlayer(501)
@@ -78,6 +79,7 @@ return ({
 				expect(#sent).to.equal(1)
 				expect(sent[1].p).to.equal(ply)
 				expect(sent[1].m.state).to.equal(0)
+				expect(sent[1].m.newVersion).to.beTrue()
 			end
 		},
 		{
