@@ -37,8 +37,8 @@ local function packed(s)
 	return "LZMA" .. i32(#s) .. i32(#c - 13) .. c:sub(1, 5) .. c:sub(14)
 end
 
--- brushes: {x0, y0, z0, x1, y1, z1, contents = , sky = its top is sky, planes = more planes {nx, ny, nz, d, bevel}}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
--- void: what is over z = 512 is out of the map
+-- brushes: {x0, y0, z0, x1, y1, z1, contents = , sky = its top is sky, planes = more planes {nx, ny, nz, d, bevel}, bare = no plane but those}. disp: a displacement over the square 0..256 at z = 0, {power, lift = function(i, j) -> u, flags, removed = {[triangle] = true}}.
+-- void: what is over z = 512 is out of the map. entity = n: the last n brushes are those of the brush entity *1. props: static props {version, size, {model, x, y, z, scale}, ...}
 local function bsp(brushes, opt)
 	opt = opt or {}
 	local planes, sides, list, leafBrushes, np = {}, {}, {}, {}, 0
@@ -51,7 +51,10 @@ local function bsp(brushes, opt)
 
 	for i, b in ipairs(brushes) do
 		local first = np
-		plane(1, 0, 0, b[4]) plane(-1, 0, 0, -b[1]) plane(0, 1, 0, b[5]) plane(0, -1, 0, -b[2]) plane(0, 0, 1, b[6], b.planes ~= nil, b.sky and 1 or 0) plane(0, 0, -1, -b[3])
+
+		if not b.bare then
+			plane(1, 0, 0, b[4]) plane(-1, 0, 0, -b[1]) plane(0, 1, 0, b[5]) plane(0, -1, 0, -b[2]) plane(0, 0, 1, b[6], b.planes ~= nil, b.sky and 1 or 0) plane(0, 0, -1, -b[3])
+		end
 
 		for _, p in ipairs(b.planes or {}) do plane(p[1], p[2], p[3], p[4], p[5]) end
 
@@ -61,6 +64,12 @@ local function bsp(brushes, opt)
 
 	local lumps = {[6] = string.rep("\0", 144 - 8) .. i32(4) .. i32(0), [14] = string.rep("\0", 36) .. i32(opt.void and 0 or -1) .. i32(0) .. i32(opt.disp and 1 or 0), [17] = table.concat(leafBrushes), [18] = table.concat(list), [19] = table.concat(sides),
 		[10] = i32(0) .. string.rep("\0", 20) .. u16(0) .. u16(#brushes) .. string.rep("\0", 4)}
+
+	if opt.entity then
+		local n = #brushes - opt.entity
+		lumps[10] = i32(0) .. string.rep("\0", 20) .. u16(0) .. u16(n) .. string.rep("\0", 4) .. i32(0) .. string.rep("\0", 20) .. u16(n) .. u16(opt.entity) .. string.rep("\0", 4)
+		lumps[14] = lumps[14] .. string.rep("\0", 36) .. i32(-2) .. i32(0) .. i32(0)
+	end
 
 	if opt.void then
 		lumps[10] = lumps[10] .. i32(SOLID) .. string.rep("\0", 28)
@@ -94,6 +103,20 @@ local function bsp(brushes, opt)
 		local s = lumps[k] or ""
 
 		if opt.lzma and #s > 0 then s = packed(s) end
+
+		if k == 35 and opt.props then
+			local p = opt.props
+			local names, list = {}, {}
+
+			for q = 3, #p do
+				names[#names + 1] = p[q][1] .. string.rep("\0", 128 - #p[q][1])
+				local head = f32(p[q][2]) .. f32(p[q][3]) .. f32(p[q][4]) .. string.rep("\0", 12) .. u16(q - 3) .. string.rep("\0", 4) .. "\6"
+				list[#list + 1] = head .. string.rep("\0", p[2] - #head - 4) .. f32(p[q][5])
+			end
+
+			local data = i32(#names) .. table.concat(names) .. i32(0) .. i32(#list) .. table.concat(list)
+			s = i32(1) .. i32(1936749168) .. u16(0) .. u16(p[1]) .. i32(ofs + 20) .. i32(#data) .. data
+		end
 
 		header[#header + 1] = i32(#s > 0 and ofs or 0) .. i32(#s) .. i32(0) .. "\0\0\0\0"
 		body[#body + 1] = s
@@ -294,6 +317,142 @@ return ({
 			end
 		},
 		{
+			name = "a brush without its axial planes (421 of gm_blighthouse_pr) does not refuse the map: bodies are asked as far as its other planes reach with no bevel to stop them, far over its tip; lines and the rest are answered",
+			func = function()
+				local c, s = math.sin(math.rad(15)), math.cos(math.rad(15))
+				-- a wedge: its base at x = 100, its tip at x = 200
+				local S, why = NS.Load(bsp({GROUND, {-116, -200, 0, -100, 200, 128}, {bare = true, planes = {{c, s, 0, 200 * c}, {c, -s, 0, 200 * c}, {-1, 0, 0, -100}, {0, 0, 1, 64}, {0, 0, -1, 0}}}}))
+				expect(why).to.beNil()
+				expect(rest(S, 150, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 255, 0, 0.03125)).to.equal(NS.ASK) -- 42 u past the tip, and the engine's planes still hold it
+				expect(rest(S, 270, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 80, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, -100, 0, 0.03125)).to.equal(NS.BLOCKED)
+				expect(move(S, 270, 0, 0.03125, 257, 0, 0.03125)).to.equal(NS.ASK)
+				expect(move(S, 290, 0, 0.03125, 277, 0, 0.03125)).to.equal(NS.FREE)
+				expect(math.abs(select(2, S.Down(150, 0, 84, 0)) - 64.03125) < 0.0001).to.beTrue()
+				expect(math.abs(select(2, S.Down(230, 0, 84, -20)) - 0.03125) < 0.0001).to.beTrue()
+			end
+		},
+		{
+			name = "a brush open on one side, and one whose planes leave nothing, do not refuse the map",
+			func = function()
+				local S, why = NS.Load(bsp({GROUND, {bare = true, planes = {{0, 1, 0, 300}, {0, -1, 0, -280}, {0, 0, 1, 64}, {0, 0, -1, 0}, {-1, 0, 0, -100}}}, {bare = true, planes = {{1, 0, 0, -400}, {-1, 0, 0, 390}, {0, 1, 0, 9}, {0, -1, 0, 9}, {0, 0, 1, 64}}}}))
+				expect(why).to.beNil()
+				expect(rest(S, 450, 290, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 0, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(S, 0, 290, 0.03125)).to.equal(NS.FREE)
+			end
+		},
+		{
+			name = "static props of version 11 (gm_melancholia) are those of version 10 and a scale: asked as far as the larger of the two reaches; another size or a newer version is refused",
+			func = function()
+				local drum = "models/props_c17/oildrum001.mdl"
+
+				local function load(version, size, scale)
+					local read = bsp({GROUND}, {props = {version, size, {drum, 0, 0, 0, scale}}})
+					stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
+
+					return NS.Map({entities = 0})
+				end
+
+				local S, why = load(11, 80, 3)
+				expect(why).to.beNil()
+				expect(rest(S, 0, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 45, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 80, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(load(11, 80, 1), 45, 0, 0.03125)).to.equal(NS.FREE)
+				expect(rest(load(11, 80, 0.1), 20, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(load(10, 72, 0), 45, 0, 0.03125)).to.equal(NS.FREE)
+				expect(select(2, load(11, 76, 1))).to.equal("static props of version 11 are not understood")
+				expect(select(2, load(12, 80, 1))).to.equal("static props of version 12 are not understood")
+			end
+		},
+		{
+			name = "a prop whose model is not on the server: the engine meets nothing there, only the place of the \"error\" model is asked, not 512 u around",
+			func = function()
+				local read = bsp({GROUND}, {props = {10, 72, {"models/navmeshng_no_such.mdl", 0, 0, 0, 0}}})
+				stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
+				local S = NS.Map({entities = 0})
+				expect(rest(S, 0, 0, 0.03125)).to.equal(NS.ASK)
+				expect(rest(S, 150, 0, 0.03125)).to.equal(NS.FREE)
+			end
+		},
+		{
+			name = "a prop whose model has no collision shape is asked in its own box: it does not get the shape of the model read before it",
+			func = function()
+				local fern = "models/props_foliage/bramble001a.mdl"
+				if not file.Exists(fern, "GAME") then return end
+				local read = bsp({GROUND}, {props = {10, 72, {"models/props_junk/popcan01a.mdl", -400, 0, 0, 0}, {fern, 0, 0, 0, 0}}})
+				stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
+				local S = NS.Map({entities = 0})
+				expect(rest(S, 40, 0, 0.03125)).to.equal(NS.ASK) -- the can would reach 16 u
+			end
+		},
+		{
+			name = "a brush entity is asked at its own brushes, where it stands now, not in all of its box (a func_brush of 13 000 u over gm_blighthouse_pr)",
+			func = function()
+				local read = bsp({GROUND, {-300, -20, 0, -280, 20, 100}, {280, -20, 0, 300, 20, 100}}, {entity = 2})
+				stub(NB, "WithMap", function(fn, opt) return fn(read, opt) end)
+				local model, turn, solid = "*1", Angle(0, 0, 0), SOLID_BSP
+				local e = {IsValid = function() return true end, IsWorld = function() return false end, GetModel = function() return model end, GetSolid = function() return solid end, GetModelScale = function() return 1 end,
+					GetPos = function() return Vector(0, 100, 0) end, GetAngles = function() return turn end, WorldSpaceAABB = function() return Vector(-400, -400, 0), Vector(400, 400, 100) end}
+				stub(ents, "GetAll", function() return {e} end)
+				stub(NG, "WallFilters", function() return function() return true end, function() return true end end)
+
+				local function at(x, y) return rest(NS.Map({entities = 2}), x, y, 0.03125) end
+
+				expect(at(290, 100)).to.equal(NS.ASK)
+				expect(at(0, 100)).to.equal(NS.FREE)
+				expect(at(290, 0)).to.equal(NS.FREE)
+				expect((NS.Map({entities = 2}).Down(290, 100, 110, 20))).to.equal(NS.ASK)
+				turn = Angle(0, 90, 0)
+				expect(at(0, 390)).to.equal(NS.ASK)
+				expect(at(290, 100)).to.equal(NS.FREE)
+				-- turned by 45 degrees: the engine turns the body with it, which then reaches further
+				turn = Angle(0, 45, 0)
+				local reach = (300 + 13 * math.sqrt(2) + 5) / math.sqrt(2)
+				expect(at(reach, 100 + reach)).to.equal(NS.ASK)
+				turn = Angle(0, 90, 0)
+				model = "*7" -- not in the file: its whole box
+				expect(at(0, 0)).to.equal(NS.ASK)
+				model, solid = "*1", SOLID_BBOX
+				expect(at(0, 0)).to.equal(NS.ASK)
+			end
+		},
+		{
+			name = "a reading that is dropped half way (a cancelled generation) leaves no entity behind",
+			func = function()
+				stub(NB, "StaticProps", function()
+					local list = {}
+
+					for i, m in ipairs({"models/props_c17/oildrum001.mdl", "models/props_junk/wood_crate001a.mdl", "models/props_c17/bench01a.mdl"}) do list[i] = {model = m, x = 0, y = 0, z = 0, pitch = 0, yaw = 0, roll = 0, solid = 6, version = 10} end
+
+					return list
+				end)
+
+				local function count()
+					local n = 0
+
+					for _, e in ipairs(ents.GetAll()) do if not e:IsMarkedForDeletion() then n = n + 1 end end
+
+					return n
+				end
+
+				local before, most, yields = count(), 0, 0
+				local co = coroutine.create(function() return NS.Map({entities = 2, yield = coroutine.yield}) end)
+
+				repeat
+					local ok, err = coroutine.resume(co)
+					expect(ok and "" or tostring(err)).to.equal("")
+					most, yields = math.max(most, count() - before), yields + 1
+				until coroutine.status(co) == "dead"
+
+				expect(yields > 3).to.beTrue()
+				expect(most).to.equal(0)
+			end
+		},
+		{
 			name = "a body that brushes past the corner of a wall set at an angle (gm_concretecity): the engine leaves a face 1/32 u before it, and misses the wall; never called blocked",
 			func = function()
 				local S = NS.Load(bsp({GROUND, {-121.6, -9.15, 0, 68, 56, 60, planes = {{0.965964, 0.258675, 0, 76.1719}}}}))
@@ -301,6 +460,14 @@ return ({
 				expect(S.Move(76, 71, mid, 81.46, 58, mid, 13, 27)).to.equal(NS.ASK)
 				expect(S.Move(75.9, 71, mid, 81.36, 58, mid, 13, 27)).to.equal(NS.BLOCKED)
 				expect(S.Move(76.1, 71, mid, 81.56, 58, mid, 13, 27)).to.equal(NS.FREE)
+			end
+		},
+		{
+			name = "a line that starts in a brush its leaf of the map does not name (a badly compiled map, gm_blighthouse_pr): the engine does not see that brush from there, it is asked",
+			func = function()
+				local S = NS.Load(bsp({GROUND, {-64, -64, 400, 64, 64, 600}}, {void = true}))
+				expect((S.Down(0, 0, 450, 390))).to.equal(NS.BLOCKED)
+				expect((S.Down(0, 0, 550, 390))).to.equal(NS.ASK)
 			end
 		},
 		{

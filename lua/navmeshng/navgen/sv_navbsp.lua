@@ -459,7 +459,7 @@ function NB.ModelBrushes(read, opt)
 	return out
 end
 
--- The brushes of the world whose contents hold a bit of opt.mask, in flat arrays (a big map has 30 000 of them), or nil and why: {n = brushes, first = {}, count = {} (the planes of each),
+-- The brushes of the world whose contents hold a bit of opt.mask, in flat arrays (a big map has 30 000 of them), or nil and why: {n = brushes, first = {}, count = {} (the planes of each), id = {} (its number in the file),
 -- nx, ny, nz, nd = {} (the planes, turned out of the brush), bevel = {} (true: a plane the compiler added for bodies, no line meets it), sky = {} (true: a face of the sky)}
 function NB.WorldBrushes(read, opt)
 	local header, why = headerOf(read)
@@ -475,7 +475,7 @@ function NB.WorldBrushes(read, opt)
 
 	if not set then return nil, whyNot end
 
-	local first, count, nx, ny, nz, nd, bevel, sky = {}, {}, {}, {}, {}, {}, {}, {}
+	local first, count, nx, ny, nz, nd, bevel, sky, id = {}, {}, {}, {}, {}, {}, {}, {}, {}
 	local n, np = 0, 0
 
 	for k = 0, floor(#brushes / 12) - 1 do
@@ -484,7 +484,7 @@ function NB.WorldBrushes(read, opt)
 		if set[k] and band(i32(brushes, o + 8), opt.mask) ~= 0 then
 			local from, num = i32(brushes, o), i32(brushes, o + 4)
 			n = n + 1
-			first[n], count[n] = np + 1, num
+			first[n], count[n], id[n] = np + 1, num, k
 
 			for s = from, from + num - 1 do
 				local p = u16(sides, s * 8 + 1) * 20 + 1
@@ -498,38 +498,45 @@ function NB.WorldBrushes(read, opt)
 		if yield and k % 512 == 0 then yield() end
 	end
 
-	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky}
+	return {n = n, first = first, count = count, nx = nx, ny = ny, nz = nz, nd = nd, bevel = bevel, sky = sky, id = id}
 end
 
--- The tree that says where the void is: {nx, ny, nz, nd = {} (the plane of node n, from 0), child = {} ([2 n] = what is in front of it, [2 n + 1] = behind), root}, or nil and why. A child below 0 is an end: -1 = solid or the void around the map, -2 = the open air of the map
+-- The tree of the map: {nx, ny, nz, nd = {} (the plane of node n, from 0), child = {} ([2 n] = what is in front of it, [2 n + 1] = behind), root, open = {}, first = {}, count = {}, brush = {}}, or nil and why.
+-- A child below 0 is an end, the leaf -1 - child: open[leaf] = the open air of the map (false: solid, or the void around the map); brush[first[leaf]] and the count[leaf] - 1 after it = the numbers of the brushes it names
 function NB.WorldTree(read, opt)
 	local header, why = headerOf(read)
 
 	if not header then return nil, why end
 
-	local nodes, leafs, planes, models = lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, NB.LUMP.PLANES), lumpOf(read, header, NB.LUMP.MODELS)
+	local nodes, leafs, planes, models, list = lumpOf(read, header, 5), lumpOf(read, header, 10), lumpOf(read, header, NB.LUMP.PLANES), lumpOf(read, header, NB.LUMP.MODELS), lumpOf(read, header, 17)
 
-	if not (nodes and leafs and planes and models) or #models < 48 then return nil, "the tree of the map could not be read (or decompressed)" end
+	if not (nodes and leafs and planes and models and list) or #models < 48 then return nil, "the tree of the map could not be read (or decompressed)" end
 
 	local size = i32(header, 5) >= 20 and 32 or 56
-	local T = {nx = {}, ny = {}, nz = {}, nd = {}, child = {}}
+	local T = {nx = {}, ny = {}, nz = {}, nd = {}, child = {}, open = {}, first = {}, count = {}, brush = {}}
 
-	local function child(n)
-		if n >= 0 then return n end
+	for l = 0, floor(#leafs / size) - 1 do
+		local o = l * size + 1
+		T.open[l], T.first[l], T.count[l] = band(i32(leafs, o), CONTENTS_SOLID) == 0, u16(leafs, o + 24), u16(leafs, o + 26)
 
-		return band(i32(leafs, (-1 - n) * size + 1), CONTENTS_SOLID) ~= 0 and -1 or -2
+		if opt and opt.yield and l % 1024 == 0 then opt.yield() end
+	end
+
+	for k = 0, floor(#list / 2) - 1 do
+		T.brush[k] = u16(list, k * 2 + 1)
+		if opt and opt.yield and k % 4096 == 0 then opt.yield() end
 	end
 
 	for n = 0, floor(#nodes / 32) - 1 do
 		local o = n * 32 + 1
 		local p = i32(nodes, o) * 20 + 1
 		T.nx[n], T.ny[n], T.nz[n], T.nd[n] = f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12)
-		T.child[n * 2], T.child[n * 2 + 1] = child(i32(nodes, o + 4)), child(i32(nodes, o + 8))
+		T.child[n * 2], T.child[n * 2 + 1] = i32(nodes, o + 4), i32(nodes, o + 8)
 
 		if opt and opt.yield and n % 1024 == 0 then opt.yield() end
 	end
 
-	T.root = child(i32(models, 37))
+	T.root = i32(models, 37)
 
 	return T
 end
@@ -608,7 +615,8 @@ function NB.StaticProps(read, opt)
 		local name = wanted[u16(s, p + 24)]
 
 		if name then
-			list[#list + 1] = {model = name, x = f32(s, p), y = f32(s, p + 4), z = f32(s, p + 8), pitch = f32(s, p + 12), yaw = f32(s, p + 16), roll = f32(s, p + 20), solid = u8(s, p + 30), version = version}
+			list[#list + 1] = {model = name, x = f32(s, p), y = f32(s, p + 4), z = f32(s, p + 8), pitch = f32(s, p + 12), yaw = f32(s, p + 16), roll = f32(s, p + 20), solid = u8(s, p + 30), version = version,
+				scale = version == 11 and size == 80 and f32(s, p + 76) or nil} -- version 11 is version 10 and a scale (gm_melancholia)
 		end
 
 		if opt.yield and k % 2048 == 0 then opt.yield() end
