@@ -444,6 +444,24 @@ return ({
 			end
 		},
 		{
+			name = "NavBsp: a displacement with a nodraw texture is drawn in the game: it gives its points (d2_coast_11); a flat face with it gives none, nor does one of the sky",
+			func = function()
+				local verts = {}
+
+				for i = 1, 25 do verts[i] = {0, 0, 1, 0} end
+
+				local function points(flags, disp)
+					local s = makeBsp({{verts = square(0, 0, 256, 256, 0), normal = {0, 0, 1}, dist = 0, flags = flags, disp = disp and 0 or nil}}, {{start = {0, 0, 0}, power = 2, verts = verts}})
+
+					return #NB.FloorPoints(NB.Parse(reader(s)), {})
+				end
+
+				expect(points(0x480, true)).to.equal(9)
+				expect(points(0x480, false)).to.equal(0)
+				expect(points(0x4, true)).to.equal(0)
+			end
+		},
+		{
 			name = "NM-15 NavBsp: an LZMA lump (the engine tools' header) is unpacked; a file that is not a BSP is refused",
 			func = function()
 				local plain = string.rep("floor ", 200)

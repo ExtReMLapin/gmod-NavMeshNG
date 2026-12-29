@@ -2734,7 +2734,8 @@ function NG.TraceWorld(opt)
 			met = bare
 		end
 
-		return met.Hit and (met.HitNoDraw == true or met.HitSky == true), met.Hit and met.HitSky == true
+		-- the game draws a terrain whatever its texture says, nodraw too (d2_coast_11, 7200 -12192 2112), and the trace gives it the flags of that texture
+		return met.Hit and (met.HitNoDraw == true and met.HitTexture ~= "**displacement**" or met.HitSky == true), met.Hit and met.HitSky == true
 	end
 
 	function W.fits(x, y, z)

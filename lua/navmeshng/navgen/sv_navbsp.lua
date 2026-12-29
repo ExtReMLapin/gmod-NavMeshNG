@@ -31,6 +31,7 @@ NB.DISP_STEP = 2 -- every 2nd vertex of a displacement (a power-3 displacement h
 NB.MAX_POINTS = 400000
 -- texinfo flags of a face that is not a floor: SKY2D 0x2, SKY 0x4, WARP (water) 0x8, TRIGGER 0x40, NODRAW 0x80, HINT 0x100, SKIP 0x200
 NB.SKIP_FLAGS = 0x2 + 0x4 + 0x8 + 0x40 + 0x80 + 0x100 + 0x200
+NB.SKIP_TERRAIN = NB.SKIP_FLAGS - 0x80 -- a displacement is drawn whatever its texture says, nodraw too
 NB.LUMP = {PLANES = 1, TEXDATA = 2, VERTEXES = 3, TEXINFO = 6, FACES = 7, EDGES = 12, SURFEDGES = 13, MODELS = 14, DISPINFO = 26, DISP_VERTS = 33}
 
 
@@ -285,7 +286,7 @@ function NB.FloorPoints(bsp, opt)
 	for k, f in ipairs(bsp.faces) do
 		if yield and k % 512 == 0 then yield() end
 
-		if f.disp >= 0 and bsp.disp[f.disp] and #f.poly == 4 and band(f.flags, NB.SKIP_FLAGS) == 0 then
+		if f.disp >= 0 and bsp.disp[f.disp] and #f.poly == 4 and band(f.flags, NB.SKIP_TERRAIN) == 0 then
 			local n, x, y, z = NB.DispGrid(bsp, f)
 
 			if n then

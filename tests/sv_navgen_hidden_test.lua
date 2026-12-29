@@ -72,6 +72,44 @@ return ({
 
 				expect(NG.Find(G, math.floor(455 / G.cell + 0.5), math.floor(130 / G.cell + 0.5), 0)).to.exist()
 			end
+		},
+		{
+			-- d2_coast_11, 7200 -12192 2112: the engine's trace gives a terrain the flags of its texture, nodraw too, and the game draws it all the same
+			name = "NG.TraceWorld: a terrain with a nodraw texture is drawn, under a clip too; a brush with it is not, and the sky stays the sky",
+			func = function()
+				local plain = util.TraceLine
+				local texture, sky, clip = "TOOLS/TOOLSNODRAW", false, false
+
+				util.TraceLine = function(t)
+					local out = t.output
+					out.StartSolid, out.Hit, out.HitNormal = false, true, Vector(0, 0, 1)
+					local onClip = clip and bit.band(t.mask, CONTENTS_MONSTERCLIP) ~= 0
+					out.HitPos = Vector(t.start.x, t.start.y, onClip and 100 or 99)
+					out.Contents = onClip and CONTENTS_MONSTERCLIP or CONTENTS_SOLID
+					out.HitTexture, out.HitNoDraw, out.HitSky = onClip and "TOOLS/TOOLSNPCCLIP" or texture, not sky, sky and not onClip
+
+					return out
+				end
+
+				local ok, err = pcall(function()
+					local W = NG.TraceWorld()
+
+					for _, under in ipairs({false, true}) do
+						clip = under
+						texture, sky = "TOOLS/TOOLSNODRAW", false
+						expect(W.hidden(0, 0, 100)).to.beTrue()
+						texture = "**displacement**"
+						expect(W.hidden(0, 0, 100)).to.beFalse()
+						texture, sky = "TOOLS/TOOLSSKYBOX", true
+						local hidden, isSky = W.hidden(0, 0, 100)
+						expect(hidden).to.beTrue()
+						expect(isSky).to.beTrue()
+					end
+				end)
+
+				util.TraceLine = plain
+				if not ok then error(err, 0) end
+			end
 		}
 	}
 })
