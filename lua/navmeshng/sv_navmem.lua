@@ -254,14 +254,6 @@ function NM.ListOurFiles()
 	return out
 end
 
-local function allowed(ply)
-	if not IsValid(ply) then
-		return true
-	end
-
-	return ply:IsSuperAdmin() or (ply.IsListenServerHost and ply:IsListenServerHost()) or false
-end
-
 -- navmeshng_nav_cleanup [confirm] [caches] [days N]
 function NM.Cleanup(ply, args)
 	local lines = {}
@@ -270,7 +262,7 @@ function NM.Cleanup(ply, args)
 		if IsValid(ply) then NavMeshNG.Chat.Console(ply, s, "[NavMeshNG] ") else print("[NavMeshNG] " .. s) end
 	end
 
-	if not allowed(ply) then
+	if not NavMeshNG.NavSave.Allowed(ply) then
 		say("refused: superadmins, the listen host or the server console only")
 
 		return lines

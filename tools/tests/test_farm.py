@@ -734,7 +734,7 @@ class TestHubRetry(unittest.TestCase):
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------------------------
-# verdicts, report, manifest
+# verdicts and report
 
 
 def good_result(**kw):
@@ -788,51 +788,6 @@ class TestVerdictAndReport(unittest.TestCase):
         self.assertIn("1 skipped, 1 failed", txt)
         self.assertIn("too many error models", txt)
         self.assertEqual(rows["c"][-7 + 1 - 1 + 0] if False else rows["c"][9], "0", "a reach share of 0 is shown as 0, not as a dash")
-
-    def test_manifest_has_the_exact_format_of_NavMeshNG_NavSnap_ManifestText(self):
-        """lua/navmeshng/sv_navsnap.lua NS.ManifestText: a header comment, `return {`, one line per map sorted by name `\t[%q] = {hash = %q, areas = %d, sha256 = %q, gen = %d},`, `}`."""
-        d = tempfile.mkdtemp()
-
-        try:
-            led = farm.Ledger(os.path.join(d, "l.json"))
-            led.update("2", status="done", map_name="gm_b", not_shipped=False, nav={"bytes": 10, "sha256": "bb" * 32}, result={"areas": 7, "gen_version": 12}, manifest_entry={},
-                       prefilter={"geometry_hash": "4a" * 32})
-            led.update("1", status="done", map_name="gm_a", not_shipped=False, nav={"bytes": 10, "sha256": "aa" * 32}, result={"areas": 5, "gen_version": 12}, prefilter={"geometry_hash": "11" * 32},
-                       manifest_entry={"hash": "9f" * 32, "areas": 5, "sha256": "aa" * 32, "gen": 13}, title='A "quoted" map')
-            led.update("3", status="done", map_name="gm_c", not_shipped=True, nav={"bytes": 10, "sha256": "cc" * 32}, result={"areas": 5})
-            led.update("4", status="failed", map_name="gm_d")
-            self.assertEqual(farm.write_manifest(led, d), 2)
-            txt = open(os.path.join(d, "manifest.lua")).read()
-            lines = txt.splitlines()
-            self.assertEqual(lines[1], "return {")
-            self.assertEqual(lines[2], '\t["gm_a"] = {hash = "%s", areas = 5, sha256 = "%s", gen = 13},' % ("9f" * 32, "aa" * 32), "the game's own entry wins (its hash, its gen)")
-            self.assertEqual(lines[3], '\t["gm_b"] = {hash = "%s", areas = 7, sha256 = "%s", gen = 12},' % ("4a" * 32, "bb" * 32), "no game entry: the farm's own hash of the bsp, the result's area count and GEN_VERSION")
-            self.assertNotIn("gm_c", txt)
-            self.assertNotIn("gm_d", txt)
-            self.assertEqual(lines[-1], "}")
-            self.assertNotIn("title", txt, "NavSnap's parser keeps hash, areas, sha256, gen only")
-        finally:
-            shutil.rmtree(d)
-
-    def test_a_missing_hash_or_gen_leaves_the_map_out_of_the_manifest_instead_of_writing_a_line_NavSnap_drops(self):
-        d = tempfile.mkdtemp()
-
-        try:
-            led = farm.Ledger(os.path.join(d, "l.json"))
-            led.update("1", status="done", map_name="gm_a", not_shipped=False, nav={"bytes": 10, "sha256": "aa" * 32}, result={"areas": 5}, manifest_entry={})
-            self.assertEqual(farm.write_manifest(led, d), 0)
-        finally:
-            shutil.rmtree(d)
-
-    def test_a_map_whose_manifest_entry_was_refused_is_not_shipped(self):
-        why = farm.shipping_verdict(good_result(manifest_entry={"ok": False, "error": "the map's hash could not be computed: x"}), TH)
-        self.assertTrue(any("manifest entry" in w and "hash could not be computed" in w for w in why), why)
-        self.assertEqual(farm.shipping_verdict(good_result(manifest_entry={"ok": True, "stub": True, "entry": {}}), TH), [], "the stub of a run without the game is not a refusal")
-
-    def test_the_manifest_entry_must_describe_the_file_the_farm_collected(self):
-        res = good_result(manifest_entry={"ok": True, "entry": {"hash": "9f" * 32, "areas": 1000, "sha256": "cd" * 32, "gen": 12}})
-        why = farm.shipping_verdict(res, TH)
-        self.assertTrue(any("sha256" in w for w in why), why)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1038,7 +993,6 @@ class FakeHub:
 
         bsp = farm.Bsp(os.path.join(self.server_dir, "garrysmod", "maps", name + ".bsp")).geometry_hash() if os.path.exists(os.path.join(self.server_dir, "garrysmod", "maps", name + ".bsp")) else "0" * 64
         res["map_hash"] = ("ff" * 32) if getattr(self, "wrong_hash", False) else bsp
-        res["manifest_entry"] = {"ok": True, "stub": False, "entry": {"hash": res["map_hash"], "areas": 1000, "sha256": res["nav"]["sha256"], "gen": 12}}
 
         return {"values": [res]}
 
@@ -1075,7 +1029,7 @@ class TestPipeline(Tmp):
     def maps_left(self):
         return sorted(f for f in os.listdir(os.path.join(self.server, "garrysmod", "maps")))
 
-    def test_three_maps_two_workers_produce_navs_manifest_report_and_leave_the_server_clean(self):
+    def test_three_maps_two_workers_produce_navs_report_and_leave_the_server_clean(self):
         rc, hub, c, led = self.run_farm()
         self.assertEqual(rc, 0)
 
@@ -1095,8 +1049,6 @@ class TestPipeline(Tmp):
         self.assertTrue(led.data["reference_navs"]["unchanged"])
         self.assertEqual(os.listdir(self.p("data", "queue")), [], "the queue folder is emptied")
         self.assertEqual(len(c.own_pids & self.sys.alive), 0, "every server of the farm is closed")
-        txt = open(os.path.join(self.p("out"), "manifest.lua")).read()
-        self.assertEqual(txt.count("sha256"), 3)
         rep = [f for f in os.listdir(self.p("out")) if f.startswith("report_")]
         self.assertEqual(len(rep), 1)
         names = {h["map"] for h in [{"map": m} for t, m in hub.log if t == "instances_launch"]}

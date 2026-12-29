@@ -17,7 +17,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_GenerationStarted` | `{map, cell, replace}` | a generation starts |
 | `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
 | `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
-| `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `shipped`, `cache` or `restored` |
+| `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored` |
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded`. On a client: `{map, boxes}`, when the map has arrived |

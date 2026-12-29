@@ -57,7 +57,7 @@ local function start(o)
 	stub(PT, "Renewed", function(name) log[#log + 1] = "renewed:" .. name end)
 
 	local W = {
-		map = function() return "navparts_unit" end, busy = function() return o.busy or false end, liveAreas = function() return 5 end, readState = function() return {} end, writeState = function() end, announce = function() end,
+		map = function() return "navparts_unit" end, busy = function() return o.busy or false end, liveAreas = function() return 5 end, announce = function() end,
 		cvar = function(name) return name == "navmeshng_navboot_save" and (o.save or 1) or 1 end,
 		say = function(text) log.said = (log.said or "") .. text .. "\n" end,
 		verify = function() return {verdict = "ours_saved", action = "keep", reason = "test", ours = o.ours ~= false, gen = NP.GEN_VERSION, sha256 = "aa", parts = o.parts} end,

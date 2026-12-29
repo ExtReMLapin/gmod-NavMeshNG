@@ -30,7 +30,7 @@
 --   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ}, opt.stairEdge(a, b), opt.yield
 --   NSL.Run(opt) -> res     NSL.Start() -> bool, why     NSL.Undo() -> n     NSL.Marked(id) -> bool     NSL.Links() -> list     NSL.Count() -> n     NSL.Result() -> res     NSL.Line() -> string | nil
 --   NSL.Summary(res) -> string     NSL.Reset()
--- Test seams: NSL.State.Areas() -> list, .Source() -> "engine" | ..., .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
+-- Test seams: NSL.State.Areas() -> list, .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
 
 NavMeshNG = NavMeshNG or {}
 
@@ -50,7 +50,6 @@ NSL.FEW = 2 -- places of nine: a narrow area the body fits at no more than this 
 NSL.HOPS = 6 -- the way round that lets an isolated area go
 NSL.SIDE = 14 -- u: the perch test looks for floor this far outside the long edges
 NSL.INTO = 12 -- u: the steep test stands the body this far inside each area
-NSL.RISER_MAX = 30 -- u: a stair riser (sv_navstairs.lua)
 NSL.DELAY = 11 -- s after InitPostEntity (the repair of sv_navrepair.lua starts at 8 s)
 NSL.BAKED_GEN = 16 -- issue 1: the meshes of this generator version on hold the pass already (NSL.Bake): a load does not run it again
 NSL.State = {}
@@ -66,7 +65,10 @@ local noop = function() end
 
 local marksSig -- the identity (the bridge's Key) of the mesh the marks are about
 local links, marks, count = {}, {}, 0 -- links: {from, to, kind, sides} taken away; marks: [id] = true (precise)
-local done, result, run
+local done, result
+local sliced = NavMeshNG.SlicedJob(HOOK, "navmesh slivers", NSL.State, function(res)
+	if res and not res.skipped and (res.removed or 0) + (res.precise or 0) > 0 then NSL.State.Print(NSL.Summary(res)) end
+end)
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- Pure
@@ -415,12 +417,6 @@ NSL.State.Baked = function()
 	return source == "generator" and (gen or 0) >= NSL.BAKED_GEN
 end
 
-NSL.State.Source = function()
-	local NP = NavMeshNG.NavPrep
-
-	return NP and NP.MeshSource and NP.MeshSource() or "engine"
-end
-
 NSL.State.Busy = function()
 	local NP, NBT = NavMeshNG.NavPrep, NavMeshNG.NavBoot
 
@@ -661,7 +657,7 @@ local function execute(opt)
 end
 
 function NSL.Run(opt)
-	if run then return skip("already running") end
+	if sliced.run then return skip("already running") end
 
 	return execute(opt or {})
 end
@@ -682,10 +678,7 @@ end
 -- issue 1: the pass as the last step of a generation: its cuts are in the mesh that is counted, cached and saved
 -- `walks` (NSL.Walks, optional): the links the generator's body walked are no perch and no slope: the planes of two long areas can stand 20 u apart over a step of 15 (gm_lakeview: ledges cut off)
 function NSL.Bake(yield, walks)
-	if run then
-		NavMeshNG.StopTick(HOOK)
-		run = nil
-	end
+	sliced.Stop()
 
 	local res = execute({yield = yield, baking = true, walks = walks})
 	res.baked = true
@@ -728,7 +721,7 @@ function NSL.Result()
 end
 
 function NSL.Running()
-	return run ~= nil
+	return sliced.run ~= nil
 end
 
 function NSL.Line()
@@ -776,70 +769,12 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- sliced
 
-local function finish(res)
-	NavMeshNG.StopTick(HOOK)
-	run = nil
-
-	if res and not res.skipped and (res.removed or 0) + (res.precise or 0) > 0 then NSL.State.Print(NSL.Summary(res)) end
-end
-
-function NSL.Tick()
-	if not run then
-		NavMeshNG.StopTick(HOOK)
-
-		return
-	end
-
-	if NSL.State.Busy() and coroutine.status(run.co) ~= "dead" then
-		finish(nil)
-
-		return
-	end
-
-	local mine = run
-	local t0 = SysTime()
-	run.sliceEnd = t0 + NSL.State.Budget()
-
-	local ok, res = coroutine.resume(run.co)
-	local ms = (SysTime() - t0) * 1000
-
-	if run ~= mine then return end -- the mesh was renewed inside the slice: the run is over
-
-	run.ticks, run.ms = run.ticks + 1, run.ms + ms
-	if ms > run.maxMs then run.maxMs = ms end
-
-	if not ok then
-		ErrorNoHalt("[NavMeshNG] navmesh slivers: " .. tostring(res) .. "\n")
-		finish(nil)
-
-		return
-	end
-
-	if coroutine.status(run.co) == "dead" then
-		if type(res) == "table" then res.ticks, res.tickMs, res.maxTickMs = run.ticks, run.ms, run.maxMs end
-
-		finish(res)
-	end
-end
+NSL.Tick = sliced.Tick
 
 function NSL.Start(opt)
-	if run then return false, "already running" end
-
-	local why = gates()
-
-	if why then return false, why end
-
-	run = {ticks = 0, ms = 0, maxMs = 0}
-
-	local function slice()
-		if run and run.sliceEnd and SysTime() >= run.sliceEnd then coroutine.yield() end
-	end
-
 	local marksOnly = opt and opt.marksOnly
-	run.co = coroutine.create(function() return execute({yield = slice, marksOnly = marksOnly}) end)
-	NavMeshNG.EveryTick(HOOK, NSL.Tick)
 
-	return true
+	return sliced.Start(gates, function(yield) return execute({yield = yield, marksOnly = marksOnly}) end, NSL.Tick)
 end
 
 -- the pass at map load. A baked mesh is left as saved; only the "dearer" marks, which no .nav holds, are computed again, for the soldier addon that reads them
@@ -854,16 +789,16 @@ end
 local epoch = 0
 
 function NSL.Reset()
-	if run then NavMeshNG.StopTick(HOOK) end
+	sliced.Stop()
 
 	epoch = epoch + 1
-	run, links, marks, count, done, result, marksSig = nil, {}, {}, 0, nil, nil, nil
+	links, marks, count, done, result, marksSig = {}, {}, 0, nil, nil, nil
 end
 
 -- the mesh was replaced (a restore, a generation): the cuts recorded are about areas that are gone, and their ids name other areas now. The marks know their mesh (marksSig): the same one loaded again
 -- has them back. The start planned after the map load stays planned.
 NavMeshNG.Bridge.OnChanged("navsliver", function()
-	if run then finish(nil) end
+	if sliced.run then sliced.Finish(nil) end
 
 	links, count, done, result = {}, 0, nil, nil
 end)

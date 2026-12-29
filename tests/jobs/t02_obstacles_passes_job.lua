@@ -68,8 +68,8 @@ end
 local function str(v) return string.format("%d %d %d", v.x, v.y, v.z) end
 
 -- 1. the sliver pass, first as in the generation's own frames
-local wasS, wasR = NSL.State.Source, NR.State.Source
-NSL.State.Source, NR.State.Source = function() return "generator" end, function() return "engine" end
+local wasR = NR.State.Source
+NR.State.Source = function() return "engine" end
 
 local good, err = pcall(function()
 	local ns = NSL.Run({yield = step})
@@ -118,7 +118,7 @@ local good, err = pcall(function()
 	end
 end)
 
-NSL.State.Source, NR.State.Source = wasS, wasR
+NR.State.Source = wasR
 cvar:SetString(wasMode)
 
 if not good then out.error = tostring(err) end

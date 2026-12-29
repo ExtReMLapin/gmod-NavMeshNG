@@ -218,7 +218,6 @@ return ({
 		{
 			name = "BUG: after navmeshng_nav_restore, navmeshng_navsliver_undo does not link areas of the NEW mesh that carry the ids of links cut on the old one",
 			func = function()
-				NSL.State.Source = function() return "engine" end
 				NSL.State.Busy = function() return false end
 				NSL.State.Repairing = function() return false end
 				local yes = function() return true end

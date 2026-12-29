@@ -14,7 +14,6 @@
 --                                                                  later; opt.keepBlocked = true: not asked)
 --   NR.Counts(mesh) -> {areas, links, ladders, spots}
 --   NR.Attributes(data, yield) -> {[area id] = attributes} | nil, reason     no area is kept; yield() every 64 areas
---   NR.Header(data) -> {version, subVersion, bspSize, analyzed, places, areas (the count)} | nil, reason     NAVGMA1: the header only, no area is parsed
 --
 -- Not read back into the mesh (the Lua API cannot set them): the visibility data of version 16, the encounter paths (older versions), the light
 -- intensities and the earliest occupy times. A restored mesh therefore walks the same but is not the same BYTES as the original: tools/restore_nav.py
@@ -216,28 +215,6 @@ function NR.Parse(data)
 		end
 
 		return mesh
-	end)
-
-	if not ok then
-		return nil, tostring(res)
-	end
-
-	return res
-end
-
--- NAVGMA1: the header and the area count of a .nav, without reading the areas (a 6.6 MB mesh of 13 600 areas costs a few microseconds, not a full parse).
--- Returns {version, subVersion, bspSize, analyzed, places, areas = the area count} | nil, reason
-function NR.Header(data)
-	if type(data) ~= "string" or #data < 16 then
-		return nil, "empty or too short to be a navigation mesh file"
-	end
-
-	local ok, res = pcall(function()
-		local r = reader(data)
-		local h = parseHeader(r)
-		h.areas = r.u32()
-
-		return h
 	end)
 
 	if not ok then

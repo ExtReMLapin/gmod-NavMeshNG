@@ -33,10 +33,6 @@ NS.BACKUP_DIR = "navmeshng_navbackup"
 
 NavMeshNG.AddCvar("navmeshng_nav_save_allowed", "1", "1: the console commands navmeshng_nav_save / navmeshng_nav_restore may write maps/<map>.nav (never without `confirm`, never without a backup of an existing file); 0: they refuse (a server that must never have its map files written)")
 
-if not NavMeshNG.NavRead and include then
-	include("navmeshng/sv_navread.lua")
-end
-
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- Names
 

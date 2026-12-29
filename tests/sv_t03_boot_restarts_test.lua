@@ -122,20 +122,17 @@ local function start(S, stopAt)
 	local W = {}
 
 	function W.map() return MAP end
-	function W.cvar(name) return ({navmeshng_navboot = 1, navmeshng_navboot_save = S.saves, navmeshng_navgen_shipped = 1})[name] end
+	function W.cvar(name) return ({navmeshng_navboot = 1, navmeshng_navboot_save = S.saves})[name] end
 	function W.busy() return false end
 
 	function W.verify()
 		local saved, savedMaps, savedMade = NS.SavedHashes(MAP, S.disk)
-		local v = NS.Judge({map = MAP, nav = S.mod[PATH], gameNav = S.mod[PATH] or S.addon[PATH], saved = saved, savedMaps = savedMaps, savedMade = savedMade, mapHash = S.hash, liveAreas = S.disk.areaCount(), oldest = NP.GEN_OLDEST})
+		local v = NS.Judge({map = MAP, nav = S.mod[PATH], saved = saved, savedMaps = savedMaps, savedMade = savedMade, mapHash = S.hash, liveAreas = S.disk.areaCount(), oldest = NP.GEN_OLDEST})
 		S.verdict = v.verdict
 
 		return v
 	end
 
-	function W.shipped() return nil end
-	function W.readState() return {} end
-	function W.writeState() end
 	function W.say(text) S.said[#S.said + 1] = text end
 	function W.after(_, fn) fn() end
 	function W.announce(info) S.info = info end
@@ -581,23 +578,6 @@ return ({
 			end
 		},
 		{
-			name = "a mesh the addon ships, installed and saved by the boot flow, is ours for NavRepair too",
-			when = navmesh.GetNavAreaCount() > 0, -- the live mesh is only counted, never changed
-			func = function()
-				local map = game.GetMap()
-				NavMeshNG.Bridge.Fallback().builtFor = nil
-				NP.ClearReplaced()
-				NB.ranFor, NB.last = nil, nil
-				local W = {map = function() return map end, cvar = function() return 1 end, busy = function() return false end, say = function() end, announce = function() end, readState = function() return {} end, writeState = function() end}
-				function W.verify() return {verdict = "none", action = "regenerate", reason = "test"} end
-				function W.shipped() return {vouched = true, sha = "aa", entry = {areas = 1}} end
-				function W.install(_, cb) cb(true, nil, 1) end
-				function W.save() NP.ClearReplaced() return true end -- as NB.SaveMesh: the file and the memory are the same
-				expect(NB.Run(W).act).to.equal("install")
-				expect(NP.MeshSource()).to.equal("generator")
-			end
-		},
-		{
 			name = "the engine drops the STAIRS marks it does not find itself when it loads a .nav (gm_construct: 21 of 25): a kept mesh gets those of its file back, and nothing else changes",
 			func = function()
 				local asked = 0
@@ -605,7 +585,7 @@ return ({
 				for _, case in ipairs({{"keep", 1}, {"regenerate", 0}}) do
 					NB.ranFor, asked = nil, 0
 					NB.Run({map = function() return MAP end, cvar = function() return 1 end, busy = function() return false end, say = function() end, announce = function() end, generate = function(done) done(nil, "test") end,
-						shipped = function() end, readState = function() return {} end, stairs = function() asked = asked + 1 end, verify = function() return {verdict = "x", action = case[1], reason = "test"} end})
+						stairs = function() asked = asked + 1 end, verify = function() return {verdict = "x", action = case[1], reason = "test"} end})
 					expect(case[1] .. " " .. asked).to.equal(case[1] .. " " .. case[2])
 				end
 

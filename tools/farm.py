@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """farm.py: the OVERNIGHT FARM of the navmesh addon (NAVFARM1). Stdlib only, run with `python -I`.
 
-Unattended, it takes a list of maps and, for each one, produces a real `<map>.nav` made by our generator (RELEASE options) plus one manifest entry, one map at a time per server,
-several servers at once. Output: <out>/maps/<map>.nav, <out>/manifest.lua, <out>/farm_ledger.json (resumable), <out>/report_<date>.md. Nothing is written to the owner's game folder.
+Unattended, it takes a list of maps and, for each one, produces a real `<map>.nav` made by our generator (RELEASE options), one map at a time per server,
+several servers at once. Output: <out>/maps/<map>.nav, <out>/farm_ledger.json (resumable), <out>/report_<date>.md. Nothing is written to the owner's game folder.
 
   python -I tools/farm.py list  [--count 100] [--sort totaluniquesubscribers]        the Workshop's most subscribed maps -> farm_data/maps_<date>.json
   python -I tools/farm.py run   --source local:<folder> [--maps a,b] [--workers 2]   maps that are plain .bsp files in a folder (no Workshop, no download)
@@ -929,7 +929,7 @@ class Bsp:
         """The identity of the map, the SAME algorithm as `NavMeshNG.NavSnap.MapHash` (lua/navmeshng/sv_navsnap.lua, `NS.HashFrom`): SHA-256 of the parts "gns1", "v<BSP version>", "rev<map
         revision>", then for each geometry lump (planes 1, vertices 3, nodes 5, edges 12, surfedges 13, models 14, leaf brushes 17, brushes 18, brush sides 19, displacements 26 and
         33) "<lump>:<length>:<lump version>" and the SHA-256 of each 1 MB chunk of its STORED bytes, joined with ';'. Not the entities, the pak, the lighting, the game lump nor the
-        offsets: a repack or a spawn edit keeps the hash, another floor changes it. The manifest holds the game's own value; this one is the offline check."""
+        offsets: a repack or a spawn edit keeps the hash, another floor changes it. The job reports the game's own value; this one is the offline check."""
         parts = ["gns1", "v%d" % self.version, "rev%d" % self.revision]
 
         with open(self.path, "rb") as f:
@@ -1703,13 +1703,6 @@ def shipping_verdict(res, th):
     if not nav.get("bytes"):
         why.append("no .nav was written")
 
-    me = res.get("manifest_entry")
-
-    if me is not None and not me.get("ok"):
-        why.append("no manifest entry: %s" % me.get("error"))
-    elif me and not me.get("stub") and (me.get("entry") or {}).get("sha256") and nav.get("sha256") and me["entry"]["sha256"] != nav["sha256"]:
-        why.append("the manifest entry's sha256 (%s) is not the saved .nav's (%s)" % (me["entry"]["sha256"][:12], nav["sha256"][:12]))
-
     return why
 
 
@@ -1719,63 +1712,6 @@ def same_value(a, b):
         return abs(float(a) - float(b)) < 1e-9
     except (TypeError, ValueError):
         return str(a) == str(b)
-
-
-def lua_str(s):
-    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n") + '"'
-
-
-def manifest_row(rec):
-    """The manifest line of one done map, or None when it cannot be written: NavMeshNG.NavSnap keeps an entry only with a hex hash and sha256, an area count above 0 and a number `gen`.
-    The game's own entry (job result `manifest_entry.entry`: hash, areas, sha256, gen) wins; the farm fills what it lacks (the stub of a run without the game): its own hash of the bsp
-    (the same algorithm), the result's area count and GEN_VERSION, the sha256 of the file it collected."""
-    e = dict(rec.get("manifest_entry") or {})
-    nav = rec.get("nav") or {}
-    res = rec.get("result") or {}
-    row = {"hash": e.get("hash") or (rec.get("prefilter") or {}).get("geometry_hash"), "areas": e.get("areas") or res.get("areas"), "sha256": e.get("sha256") or nav.get("sha256"),
-           "gen": e.get("gen") if e.get("gen") is not None else res.get("gen_version")}
-
-    if not (row["hash"] and row["sha256"] and row["areas"] and row["gen"] is not None):
-        return None
-
-    return {"hash": str(row["hash"]), "areas": int(row["areas"]), "sha256": str(row["sha256"]), "gen": int(row["gen"])}
-
-
-def manifest_text(rows):
-    """Byte for byte what `NavMeshNG.NavSnap.ManifestText` writes for the same table (maps sorted by name)."""
-    lines = ["-- The meshes the addon ships (NAVSNAP1): for each map the hash of the map's geometry it was made on, the area count, the SHA-256 of maps/<map>.nav and the generator version. Written by the farm: do not edit.\n", "return {\n"]
-
-    for name in sorted(rows):
-        r = rows[name]
-        lines.append('\t[%s] = {hash = "%s", areas = %d, sha256 = "%s", gen = %d},\n' % (lua_str(name), r["hash"], r["areas"], r["sha256"], r["gen"]))
-
-    lines.append("}\n")
-
-    return "".join(lines)
-
-
-def write_manifest(ledger, out_dir):
-    """<out>/manifest.lua in the format of `NavMeshNG.NavSnap` (ready to be copied to lua/navmeshng_navshipped/manifest.lua of the addon): one entry per shipped map, keyed by the map's name (the .nav
-    next to it in <out>/maps/). Returns the number of maps written. A map whose entry cannot be complete is left out and logged."""
-    rows = {}
-
-    for rec in ledger.all():
-        if rec.get("status") != "done" or rec.get("not_shipped") or not rec.get("nav"):
-            continue
-
-        name = rec.get("map_name", rec["id"])
-        row = manifest_row(rec)
-
-        if row is None:
-            log("manifest: %s has no complete entry (hash, areas, sha256, gen): left out" % name)
-
-            continue
-
-        rows[name] = row
-
-    atomic_write(os.path.join(out_dir, "manifest.lua"), manifest_text(rows))
-
-    return len(rows)
 
 
 def build_report(records, title="Navmesh farm report"):
@@ -2313,10 +2249,9 @@ class Worker(threading.Thread):
             os.makedirs(os.path.dirname(out_nav), exist_ok=True)
             shutil.copyfile(nav_src, tmp)
             os.replace(tmp, out_nav)
-            entry_m = (res.get("manifest_entry") or {}).get("entry") or {}
             why = shipping_verdict(res, c.thresholds)
             farm_hash = (item.get("prefilter") or {}).get("geometry_hash")
-            game_hash = entry_m.get("hash") or res.get("map_hash")
+            game_hash = res.get("map_hash")
 
             if game_hash and farm_hash and game_hash == farm_hash:
                 update["hash_check"] = "match"
@@ -2329,7 +2264,7 @@ class Worker(threading.Thread):
 
             timings["total_s"] = round(time.time() - t_start, 1)
             led.update(mid, status="done", finished=iso(), timings=timings, nav={"file": "maps/%s.nav" % final_name, "bytes": size, "sha256": sha}, map_name=final_name,
-                       manifest_entry=entry_m, manifest_stub=(res.get("manifest_entry") or {}).get("stub"), not_shipped=bool(why), not_shipped_reasons=why, error=None, **{k: v for k, v in update.items() if k != "map_name"})
+                       not_shipped=bool(why), not_shipped_reasons=why, error=None, **{k: v for k, v in update.items() if k != "map_name"})
             outcome = "done"
             self.server["maps_ok"] = self.server.get("maps_ok", 0) + 1
 
@@ -2849,10 +2784,9 @@ def run_farm(a, ctx=None, source=None, entries=None, hub=None, sys_=None):
 
 def write_outputs(c, entries):
     recs = [c.ledger.get(e["id"]) for e in entries if c.ledger.get(e["id"])]
-    ship = write_manifest(c.ledger, c.out_dir)
     rep = os.path.join(c.out_dir, "report_%s.md" % time.strftime("%Y-%m-%d"))
     atomic_write(rep, build_report(recs))
-    log("farm: report %s, manifest with %d maps" % (rep, ship))
+    log("farm: report %s" % rep)
 
 
 # ----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -2869,7 +2803,7 @@ def parser():
     r.add_argument("--limit", type=int, default=0, help="only the first N of the list")
     r.add_argument("--workers", type=int, default=0, help="srcds workers; default from free RAM (about 2 GB each), half the cores, 8 on the machine in all")
     r.add_argument("--work-dir", default=None, help="the folder of the steamcmd download folder, the extraction queue and the farm's output; default: a `farm_work` folder on the fixed disk with the most free space (the choice and its numbers are printed at start)")
-    r.add_argument("--out", default=None, help="the output (maps/, manifest.lua, ledger, report); default <work-dir>/farm_out")
+    r.add_argument("--out", default=None, help="the output (maps/, ledger, report); default <work-dir>/farm_out")
     r.add_argument("--data", default=None, help="the steamcmd download folder, the queue (downloaded .gma, extracted folders), the content cache; default <work-dir>/farm_data")
     r.add_argument("--server-dir", default=DEFAULT_SERVER_DIR, help="the srcds folder (holds srcds_win64.exe and garrysmod/)")
     r.add_argument("--worktree", default=ROOT, help="the addon tree to mount (lua/ + lua/)")

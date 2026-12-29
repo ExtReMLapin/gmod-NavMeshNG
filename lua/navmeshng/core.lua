@@ -454,7 +454,7 @@ end
 --   NavMeshNG_GenerationStarted(info)        {map, cell, replace}
 --   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
---   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "shipped" | "cache" | "restored", ours}: the areas are there to be read
+--   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
 --                                            (the repair and narrow-area passes may still change links some seconds after a load)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
 
@@ -493,6 +493,7 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The work spread over frames, and the server that has to stay awake for it
 --   NavMeshNG.EveryTick(id, fn) / StopTick(id)   fn at every tick, from a timer: hook.Call stops at the first Think hook of ANY addon that returns a value
+--   NavMeshNG.SlicedJob(hook, what, state, onEnd)  one job at a time run over frames by such a timer (the navmesh repair, the sliver pass)
 --   NavMeshNG.Awake.Hold(id) / Release(id)       a dedicated server with no player hibernates (sv_hibernate_think 0, the engine's default): one Think after the map's
 --                                                start, then no Think and no timer. While something holds it the convar is 1; only a 0 is changed, and it is put back.
 
@@ -550,5 +551,89 @@ if SERVER then
 	function G.StopTick(id)
 		timer.Remove(id)
 		A.Release(id)
+	end
+
+	-- one job run over frames, a slice of state.Budget() seconds each, given up when state.Busy() (the navmesh repair, the sliver pass). what = its name in an error,
+	-- onEnd(res) = told when it ends (nil: given up). sliced.run = the run in course {co, sliceEnd, ticks, ms, maxMs}, nil: none
+	function G.SlicedJob(hook, what, state, onEnd)
+		local sliced = {}
+
+		-- the run is dropped, nobody is told
+		function sliced.Stop()
+			if sliced.run then G.StopTick(hook) end
+
+			sliced.run = nil
+		end
+
+		function sliced.Finish(res)
+			G.StopTick(hook)
+			sliced.run = nil
+			onEnd(res)
+		end
+
+		function sliced.Tick()
+			local run = sliced.run
+
+			if not run then
+				G.StopTick(hook)
+
+				return
+			end
+
+			-- a generation that begins stops the run: the mesh is going to be replaced
+			if state.Busy() and coroutine.status(run.co) ~= "dead" then
+				sliced.Finish(nil)
+
+				return
+			end
+
+			local t0 = SysTime()
+			run.sliceEnd = t0 + state.Budget()
+
+			local ok, res = coroutine.resume(run.co)
+			local ms = (SysTime() - t0) * 1000
+
+			if sliced.run ~= run then return end -- the mesh was renewed inside the slice: the run is over
+
+			run.ticks, run.ms = run.ticks + 1, run.ms + ms
+			if ms > run.maxMs then run.maxMs = ms end
+
+			if not ok then
+				ErrorNoHalt("[NavMeshNG] " .. what .. ": " .. tostring(res) .. "\n")
+				sliced.Finish(nil)
+
+				return
+			end
+
+			if coroutine.status(run.co) == "dead" then
+				if type(res) == "table" then res.ticks, res.tickMs, res.maxTickMs = run.ticks, run.ms, run.maxMs end
+
+				sliced.Finish(res)
+			end
+		end
+
+		-- runs work(yield) from the timer, which calls tick (sliced.Tick under the caller's name). Returns true | false, why
+		function sliced.Start(gates, work, tick)
+			if sliced.run then return false, "already running" end
+
+			local why = gates()
+
+			if why then return false, why end
+
+			sliced.run = {ticks = 0, ms = 0, maxMs = 0}
+
+			local function slice()
+				local run = sliced.run
+
+				if run and run.sliceEnd and SysTime() >= run.sliceEnd then coroutine.yield() end
+			end
+
+			sliced.run.co = coroutine.create(function() return work(slice) end)
+			G.EveryTick(hook, tick)
+
+			return true
+		end
+
+		return sliced
 	end
 end

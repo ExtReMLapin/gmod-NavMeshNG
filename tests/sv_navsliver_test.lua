@@ -128,18 +128,17 @@ return ({
 		NB = NavMeshNG.NavBad
 
 		if NSL then
-			real.Areas, real.Source, real.Busy, real.Budget, real.World, real.Repairing = NSL.State.Areas, NSL.State.Source, NSL.State.Busy, NSL.State.Budget, NSL.State.World, NSL.State.Repairing
+			real.Areas, real.Busy, real.Budget, real.World, real.Repairing = NSL.State.Areas, NSL.State.Busy, NSL.State.Budget, NSL.State.World, NSL.State.Repairing
 		end
 	end,
 	beforeEach = function()
 		NSL.Reset()
-		NSL.State.Source = function() return "engine" end
 		NSL.State.Busy = function() return false end
 		NSL.State.Repairing = function() return false end
 	end,
 	afterEach = function()
 		NSL.Reset()
-		NSL.State.Areas, NSL.State.Source, NSL.State.Busy, NSL.State.Budget, NSL.State.World, NSL.State.Repairing = real.Areas, real.Source, real.Busy, real.Budget, real.World, real.Repairing
+		NSL.State.Areas, NSL.State.Busy, NSL.State.Budget, NSL.State.World, NSL.State.Repairing = real.Areas, real.Busy, real.Budget, real.World, real.Repairing
 
 		for i = #saved, 1, -1 do saved[i][1]:SetString(saved[i][2]) end
 
