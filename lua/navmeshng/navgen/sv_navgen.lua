@@ -1377,6 +1377,8 @@ function NG.FatRectangles(G, opt)
 			if yield and done % NG.YIELD_EVERY == 0 then yield(done, n) end
 
 			if id[c0] == nil then
+				curCr = G.cr and G.cr[c0] or false -- NM-11: a rectangle takes the cells of its seed's kind only
+
 				local r = R.count + 1
 				local ix0, iy0, z0 = G.ix[c0], G.iy[c0], zv[c0]
 				local gx, gy = seedSlope(G, id, c0, 1, 2), seedSlope(G, id, c0, 3, 4)

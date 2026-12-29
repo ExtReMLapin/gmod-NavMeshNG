@@ -320,9 +320,9 @@ return ({
 			end
 		},
 		{
-			name = "no rectangle mixes a crouch cell with a standing one, in the default decomposition (best) and in the greedy one",
+			name = "no rectangle mixes a crouch cell with a standing one, in any decomposition (best, greedy, fat, largest), and the crouch cells of one low passage join each other",
 			func = function()
-				for _, decomp in ipairs({"best", "greedy"}) do
+				for _, decomp in ipairs({"best", "greedy", "fat", "largest"}) do
 					local G = NG.Sample(world(crawl(55)), {{13, 65, 0}}, {crouch = true})
 					local R = NG.Rectangles(G, {decomp = decomp})
 					local kind = {}
@@ -345,6 +345,7 @@ return ({
 					for _ in pairs(set) do n = n + 1 end
 
 					expect(n).to.beGreaterThan(0)
+					expect(n).to.beLessThan(5) -- one block of floor under the slab: a cover that forgets the kind made one area per crouch cell
 					expect(n < R.count).to.beTrue()
 				end
 			end
