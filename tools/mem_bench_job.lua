@@ -105,6 +105,7 @@ if want("ng") and (out.areas > 0 or A.seedMode == "world") then
 			if c:sub(1, 12) == "info_player_" or c == "gmod_player_start" then local p = e:GetPos() spawns[#spawns + 1] = {p.x, p.y, p.z} end
 		end
 		if not NavMeshNG.EngineSeeds then NavMeshNG.Include("navmeshng/navgen/sv_engineseeds.lua") end
+		RunString(file.Read("tools/engineseeds_dev.lua", "MOD"), "tools/engineseeds_dev.lua") -- WorldBounds
 		local b = A.bounds or NavMeshNG.EngineSeeds.WorldBounds()
 		seeds = NG.BuildSeeds(W, {spawns = spawns, nodes = nodes, bounds = b, spacing = A.spacing, maxFloors = A.maxFloors}, opt)
 	else

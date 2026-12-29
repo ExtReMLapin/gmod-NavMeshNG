@@ -79,6 +79,8 @@ if A.grid and A.grid > 0 then
 		NavMeshNG.Include("navmeshng/navgen/sv_engineseeds.lua")
 	end
 
+	RunString(file.Read("tools/engineseeds_dev.lua", "MOD"), "tools/engineseeds_dev.lua") -- GridPoints
+
 	local pts, st = NavMeshNG.EngineSeeds.GridPoints(A.grid, A.maxFloors)
 
 	if not pts then error("gen_start grid: " .. tostring(st)) end

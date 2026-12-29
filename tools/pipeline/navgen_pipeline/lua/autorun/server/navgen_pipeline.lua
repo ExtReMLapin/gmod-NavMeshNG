@@ -130,6 +130,7 @@ local function addSeeds(mode, cfg)
 	if cfg and (tonumber(cfg.grid) or 0) > 0 then
 		include("navgen/sv_navgen.lua")
 		include("navgen/sv_engineseeds.lua")
+		include("navgen/engineseeds_dev.lua") -- GridPoints
 		local pts, st = NavMeshNG.EngineSeeds.GridPoints(tonumber(cfg.grid), cfg.max_floors)
 		if not pts then log("grid seeds refused: %s", tostring(st)) end
 		for _, p in ipairs(pts or {}) do

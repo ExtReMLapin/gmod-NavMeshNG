@@ -66,7 +66,7 @@ def main():
         shutil.rmtree(stage_addon)
     shutil.copytree(os.path.join(HERE, "pipeline", "navgen_pipeline"), stage_addon)
     os.makedirs(os.path.join(stage_addon, "lua", "navgen"), exist_ok=True)
-    for name in ("analyse.lua", "navdump.lua"):
+    for name in ("analyse.lua", "navdump.lua", "engineseeds_dev.lua"):
         shutil.copyfile(os.path.join(HERE, name), os.path.join(stage_addon, "lua", "navgen", name))
     # fg1: the lattice seeds (--grid) use the generator's world seam and the seed planner
     for name in ("sv_navgen.lua", "sv_engineseeds.lua"):

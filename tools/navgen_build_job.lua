@@ -40,6 +40,7 @@ if not seeds and A.seedMode == "world" then
 	-- ng6 (defect found by fg1): GetModelBounds is the box of every model of the world (gm_flatgrass: top z = 15937, the 16384 u probe lines never reach the
 	-- floor at -12288: 0 lattice seeds); NavMeshNG.EngineSeeds.WorldBounds() reads m_WorldMins / m_WorldMaxs (the brushes), as the engine-seed planner does
 	if not NavMeshNG.EngineSeeds then NavMeshNG.Include("navmeshng/navgen/sv_engineseeds.lua") end
+	RunString(file.Read("tools/engineseeds_dev.lua", "MOD"), "tools/engineseeds_dev.lua") -- WorldBounds
 	local b
 	if NavMeshNG.EngineSeeds and NavMeshNG.EngineSeeds.WorldBounds then
 		b = NavMeshNG.EngineSeeds.WorldBounds()

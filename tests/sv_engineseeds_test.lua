@@ -1,5 +1,5 @@
--- Seeds for the ENGINE generator (navmesh.BeginGeneration) planned by lua/navmeshng/navgen/sv_engineseeds.lua (a development tool like sv_navgen.lua, not loaded by
--- the addon; used by tools/gen_start.lua and the headless pipeline). GLuaTest format, server realm, pure: the world is a small table of functions.
+-- Seeds for the ENGINE generator (navmesh.BeginGeneration) planned by tools/engineseeds_dev.lua (a development tool, not shipped; used by tools/gen_start.lua and
+-- the headless pipeline). GLuaTest format, server realm, pure: the world is a small table of functions.
 -- Why (fg1): every spawn of gm_flatgrass stands on a concrete platform 2048 u wide and 512 u above the grass field; the
 -- engine floods only from its seeds and never drops more than DeathDrop (200 u), so the field (99.6 % of the map) is never sampled: 52 areas instead of 853.
 -- A lattice of floor probes over the world bounds (mode "starts+grid", option) seeds the field too.
@@ -57,23 +57,6 @@ end
 local SPAWNS = {{-512, 0, 513}, {0, 0, 513}, {512, 0, 513}}
 local BOUNDS = {x0 = -4000, y0 = -4000, x1 = 4000, y1 = 4000, top = 600}
 
--- a stand-in for the navmesh library that checks its arguments and records the calls
-local function stubNav()
-	local S = {calls = {}}
-
-	function S.ClearWalkableSeeds()
-		S.calls[#S.calls + 1] = {"clear"}
-	end
-
-	function S.AddWalkableSeed(pos, normal)
-		assert(isvector(pos), "AddWalkableSeed: pos is not a Vector")
-		assert(isvector(normal), "AddWalkableSeed: normal is not a Vector")
-		S.calls[#S.calls + 1] = {"add", pos, normal}
-	end
-
-	return S
-end
-
 local function countAt(seeds, z)
 	local n = 0
 
@@ -89,6 +72,7 @@ return ({
 	beforeEach = function()
 		NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua")
 		NavMeshNG.Include("navmeshng/navgen/sv_engineseeds.lua")
+		RunString(file.Read("tools/engineseeds_dev.lua", "MOD"), "tools/engineseeds_dev.lua")
 		NG, ES = NavMeshNG.NavGen, NavMeshNG.EngineSeeds
 	end,
 	cases = {
@@ -184,20 +168,6 @@ return ({
 
 					expect(s[1] > 0 and s[2] > 0 and s[3] < 10).to.beFalse()
 				end
-			end
-		},
-		{
-			name = "fg1 Apply clears the engine's seed list first, then adds every seed in order as Vectors with an up normal",
-			func = function()
-				local S = stubNav()
-				local n = ES.Apply({{1, 2, 3}, {4, 5, 6}}, S)
-
-				expect(n).to.equal(2)
-				expect(#S.calls).to.equal(3)
-				expect(S.calls[1][1]).to.equal("clear")
-				expect(S.calls[2][2]).to.equal(Vector(1, 2, 3))
-				expect(S.calls[3][2]).to.equal(Vector(4, 5, 6))
-				expect(S.calls[2][3]).to.equal(Vector(0, 0, 1))
 			end
 		}
 	}
