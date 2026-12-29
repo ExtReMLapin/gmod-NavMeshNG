@@ -150,6 +150,11 @@ return ({
 				expect(bit.band(NG.AreaAttributes(rampW, a, {}), NG.ATTR.STAIRS)).to.equal(0)
 				local f = {x0 = 0, y0 = 0, x1 = 100, y1 = 100, zNW = 0, zNE = 0, zSE = 0, zSW = 0}
 				expect(NG.AreaAttributes(world(flat), f, {})).to.equal(0)
+
+				-- a side of the area hangs past the side of the steps (d1_trainstation_03, 2026-12-29): stairs still; not when only one line of three has steps
+				local function beside(from) return world(function(x, y) return y < from and math.max(0, math.min(96, math.floor(x / 12) * 8)) or 0 end) end
+				expect(bit.band(NG.AreaAttributes(beside(45), a, {}), NG.ATTR.STAIRS)).to.equal(NG.ATTR.STAIRS)
+				expect(bit.band(NG.AreaAttributes(beside(20), a, {}), NG.ATTR.STAIRS)).to.equal(0)
 			end
 		},
 		{

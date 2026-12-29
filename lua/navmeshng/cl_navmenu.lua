@@ -142,7 +142,7 @@ function M.Build(panel)
 
 	heading(panel, "Drawings, on your screen only: the navmesh")
 	panel:CheckBox("Draw the navmesh", "navmeshng_view_mesh")
-	panel:Help("Green: normal. Violet, hatched: crouched. Blue, with treads: stairs. Orange: beside a deep drop. Red: blocked. White: ladders. Yellow lines: links.")
+	panel:Help("Green: normal. Violet with slanted lines: crouched. Blue with lines across: stairs. Orange: one side is over a deep drop. Red: blocked. White: ladders. Yellow lines: links.")
 	panel:NumSlider("Distance (units)", "navmeshng_view_radius", 500, 20000, 0)
 	panel:NumSlider("Areas drawn at most", "navmeshng_view_max_draw", 50, 20000, 0)
 	panel:NumSlider("Height over the floor", "navmeshng_view_lift", 0, 30, 0)

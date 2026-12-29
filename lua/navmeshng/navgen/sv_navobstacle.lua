@@ -8,7 +8,7 @@
 --        nil        no wall: a door that opens (a prop_door_rotating always does, its lock is a matter of the game: who owns the house), a mover, a player, a prop (below)
 --   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze. Never one that a player or a script spawned
 --        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
---   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break. Not a frozen physics prop: a physgun
+--   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
@@ -63,8 +63,19 @@ function NO.IsFixed(ent)
 	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
 end
 
+local STEP, WAY, FLAT = 18, 64, 0.7 -- u: no higher than a step, at least this long; how much its top looks up
+
+-- a plank that lies: one that is broken leaves an area over nothing, as folding stairs do, but before that it is the only way (gm_chinatown3)
+local function isPlank(ent)
+	local size = ent:OBBMaxs() - ent:OBBMins()
+
+	return size.z <= STEP and math.max(size.x, size.y) >= WAY and ent:GetUp().z >= FLAT
+end
+
 function NO.IsFloor(ent)
-	return NO.IsFixed(ent) and DYNAMIC[ent:GetClass()] == true and ent:GetName() == "" and not (ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0)
+	if not (NO.IsFixed(ent) and DYNAMIC[ent:GetClass()] == true and ent:GetName() == "") then return false end
+
+	return not (ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0) or isPlank(ent)
 end
 
 return NO

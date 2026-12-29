@@ -152,6 +152,10 @@ return ({
 					if prev and a.GetID() - prev.GetID() == 1 then a.links[#a.links + 1] = prev end
 				end
 
+				-- the floor under the staircase and the landing over it: a tread is between two others
+				list[#list + 1] = fake(21, 0, -100, 100, 0, -7, {list[1]})
+				list[#list + 1] = fake(22, 0, 125, 100, 225, 35, {list[5]})
+
 				setCvar("navmeshng_navgen_stairs_flights", 0)
 				expect(NP.MarkStairFlights(list).marked).to.equal(0)
 				setCvar("navmeshng_navgen_stairs_flights", 1)
@@ -160,7 +164,7 @@ return ({
 				expect(res.marked).to.equal(5)
 
 				for i = 1, 5 do expect(bit.band(list[i].attr, 4096)).to.equal(4096) end
-				for i = 6, 11 do expect(list[i].attr).to.equal(0) end
+				for i = 6, 13 do expect(list[i].attr).to.equal(0) end
 
 				expect(NP.MarkStairFlights(list).marked).to.equal(0)
 			end

@@ -209,6 +209,7 @@ end
 -- riser prove nothing by themselves. With opt.areas (the list given to Detect) and opt.floor(x, y, zHint) -> z | nil (the real floor, e.g. W.floor of the generator) a flight must also have
 -- a RISER in the world: between the centres of two linked treads of the flight the floor, read every NS.FLOOR_INC (2) u, jumps by NS.RISER_JUMP (3) u or more between two samples (a 45 degree
 -- ramp rises 2 u over 2 u); at least NS.RISER_SHARE (0.6) of the linked pairs must show one. No floor read at all (nil answers) proves nothing: the flight is dropped.
+-- With opt.areas a flat area is picked only when it is a step (flatSteps; owner, 2026-12-29).
 NS.FLOOR_INC = 2
 NS.RISER_JUMP = 3
 NS.RISER_SHARE = 0.6
@@ -257,17 +258,41 @@ local function hasWorldRisers(areas, f, floor)
 	return pairsSeen > 0 and withRiser >= NS.RISER_SHARE * pairsSeen
 end
 
+-- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
+local function flatSteps(areas, riserMin, riserMax, tread)
+	local up, down = {}, {}
+
+	for _, p in ipairs(load().Pairs(areas, {})) do
+		local dz = abs(p.dz)
+
+		if dz >= riserMin and dz <= riserMax then
+			local low, high = p.dz > 0 and p.a or p.b, p.dz > 0 and p.b or p.a
+
+			if depth(areas[low], p.axis) <= tread then up[low] = true end
+			if depth(areas[high], p.axis) <= tread then down[high] = true end
+		end
+	end
+
+	return function(i)
+		local A = areas[i]
+		local flat = max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
+
+		return not flat or (up[i] and down[i]) == true
+	end
+end
+
 function NS.StairIndices(flights, opt)
 	local D = NS.DEFAULTS
 	local riserMin = (opt and opt.riserMin) or D.riserMin
 	local minRise = (opt and opt.minRise) or D.minRise
 	local areas, floor = opt and opt.areas, opt and opt.floor
 	local out, seen = {}, {}
+	local isStep = areas and flights and flights[1] and flatSteps(areas, riserMin, (opt and opt.riserMax) or D.riserMax, (opt and opt.tread) or D.tread)
 
 	for _, f in ipairs(flights or {}) do
 		if (f.minRiser or 0) >= riserMin and (f.rise or 0) >= minRise and (not (areas and floor) or hasWorldRisers(areas, f, floor)) then
 			for _, i in ipairs(f.areas) do
-				if not seen[i] then
+				if not seen[i] and (not isStep or isStep(i)) then
 					seen[i] = true
 					out[#out + 1] = i
 				end

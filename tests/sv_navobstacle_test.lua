@@ -25,6 +25,9 @@ local function fake(class, v)
 	function e.GetCollisionGroup() return v.group or COLLISION_GROUP_NONE end
 	function e.GetParent() return v.parent or NULL end
 	function e.CreatedByMap() return v.map ~= false end
+	function e.OBBMins() return v.lo or Vector(-20, -20, 0) end
+	function e.OBBMaxs() return v.hi or Vector(20, 20, 40) end
+	function e.GetUp() return v.up or Vector(0, 0, 1) end
 	function e.HasSpawnFlags(_, f) return bit.band(v.flags or 0, f) == f end
 	function e.GetInternalVariable(_, key) return ({m_bLocked = v.locked or false, m_Material = v.material or 0, m_takedamage = v.takedamage or 2})[key] end
 
@@ -152,6 +155,27 @@ return ({
 				expect(floor("prop_physics", {motion = false, flags = 8})).to.beFalse()
 				expect(floor("func_brush")).to.beFalse() -- a brush: NO.KindOf
 				expect(NO.IsFloor(NULL)).to.beFalse()
+			end
+		},
+		{
+			name = "a plank one can break is a floor until it breaks (gm_chinatown3, 2026-12-29: two of them lead to a ladder); not a crate, a plate, a plank against a wall, one the map can move or one that is no longer fixed",
+			func = function()
+				local function plank(v)
+					local all = {health = 50, lo = Vector(-8, -101, -1), hi = Vector(8, 101, 1)}
+
+					for k, x in pairs(v or {}) do all[k] = x end
+
+					return NO.IsFloor(fake("prop_dynamic", all))
+				end
+
+				expect(plank()).to.beTrue()
+				expect(plank({up = Vector(0.07, 0, 0.998)})).to.beTrue()
+				expect(plank({lo = Vector(-20, -101, -10), hi = Vector(20, 101, 10)})).to.beFalse() -- higher than a step
+				expect(plank({lo = Vector(-12, -12, 0), hi = Vector(12, 12, 2)})).to.beFalse() -- too small to be a way
+				expect(plank({up = Vector(1, 0, 0)})).to.beFalse()
+				expect(plank({name = "plank"})).to.beFalse()
+				expect(plank({map = false})).to.beFalse()
+				expect(NavMeshNG.NavPrep.GEN_OLDEST >= 27).to.beTrue()
 			end
 		},
 		{

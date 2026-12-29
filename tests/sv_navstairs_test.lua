@@ -24,6 +24,15 @@ local function flight(n, riser, firstId)
 	return a
 end
 
+-- the floor at the foot of a flight and the landing at its top, 100 u deep each: a tread is between two others
+local function ends(a, riser)
+	local n = #a
+	a[n + 1] = T(90, 0, -100, 100, 0, -riser, {[1] = true})
+	a[n + 2] = T(91, 0, n * 25, 100, n * 25 + 100, n * riser, {[n] = true})
+
+	return a
+end
+
 local free = function() return nil end
 
 return ({
@@ -75,7 +84,7 @@ return ({
 			name = "NAVREVIEW1-c StairIndices with the real floor: steps in the world keep the flight, a smooth slope under the same flat treads drops it",
 			func = function()
 				local function build()
-					local all = flight(5, 7) -- treads 25 u deep along y, 100 wide, each 7 u higher: a flight for the reader
+					local all = ends(flight(5, 7), 7) -- treads 25 u deep along y, 100 wide, each 7 u higher: a flight for the reader
 					return all
 				end
 
@@ -88,6 +97,28 @@ return ({
 				expect(#NS.StairIndices(flights, {areas = areas, floor = duneFloor})).to.equal(0)
 				expect(#NS.StairIndices(flights, {areas = areas, floor = function() return nil end})).to.equal(0) -- no floor read: nothing proved
 				expect(#NS.StairIndices(flights, {areas = areas})).to.equal(5) -- no floor given: the reader's verdict only
+			end
+		},
+		{
+			name = "StairIndices: a flat area is a step when one goes up from it and down from it within the depth of a step; not a room with a flight at each end, the floor at the foot, the corner between two flights nor the landing at the top (gm_k9, gm_late, d1_trainstation_03, 2026-12-29)",
+			func = function()
+				local up = T(2, 0, 0, 40, 40, 0, {[1] = true, [3] = true}, 4096) -- one area over five steps
+				up.zSE, up.zSW = 32, 32
+				local on = T(4, 40, 40, 80, 60, 40, {[3] = true, [5] = true}, 4096)
+				on.zNE, on.zSE = 80, 80
+				local areas = {T(1, 0, -300, 100, 0, 0, {[2] = true}), up, T(3, 0, 40, 40, 60, 40, {[2] = true, [4] = true}), on, T(5, 80, 40, 100, 60, 80, {[4] = true})}
+				local function picked()
+					local got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
+					table.sort(got)
+
+					return table.concat(got, " ")
+				end
+
+				expect(picked()).to.equal("2 4") -- the corner is a step over the first flight, level with the start of the second
+				on.zNW, on.zSW = 48, 48 -- a step under it: it is itself a step of one staircase
+				expect(picked()).to.equal("2 3 4")
+				areas[3].x0 = -300 -- a room with a flight at each end (d1_trainstation_05)
+				expect(picked()).to.equal("2 4")
 			end
 		},
 		{

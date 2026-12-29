@@ -88,7 +88,7 @@ local function isStairs(W, a, step)
 	-- the slope runs along x when the east and west edges differ more than the north and south ones
 	local alongX = math.abs((a.zNE + a.zSE) - (a.zNW + a.zSW)) >= math.abs((a.zSW + a.zSE) - (a.zNW + a.zNE))
 	local inset = 5
-	local yes = 0
+	local yes, no = 0, 0
 
 	for k = 0, 2 do
 		local zsLine, count
@@ -109,11 +109,12 @@ local function isStairs(W, a, step)
 
 		local v = holes and "no" or NG.StairsProfile(zsLine, step)
 
-		if v == "no" then return false end
+		if v == "no" then no = no + 1 end
 		if v == "yes" then yes = yes + 1 end
 	end
 
-	return yes > 0
+	-- a side line may run past the side of the steps (d1_trainstation_03)
+	return yes > 0 and no == 0 or yes == 2
 end
 
 -- an edge point (x, y, z) whose outward point (ox, oy) is over a drop of NG.CLIFF_DROP or more, or over nothing, with a clear line to it at knee height
