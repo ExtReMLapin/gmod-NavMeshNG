@@ -35,7 +35,6 @@ NB.LUMP = {PLANES = 1, TEXDATA = 2, VERTEXES = 3, TEXINFO = 6, FACES = 7, EDGES 
 local byte, sub, floor, huge = string.byte, string.sub, math.floor, math.huge
 local band = bit.band
 
-local function u8(s, i) return byte(s, i) end
 local function u16(s, i) local a, b = byte(s, i, i + 1) return a + b * 256 end
 local function i16(s, i) local v = u16(s, i) if v >= 32768 then v = v - 65536 end return v end
 local function u32(s, i) local a, b, c, d = byte(s, i, i + 3) return a + b * 256 + c * 65536 + d * 16777216 end
@@ -166,7 +165,7 @@ function NB.Parse(read, opt)
 		local o = k * 56 + 1
 
 		if o + 55 <= #s then
-			local pl, side = u16(s, o), u8(s, o + 2)
+			local pl = u16(s, o)
 			local fe, ne = i32(s, o + 4), i16(s, o + 8)
 			local ti, di = i16(s, o + 10), i16(s, o + 12)
 			local poly = {}
@@ -180,7 +179,7 @@ function NB.Parse(read, opt)
 				poly[#poly + 1] = v
 			end
 
-			faces[#faces + 1] = {plane = pl, side = side, poly = poly, flags = ti >= 0 and texFlags[ti] or 0, disp = di}
+			faces[#faces + 1] = {plane = pl, poly = poly, flags = ti >= 0 and texFlags[ti] or 0, disp = di}
 		end
 
 		tick(k)
@@ -297,10 +296,10 @@ function NB.FloorPoints(bsp, opt)
 			end
 		else
 			local pl = bsp.planes[f.plane]
-			local nz = pl and pl[3] or 0
-			local sgn = f.side == 1 and -1 or 1
 
-			if pl and nz * sgn >= slope and band(f.flags, NB.SKIP_FLAGS) == 0 and #f.poly >= 3 then
+			-- the plane as it is, whatever the face's side: vbsp gives a face the plane of the pair that looks out of the solid and writes side = planenum & 1, so the side is in the plane already.
+			-- Turned again by the side, the slabs over the ceilings are floor and the ramps on the odd plane are not
+			if pl and pl[3] >= slope and band(f.flags, NB.SKIP_FLAGS) == 0 and #f.poly >= 3 then
 				local m = #f.poly
 				local area, cx, cy, x0, y0, x1, y1 = 0, 0, 0, huge, huge, -huge, -huge
 
