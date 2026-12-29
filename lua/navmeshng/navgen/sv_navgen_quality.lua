@@ -92,7 +92,7 @@ local function cellsByRect(G, R)
 	return cellsOf
 end
 
--- the survivors in order (alive[r]), every cell and every hole pointing at its new number; the plane, mean height and extents are the working arrays
+-- the survivors in order (alive[r]; sv_navgen_borders.lua uses it too), every cell and every hole pointing at its new number; the plane, mean height and extents are the working arrays
 local function compact(G, R, W)
 	local M = {count = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}, holeAt = {}}
 	local newId = {}
@@ -120,6 +120,8 @@ local function compact(G, R, W)
 
 	return M
 end
+
+NG.CompactRects = compact
 
 local function working(G, R)
 	local Wk = {alive = {}, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}, holeAt = {}, n = {}}
@@ -513,28 +515,22 @@ end
 
 NG.PlaneZAt = planeZ
 
--- NM-16 CLAMP (navmeshng_navgen_shift_hold): a rectangle moved by NG.NudgeShift (its cells hold the body a few u off the grid, a strip through a narrow door) overlapped the area
--- beside it by the move (6.5 or 10.9 u on the 26 u grid: 147 overlaps on gm_lakeview, 195 on gm_funkis); two areas over the same floor confuse navmesh.GetNavArea. Once the
--- footprints are final (after NG.EdgeReach), each moved side that runs into a kept neighbour at the same level is cut back to that neighbour's edge (R.shClamp[r], read by
--- NG.Bounds); the side never goes behind its own grid position, so no floor is lost (keeping the side on the grid instead lost 8 of 1500 engine floor points on rp_downtown).
--- Returns the sides clamped.
-NG.CLAMP_DZ = NG.CLAMP_DZ or 4 -- u: the neighbour's plane within this of ours where they overlap is "the same floor". Measured on rp_downtown (parity job, 1500 engine floor points): 4 u keeps 97.5 % of the engine's floor, 12 u 96.3 %, the layer (36 u) 96.9 %; on gm_lakeview 26 u, 4 u leaves 47 of the 147 overlaps (12 u: 13)
+local BUCKET = 128 -- u: the side of a bucket of the grid below
 
-function NG.ClampShifted(G, R, L, keep)
-	local shx, shy = R.shx or {}, R.shy or {}
-	local B = 128
-	local grid, bnd = {}, {}
-	local n = 0
+-- the kept rectangles by the buckets that their bounds (NG.Bounds), grown by `pad`, touch: grid[gx * 100003 + gy] = {rectangles}; then their bounds and their list
+local function bucketed(G, R, L, keep, pad)
+	local grid, x0, y0, x1, y1, list = {}, {}, {}, {}, {}, {}
 
 	for r = 1, R.count do
 		if keep == nil or keep[r] then
 			local a, b, c, d = NG.Bounds(G, R, L, r)
 
-			bnd[r] = {a, b, c, d}
+			x0[r], y0[r], x1[r], y1[r] = a, b, c, d
+			list[#list + 1] = r
 
-			for gx_ = floor(a / B), floor(c / B) do
-				for gy_ = floor(b / B), floor(d / B) do
-					local k = gx_ * 100003 + gy_
+			for gx = floor((a - pad) / BUCKET), floor((c + pad) / BUCKET) do
+				for gy = floor((b - pad) / BUCKET), floor((d + pad) / BUCKET) do
+					local k = gx * 100003 + gy
 					local t = grid[k]
 
 					if not t then t = {} grid[k] = t end
@@ -545,35 +541,49 @@ function NG.ClampShifted(G, R, L, keep)
 		end
 	end
 
+	return grid, x0, y0, x1, y1, list
+end
+
+-- NM-16 CLAMP (navmeshng_navgen_shift_hold): a rectangle moved by NG.NudgeShift (its cells hold the body a few u off the grid, a strip through a narrow door) overlapped the area
+-- beside it by the move (6.5 or 10.9 u on the 26 u grid: 147 overlaps on gm_lakeview, 195 on gm_funkis); two areas over the same floor confuse navmesh.GetNavArea. Once the
+-- footprints are final (after NG.EdgeReach), each moved side that runs into a kept neighbour at the same level is cut back to that neighbour's edge (R.shClamp[r], read by
+-- NG.Bounds); the side never goes behind its own grid position, so no floor is lost (keeping the side on the grid instead lost 8 of 1500 engine floor points on rp_downtown).
+-- Returns the sides clamped.
+NG.CLAMP_DZ = NG.CLAMP_DZ or 4 -- u: the neighbour's plane within this of ours where they overlap is "the same floor". Measured on rp_downtown (parity job, 1500 engine floor points): 4 u keeps 97.5 % of the engine's floor, 12 u 96.3 %, the layer (36 u) 96.9 %; on gm_lakeview 26 u, 4 u leaves 47 of the 147 overlaps (12 u: 13)
+
+function NG.ClampShifted(G, R, L, keep)
+	local shx, shy = R.shx or {}, R.shy or {}
+	local grid, bx0, by0, bx1, by1, list = bucketed(G, R, L, keep, 0)
+	local n = 0
 	local clamp = {}
 
-	for r, f in pairs(bnd) do
+	for _, r in ipairs(list) do
 		local sx, sy = shx[r] or 0, shy[r] or 0
 
 		if sx ~= 0 or sy ~= 0 then
-			local x0, y0, x1, y1 = f[1], f[2], f[3], f[4]
+			local x0, y0, x1, y1 = bx0[r], by0[r], bx1[r], by1[r]
 			local cl = {}
 			local seen = {}
 
-			for gx_ = floor(x0 / B), floor(x1 / B) do
-				for gy_ = floor(y0 / B), floor(y1 / B) do
+			for gx_ = floor(x0 / BUCKET), floor(x1 / BUCKET) do
+				for gy_ = floor(y0 / BUCKET), floor(y1 / BUCKET) do
 					for _, o in ipairs(grid[gx_ * 100003 + gy_] or {}) do
 						if o ~= r and not seen[o] and abs(R.z[o] - R.z[r]) < G.layer then
 							seen[o] = true
 
-							local g = bnd[o]
-							local ox, oy = min(x1, g[3]) - max(x0, g[1]), min(y1, g[4]) - max(y0, g[2])
+							local ax, ay, zx, zy = bx0[o], by0[o], bx1[o], by1[o]
+							local ox, oy = min(x1, zx) - max(x0, ax), min(y1, zy) - max(y0, ay)
 
-							local cx, cy = (max(x0, g[1]) + min(x1, g[3])) / 2, (max(y0, g[2]) + min(y1, g[4])) / 2
+							local cx, cy = (max(x0, ax) + min(x1, zx)) / 2, (max(y0, ay) + min(y1, zy)) / 2
 
 							-- the same floor where they overlap (within NG.CLAMP_DZ: a neighbour much higher or lower does not cover this floor for GetNavArea's height check)
 							if ox > 0.5 and oy > 0.5 and abs(NG.PlaneZAt(G, R, o, cx, cy) - NG.PlaneZAt(G, R, r, cx, cy)) <= NG.CLAMP_DZ then
 								-- the moved side that runs into o: cut it back to o's edge, never behind the side's grid position
-								if sy > 0 and g[2] > y0 then cl[4] = max(min(cl[4] or y1, g[2]), y1 - sy)
-								elseif sy < 0 and g[4] < y1 then cl[2] = min(max(cl[2] or y0, g[4]), y0 - sy) end
+								if sy > 0 and ay > y0 then cl[4] = max(min(cl[4] or y1, ay), y1 - sy)
+								elseif sy < 0 and zy < y1 then cl[2] = min(max(cl[2] or y0, zy), y0 - sy) end
 
-								if sx > 0 and g[1] > x0 then cl[3] = max(min(cl[3] or x1, g[1]), x1 - sx)
-								elseif sx < 0 and g[3] < x1 then cl[1] = min(max(cl[1] or x0, g[3]), x0 - sx) end
+								if sx > 0 and ax > x0 then cl[3] = max(min(cl[3] or x1, ax), x1 - sx)
+								elseif sx < 0 and zx < x1 then cl[1] = min(max(cl[1] or x0, zx), x0 - sx) end
 							end
 						end
 					end
@@ -775,29 +785,7 @@ function NG.TouchLinks(W, G, R, L, keep, opt)
 	local ledge = opt.ledge -- fpinkstair: navmeshng_navgen_ledge_walk (NG.LedgeWalk)
 	local gap, into = opt.gap or 2, opt.into or 16
 	local yield = opt.yield
-	local B = 128
-	local bx0, by0, bx1, by1 = {}, {}, {}, {}
-	local grid, list = {}, {}
-
-	for r = 1, R.count do
-		if keep == nil or keep[r] then
-			local a, b, c, d = NG.Bounds(G, R, L, r)
-
-			bx0[r], by0[r], bx1[r], by1[r] = a, b, c, d
-			list[#list + 1] = r
-
-			for gx_ = floor((a - gap) / B), floor((c + gap) / B) do
-				for gy_ = floor((b - gap) / B), floor((d + gap) / B) do
-					local k = gx_ * 100003 + gy_
-					local t = grid[k]
-
-					if not t then t = {} grid[k] = t end
-
-					t[#t + 1] = r
-				end
-			end
-		end
-	end
+	local grid, bx0, by0, bx1, by1, list = bucketed(G, R, L, keep, gap)
 
 	local drop = L.drop or {}
 	L.drop = drop
@@ -825,8 +813,8 @@ function NG.TouchLinks(W, G, R, L, keep, opt)
 
 		if yield and n % 256 == 0 then yield(n, #list) end
 
-		for gx_ = floor((bx0[a] - gap) / B), floor((bx1[a] + gap) / B) do
-			for gy_ = floor((by0[a] - gap) / B), floor((by1[a] + gap) / B) do
+		for gx_ = floor((bx0[a] - gap) / BUCKET), floor((bx1[a] + gap) / BUCKET) do
+			for gy_ = floor((by0[a] - gap) / BUCKET), floor((by1[a] + gap) / BUCKET) do
 				local t = grid[gx_ * 100003 + gy_]
 
 				for i = 1, #t do

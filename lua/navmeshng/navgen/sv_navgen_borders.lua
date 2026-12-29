@@ -610,23 +610,8 @@ function NG.ShortenBorders(G, R, opt)
 		if not changed then break end
 	end
 
-	-- the survivors in order
-	local M = {count = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}}
-	local num = {}
-
-	for r = 1, count do
-		if X0[r] then
-			local k = M.count + 1
-
-			M.count, num[r] = k, k
-			M.x0[k], M.y0[k], M.x1[k], M.y1[k] = X0[r], Y0[r], X1[r], Y1[r]
-			M.z[k], M.zf[k], M.gx[k], M.gy[k] = MZ[r], ZF[r], GX[r], GY[r]
-		end
-	end
-
-	for c = 1, n do
-		if ID[c] then M.id[c] = num[ID[c]] end
-	end
+	-- the survivors in order (a rectangle that is gone has no X0)
+	local M = NG.CompactRects(G, {count = count}, {alive = X0, x0 = X0, y0 = Y0, x1 = X1, y1 = Y1, z = MZ, zf = ZF, gx = GX, gy = GY, id = ID, holeAt = {}})
 
 	GG, KIND, X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS = nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil
 	cellAt, zAt = {}, {}
