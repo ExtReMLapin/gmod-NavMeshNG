@@ -640,9 +640,9 @@ function NG.Sample(W, seeds, opt)
 				G.seedsSky = G.seedsSky + 1 -- NAVSKY1: a seed in the room of the 3D skybox starts no flood
 			elseif z ~= nil and deepAt and deepAt(x, y, z) then
 				G.seedsWater = G.seedsWater + 1 -- NAVWATER1: a seed on the lake bed starts no flood
-			elseif z ~= nil and not sd[4] and W.hidden and W.hidden(x, y, z) then
+			elseif z ~= nil and (not sd[4] or sd[7]) and W.hidden and W.hidden(x, y, z) then
 				-- no flood starts on a floor that the map does not draw (owner, 2026-12-27): the lattice finds the one that closes the map under the terrain (gm_white_forest_valley: 60 % of the surface of the mesh).
-				-- A real floor of this material, hidden under a model, is still reached on foot, or from a spawn or a ground node (sd[4])
+				-- A real floor of this material, hidden under a model, is still reached on foot, or from a spawn or a ground node (sd[4]) that stands on it: a node under the terrain that falls to it (sd[7]) says nothing of it (gm_lakeview)
 				G.seedsHidden = G.seedsHidden + 1
 			elseif z ~= nil and W.fits(x, y, z) then
 				G.seedsUsed = G.seedsUsed + 1
@@ -877,8 +877,9 @@ function NG.PointSeeds(W, points, opt, seen)
 	for i = 1, #points do
 		local p = points[i]
 		local z = W.floor(p[1], p[2], p[3])
+		local fell = z == nil
 
-		if z == nil then
+		if fell then
 			local zb, ok = W.below(p[1], p[2], p[3])
 
 			if ok == true then z = zb end
@@ -906,6 +907,7 @@ function NG.PointSeeds(W, points, opt, seen)
 			else
 				list[#list + 1] = z
 				seeds[#seeds + 1] = {p[1], p[2], z}
+				if fell then seeds[#seeds][7] = true end -- the point was not at the height of this floor
 			end
 		end
 	end
@@ -962,6 +964,7 @@ function NG.BuildSeeds(W, spec, opt)
 	local function add(list, name)
 		for i = 1, #list do
 			if name ~= "grid" then list[i][4] = true end
+			if name == "spawns" then list[i][7] = nil end -- a player who spawns in the air does fall to that floor
 
 			all[#all + 1] = list[i]
 		end

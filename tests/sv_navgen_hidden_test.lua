@@ -37,6 +37,25 @@ return ({
 			end
 		},
 		{
+			name = "a ground node under the terrain that falls to it starts nothing (gm_lakeview: a node 146 u over the slab under the map, 3700 x 740 u of mesh); a node that stands on it does, and so does a spawn over it: the player falls there",
+			func = function()
+				local function cells(W, spec)
+					local seeds = NG.BuildSeeds(W, spec)
+					expect(#seeds).to.equal(1)
+
+					return NG.Sample(W, seeds)
+				end
+
+				local G = cells(world(0), {nodes = {{260, 130, 146}}})
+				expect(G.count).to.equal(0)
+				expect(G.seedsHidden).to.equal(1)
+				expect(cells(world(0), {nodes = {{260, 130, 16}}}).count > 0).to.beTrue()
+				expect(cells(world(0), {spawns = {{260, 130, 146}}}).count > 0).to.beTrue()
+				expect(cells(world(1000), {nodes = {{260, 130, 146}}}).count > 0).to.beTrue() -- a floor one sees: as before
+				expect(NavMeshNG.NavPrep.GEN_VERSION >= 22).to.beTrue()
+			end
+		},
+		{
 			name = "it is walked on from the visible floor beside it",
 			func = function()
 				local G = NG.Sample(world(260), {{39, 130, 0}})
