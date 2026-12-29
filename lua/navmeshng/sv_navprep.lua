@@ -374,7 +374,7 @@ function NP.PlanMesh(W, spec, opt)
 		extra = {drops = NG.DropLinks(W, G, R, L, {yield = phased("jumps")}), jumps = NG.JumpLinks(W, G, R, L, {yield = phased("jumps")})}
 	end
 
-	-- what only a ladder reaches is kept (NG.Keep, NG.DropSlivers and NG.Connectivity read L.ladder)
+	-- what only a ladder reaches is kept (NG.Keep and NG.DropSlivers read L.ladder)
 	local ladders
 
 	if spec.ladders and #spec.ladders > 0 then
@@ -1021,7 +1021,7 @@ function NP.MeshSource()
 	return "engine"
 end
 
--- who made the mesh in memory -> "generator", the version of our generator (nil: not noted) | the other answers of NP.MeshSource. A shipped mesh is our generator's; with no boot flow (navmeshng_navboot 0) the records are read.
+-- who made the mesh in memory -> "generator", the version of our generator (nil: not noted) | the other answers of NP.MeshSource. With no boot flow (navmeshng_navboot 0) the records are read.
 function NP.MeshOrigin()
 	local source, made = NP.MeshSource(), NavMeshNG.NavBoot and NavMeshNG.NavBoot.last
 
@@ -1033,7 +1033,6 @@ function NP.MeshOrigin()
 		if made.ours then source = "generator" end
 	end
 
-	if source == "shipped" then source = "generator" end
 	if source ~= "generator" then return source end
 	if NP.BuiltNow() then return source, NP.GEN_VERSION end
 
@@ -1198,7 +1197,6 @@ local function finish(res, why)
 
 		NP.last = res
 		NP.last.finishedAt = os.time()
-		if NP.OnGenerated then pcall(NP.OnGenerated, NP.last) end -- NAVNOTE: remembers on disk that a generation happened (a map reload forgets NP.last)
 
 		-- the shockwave: every admin sees the fresh mesh (sv_navwave.lua; also for a mesh restored from the cache). It never breaks a generation.
 		if NavMeshNG.NavWave then pcall(NavMeshNG.NavWave.OnGenerated, res) end

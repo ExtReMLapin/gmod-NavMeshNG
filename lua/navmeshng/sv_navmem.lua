@@ -118,7 +118,7 @@ NM.OUR_DIRS = {
 	{dir = "navmeshng_navdiff", kind = "file"}, -- the snapshots of the 3D comparison (the branch navmeshng-ui): the folder is still cleaned
 	{dir = "navmeshng_navmesh_research", kind = "file"}, -- tools: navdumps, analyser and job results
 	{dir = "navmeshng_membench", kind = "file"}, -- tools/mem_bench_job.lua
-	{dir = "navmeshng_nav", kind = "cache"} -- sv_navprep.lua: `navmeshng_nav_prepare generate save`
+	{dir = "navmeshng_nav", kind = "cache"} -- sv_navprep.lua: the cache of a generation (<map>_cache.json)
 }
 
 -- NGFIX N1: OUR_DIRS plus the folders of the soldier addon (its node-graph caches, its journals), which only the bridge names (none without a soldier)

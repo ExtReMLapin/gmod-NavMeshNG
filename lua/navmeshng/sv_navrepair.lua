@@ -130,7 +130,7 @@ end
 function NR.Plan(areas, opt)
 	opt = opt or {}
 	local NL = NavMeshNG.Require("NavLint")
-	local lint = NL.Lint(areas, {walk = opt.walk, yield = opt.yield, step = NR.STEP, size = false})
+	local lint = NL.Lint(areas, {walk = opt.walk, yield = opt.yield, step = NR.STEP})
 	local deg = degrees(areas)
 	local plan = {links = {}, pairs = 0, unlinked = #lint.unlinked, refused = {}, byClass = {}}
 	-- NM-19 (fperf3): a link the sliver pass cut on purpose is not linked again (navmeshng_navrepair_keep_cuts); opt.cut(idFrom, idTo) -> bool is the seam

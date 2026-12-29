@@ -74,7 +74,6 @@ return ({
 				undo[#undo + 1] = function() cv:SetString(was) end
 				stub(GSOL.Ladder, "BuildNavLadders", function() passes = passes + 1 return 0 end)
 				stub(NP, "Generate", function() error("the generator must not run in this test") end)
-				stub(NP, "OnGenerated", nil)
 				stub(NavMeshNG.NavWave, "OnGenerated", function() end)
 				stub(NP, "last", NP.last)
 				stub(GSOL.NavFallback, "builtFor", GSOL.NavFallback.builtFor)

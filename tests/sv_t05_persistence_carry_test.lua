@@ -270,7 +270,7 @@ return ({
 				stub(NavMeshNG.NavSnap, "Verify", function() return {ours = ours} end)
 				stub(NavMeshNG.NavBoot, "last", nil)
 
-				for _, case in ipairs({{"generator", false, 0}, {"shipped", false, 0}, {"engine", true, 0}, {"engine", false, 1}, {"restore", true, 1}}) do
+				for _, case in ipairs({{"generator", false, 0}, {"engine", true, 0}, {"engine", false, 1}, {"restore", true, 1}}) do
 					source, ours = case[1], case[2]
 					local snap = NP.TakeCarry({replace = true})
 					expect(#snap.ladders).to.equal(case[3])

@@ -62,7 +62,7 @@ def parse_job_progress(st):
 
 def stage_phase(stage):
     """The job's own stage name -> the phase shown on the bar."""
-    return {"generate": "generating", "checks": "checking", "lint": "checking", "save": "saving", "manifest": "saving"}.get(stage or "", "generating")
+    return {"generate": "generating", "checks": "checking", "lint": "checking", "save": "saving", "hash": "saving"}.get(stage or "", "generating")
 
 
 class NullUI:

@@ -8,16 +8,14 @@
 --      (NavMeshNG.NavLint: touching-but-unlinked pairs judged by a body sweep, tiny areas, overlaps); args.lint = false skips the lint (the longest of the checks);
 --   4. saves the mesh as a real `.nav` with the existing writer (NavMeshNG.NavSave.Plan / Run: backup of a file that exists, navmesh.Save(), read back and parsed) into the server's
 --      maps/<this map's unique file name>.nav, never over an existing file, and reads its size and sha256 (owner's change of direction, 2026-12-13: the shipped output is a .nav, not a snapshot);
---   5. the hash of the LOADED map (NavMeshNG.NavSnap.MapHash, same bytes as the real map's file) and one manifest entry through NavMeshNG.NavSnap.WriteManifestEntry(label, navpath, opt) ->
---      entry, path | nil, why (lua/navmeshng/sv_navsnap.lua, NAVSNAP1). The entry is written to a file of its OWN (data/navmeshng_navshipped/<this map's file name>.txt, from an empty base: the
---      servers share data/, so the shared manifest.txt is never touched) which the farm deletes with the map's other files. Only when NavMeshNG.NavSnap is absent (a test without the
---      game's addon) a STUB entry (map, areas, sha256, bytes, GEN_VERSION; result.manifest_entry.stub = true) lets the pipeline run.
+--   5. the hash of the LOADED map (NavMeshNG.NavSnap.MapHash, same bytes as the real map's file): result.map_hash, which tools/farm.py compares with its own hash of the bsp
+--      (result.map_hash_error = why it could not be computed).
 -- PROGRESS (NAVFARM2): the job tells the farm script where it is with job:progress(pct, 100, "<stage>|<sub-phase>|<cells>|<areas>") (read by lua_job_status while the job runs, drives the
--- console's bar of this worker): stage = generate / checks / lint / save / manifest, sub-phase = the generator's own phase (sampling, rectangles, links, jumps, keep, areas...), pct = the
+-- console's bar of this worker): stage = generate / checks / lint / save / hash, sub-phase = the generator's own phase (sampling, rectangles, links, jumps, keep, areas...), pct = the
 -- generator's own percentage, cells = cells sampled so far, areas = areas of the mesh in memory (from the "areas" phase on).
 -- Returns ONE table (never errors for a map-level problem: ok = false, stage, error): the farm records it in its ledger. The only file written under maps/ is the new unique <name>.nav.
 -- args: label (the map's name in the ledger), options {convar = value} (default: each RELEASE convar's own default), max_seconds (900), mem_cap_mb (3500), lint (true),
---       lint_max_seconds (240), stub_manifest (true), min_spawn_dist (120).
+--       lint_max_seconds (240), min_spawn_dist (120).
 -- Research read: step 5 (generate with the RELEASE options, quality checks that need no soldier), risk 14, 16.
 
 local A = (job and job.args) or {}
@@ -463,37 +461,19 @@ local function body()
 	out.nav = {path = plan.path, bytes = res.saved.size, sha256 = res.saved.sha256, areas = res.saved.areas, ladders = res.saved.ladders, seconds = SysTime() - t2,
 		manifest_file = plan.manifest, backup_manifest_base = plan.base}
 
-	-- 5. the hash of the map and the manifest entry. `label` (the real map's name) is the name written in the entry; the hash is the one of the map LOADED (maps/<this file name>.bsp, the same
-	-- bytes as the real map's file, read by NavMeshNG.NavSnap.MapHash in 1 MB chunks spread over frames). The entry goes to a file of its own (an empty base), never to the shared manifest.txt.
-	out.stage = "manifest"
-	progress(100, "manifest", "", 0, out.areas or 0)
+	-- 5. the hash of the map LOADED (maps/<this file name>.bsp, the same bytes as the real map's file, read by NavMeshNG.NavSnap.MapHash in 1 MB chunks spread over frames)
+	out.stage = "hash"
+	progress(100, "hash", "", 0, out.areas or 0)
 	local NN = NavMeshNG.NavSnap
 
-	if NN and NN.WriteManifestEntry and NN.MapHash then
+	if NN and NN.MapHash then
 		local t3 = SysTime()
 		local hash, hwhy = NN.MapHash({map = game.GetMap(), fresh = true, yield = function() job:yield() end})
 
 		out.map_hash = hash
 		out.map_hash_seconds = SysTime() - t3
 
-		if not hash then
-			out.manifest_entry = {ok = false, error = "the map's hash could not be computed: " .. tostring(hwhy)}
-		else
-			local mfile = "navmeshng_navshipped/" .. game.GetMap() .. ".txt"
-			local ok, entry, why3 = pcall(NN.WriteManifestEntry, out.label, plan.path, {hash = hash, base = "return {}\n", out = mfile, gen = NP.GEN_VERSION})
-
-			if not ok then
-				out.manifest_entry = {ok = false, error = tostring(entry)}
-			elseif entry then
-				out.manifest_entry = {ok = true, stub = false, entry = entry, file = why3}
-			else
-				out.manifest_entry = {ok = false, error = tostring(why3)}
-			end
-		end
-	elseif A.stub_manifest ~= false then
-		out.manifest_entry = {ok = true, stub = true, entry = {map = out.label, areas = res.saved.areas, sha256 = res.saved.sha256, bytes = res.saved.size, gen_version = NP.GEN_VERSION}}
-	else
-		out.manifest_entry = {ok = false, error = "NavMeshNG.NavSnap is absent and the stub is off"}
+		if not hash then out.map_hash_error = tostring(hwhy) end
 	end
 
 	out.ok = true

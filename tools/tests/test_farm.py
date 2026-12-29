@@ -1522,7 +1522,7 @@ class TestConsole(unittest.TestCase):
         self.assertIsNone(pp({"state": "running"}))
         self.assertIsNone(pp({"progress": {"done": "x", "total": 0}}))
         self.assertEqual(pp({"progress": {"done": 400, "total": 100, "msg": ""}})["pct"], 100, "clamped")
-        self.assertEqual([farm_ui.stage_phase(x) for x in ("generate", "checks", "lint", "save", "manifest", None)], ["generating", "checking", "checking", "saving", "saving", "generating"])
+        self.assertEqual([farm_ui.stage_phase(x) for x in ("generate", "checks", "lint", "save", "hash", None)], ["generating", "checking", "checking", "saving", "saving", "generating"])
 
     def test_a_worker_row_shows_the_map_the_phase_the_generation_progress_the_areas_and_the_seconds(self):
         ui = self.make(ready=0, prefetch=12)
