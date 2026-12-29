@@ -233,9 +233,14 @@ local function generate(W, plan, fresh)
 	W.generate(function(res, why) afterBuild(W, plan, res, why) end, plan.save, fresh, plan.newVersion, plan.fromGen)
 end
 
--- a generation asked for at any time (navmesh.BeginGeneration, sv_navdetour.lua): a fresh mesh, not the cached one, saved and announced as at boot
+-- a generation asked for at any time (navmesh.BeginGeneration, sv_navdetour.lua): a fresh mesh, not the cached one, saved and announced as at boot. Refused after a person stopped one:
+-- the button of the panel calls NP.Allow first
 function NB.Rebuild(W)
 	W = W or NB.RealWorld()
+
+	local stopped = NavMeshNG.NavPrep.GivenUp()
+
+	if stopped then return false, stopped end
 
 	if working or W.busy() then return false, "a generation is already running" end
 

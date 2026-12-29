@@ -66,7 +66,7 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 
 ## Calls to the engine's generator
 
-A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Load()` and `navmesh.Reset()` also update the hooks of [API.md](API.md). The console command `nav_generate` is still the engine's. `navmeshng_detour 0` leaves the library untouched.
+A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Load()` and `navmesh.Reset()` also update the hooks of [API.md](API.md). The console command `nav_generate` is still the engine's. `navmeshng_detour 0` leaves the library untouched. After a person has stopped a generation, the call is refused until the next map (the console says so).
 
 ## Indoors and outdoors
 
@@ -91,7 +91,7 @@ What to expect: on six maps, 85 of 88 rooms marked by hand are found as marked. 
 Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. From the top:
 
 - **the navmesh of this map**, a card with a colour: red (none, or not made by NavMeshNG), orange (made by an older version: generate it again), green (up to date), blue (at work, with the progress);
-- **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone);
+- **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone). A stop holds until the next map: another addon cannot start a generation meanwhile, only this button or `navmeshng_nav_prepare generate`;
 - **the settings of the server**, kept from one start to the next: automatic generation, fast generation (off = engine raycasts only, slower, the same mesh), save, progress bar, in/out map, rooms, shockwave.
 
 To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console.

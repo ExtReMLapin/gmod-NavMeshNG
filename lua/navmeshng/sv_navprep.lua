@@ -960,8 +960,18 @@ function NP.PhaseCancelable(phase)
 	return phase ~= "clearing" and phase ~= "areas" and phase ~= "hiding"
 end
 
--- NAVGUI-1: NP.Cancel() -> true | false, reason. The coroutine is simply never resumed again: the engine's mesh was not touched yet (phases before "areas").
-function NP.Cancel()
+-- A person stopped a generation of this map: no other addon starts one (NP.StartFallback, NB.Rebuild) until the next map, or until a person asks for one (NP.Allow). Returns why, or nil.
+function NP.GivenUp()
+	return NP.givenUp == game.GetMap() and "a person stopped the generation of this map; navmeshng_generate_now starts it again" or nil
+end
+
+function NP.Allow()
+	NP.givenUp = nil
+end
+
+-- NAVGUI-1: NP.Cancel(byPerson) -> true | false, reason. The coroutine is simply never resumed again: the engine's mesh was not touched yet (phases before "areas").
+-- byPerson: it holds (NP.GivenUp), from before the end is told, where another addon may ask for a mesh at once
+function NP.Cancel(byPerson)
 	if not running then
 		return false, "no generation is running"
 	end
@@ -969,6 +979,8 @@ function NP.Cancel()
 	if not NP.PhaseCancelable(running.phase) then
 		return false, "too late to cancel: the areas are being created (the engine's mesh is already replaced)"
 	end
+
+	if byPerson then NP.givenUp = game.GetMap() end
 
 	NP.finishJob(nil, "cancelled")
 
@@ -1366,8 +1378,10 @@ function NP.StartFineThenCoarse(cell, opts, done)
 	return ok, why
 end
 
--- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph. Once per map.
+-- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph. Once per map, and never after a person stopped the generation of this one.
 function NP.StartFallback()
+	if NP.GivenUp() then return false, NP.GivenUp() end
+
 	if running or NP.attempted == game.GetMap() then
 		return false
 	end
@@ -1903,6 +1917,8 @@ function NP.RunCommand(ply, args)
 		say(ply, "REPLACES the walking mesh IN MEMORY with the one of our generator (cell " .. opts.cell .. " u, seeds: " .. (opts.spec and (#opts.spec.seeds .. " centres of the areas loaded now") or ("spawns, ground nodes, lattice" .. (NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds") == 1 and ", the map's floor faces" or ""))) ..
 			"). NOTHING is written to maps/. Reload the map to get the engine's mesh back. The memory cap (" .. tostring(NavMeshNG.NavMem and NavMeshNG.NavMem.CapMB() or "?") .. " MB) applies.")
 	end
+
+	NP.Allow()
 
 	local ok, why = NP.Start(opts, function(res, reason)
 		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`)

@@ -1,6 +1,7 @@
 -- THE TOP OF THE Q MENU PANEL, SERVER HALF (owner, 2026-12-26; the rows and the words: sh_navpanel.lua). Two commands, for the super admins of the game (NB.PANEL) and the server console:
 --   navmeshng_set <auto|fast|save|progress|zones|rooms|wave> <0|1>     one setting; it counts from the next map on (fast: from the next generation on). auto 0 also stops the generation of the map's start while the old mesh is still there
 --   navmeshng_generate_now [stop]                                 a fresh mesh for this map, saved and announced as at the map's start (NB.Rebuild); stop: gives it up while the old mesh is still there
+-- A stop by either holds until the next map: no other addon starts a generation (NP.GivenUp), only a person does, with navmeshng_generate_now or navmeshng_nav_prepare generate.
 -- PN.Publish() tells the clients the settings and the state of the mesh, at each event that changes them: no timer.
 
 local PN = NavMeshNG.NavPanel
@@ -41,7 +42,7 @@ function PN.Set(key, on)
 
 	local NB = NavMeshNG.NavBoot
 
-	if key == "auto" and not on and NB.Working() and not NB.byHand then NavMeshNG.NavPrep.Cancel() end
+	if key == "auto" and not on and NB.Working() and not NB.byHand then NavMeshNG.NavPrep.Cancel(true) end
 
 	PN.Publish()
 
@@ -49,7 +50,9 @@ function PN.Set(key, on)
 end
 
 function PN.Generate(stop)
-	if stop then return NavMeshNG.NavPrep.Cancel() end
+	if stop then return NavMeshNG.NavPrep.Cancel(true) end
+
+	NavMeshNG.NavPrep.Allow()
 
 	return NavMeshNG.NavBoot.Rebuild()
 end

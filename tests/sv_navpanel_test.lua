@@ -29,6 +29,30 @@ local function running(byHand, areas)
 	return function() finish(nil, "cancelled") end
 end
 
+-- a real job of the generator, on no seed: started by the map's start and never resumed (all is done in one frame), so nothing is built. The starts that follow are only counted: the function
+-- returned gives their number. `again` is what another addon does when it hears that the generation has ended (NavMeshNG_GenerationFinished).
+local function realJob(again)
+	local starts, start = 0, NP.Start
+	stub(NP, "attempted", nil)
+	stub(NP, "lastFail", NP.lastFail)
+	stub(NP, "givenUp", nil)
+	stub(NP, "StartFineThenCoarse", function(_, _, done) starts = starts + 1 done(nil, "made up") return true end)
+	hook.Add("NavMeshNG_GenerationFinished", "navmeshng_test_panel", function() again() end)
+	undo[#undo + 1] = function()
+		hook.Remove("NavMeshNG_GenerationFinished", "navmeshng_test_panel")
+
+		if NP.Busy() then NP.Cancel() end
+	end
+
+	NB.ranFor = nil
+	NB.Run({map = function() return "fake_navpanel" end, cvar = function() return 1 end, busy = function() return false end, say = function() end, liveAreas = function() return navmesh.GetNavAreaCount() end,
+		verify = function() return {verdict = "none", action = "regenerate", reason = "test"} end, announce = function() end,
+		generate = function(done) start({cell = 26, spec = {seeds = {}}}, done) end})
+	expect(NP.Busy()).to.beTrue()
+
+	return function() return starts end
+end
+
 return {
 	groupName = "NavMeshNG panel: settings, status, generate now (server)",
 	beforeEach = function()
@@ -131,6 +155,62 @@ return {
 				local ok, why = PN.Generate(true)
 				expect(ok).to.beFalse()
 				expect(why).to.equal("too late")
+			end
+		},
+		{
+			name = "BUG: a generation that a super admin stops is not started again by another addon (NP.StartFallback, navmesh.BeginGeneration), not even in the frame of the stop; generate now starts one, and the others may again",
+			func = function()
+				local function others()
+					NP.StartFallback()
+					navmesh.BeginGeneration()
+				end
+
+				local starts = realJob(others)
+				cmd("navmeshng_generate_now stop")
+				expect(NP.Busy()).to.beFalse()
+				expect(starts()).to.equal(0)
+				others()
+				expect(starts()).to.equal(0)
+				expect(NB.Working()).to.beFalse()
+
+				cmd("navmeshng_generate_now")
+				expect(starts()).to.equal(1)
+				NP.StartFallback()
+				expect(starts()).to.equal(2)
+			end
+		},
+		{
+			name = "BUG: the box \"auto\" that stops the generation of the map's start holds too; navmeshng_nav_prepare generate, typed by a person, starts one and ends that",
+			func = function()
+				local typed = 0
+				local starts = realJob(function() NP.StartFallback() end)
+				cmd("navmeshng_set auto 0")
+				expect(NP.Busy()).to.beFalse()
+				NP.StartFallback()
+				expect(starts()).to.equal(0)
+
+				stub(NP, "Facts", function() return {map = "gm_x", hasNavFile = true, navState = "ok", hasAin = false, areas = 50} end)
+				stub(NP, "Start", function() typed = typed + 1 return true end)
+				NP.RunCommand(nil, {}) -- the report asks for no mesh
+				NP.StartFallback()
+				expect(starts()).to.equal(0)
+				NP.RunCommand(nil, {"generate", "replace"})
+				expect(typed).to.equal(1)
+				NP.StartFallback()
+				expect(starts()).to.equal(1)
+			end
+		},
+		{
+			name = "only the stop of a person holds: not a stop that came too late, not one by a script",
+			func = function()
+				local starts = realJob(function() end)
+				NP.CurrentJob().phase = "areas"
+				cmd("navmeshng_generate_now stop")
+				expect(NP.Busy()).to.beTrue()
+				NP.CurrentJob().phase = "links"
+				expect(NP.Cancel()).to.beTrue()
+				NP.StartFallback()
+				expect(starts()).to.equal(1)
 			end
 		},
 		{
