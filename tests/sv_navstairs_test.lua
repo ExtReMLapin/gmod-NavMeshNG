@@ -1,7 +1,7 @@
 -- NM-18 (agent fmeshfix, 2026-11-27): the STAIRCASE reader (lua/navmeshng/navgen/sv_navstairs.lua, NavMeshNG.NavStairs): finds the flights of a mesh and says what is wrong with each. Pure: made-up areas in
 -- the lint's shape (NavMeshNG.NavLint). The owner: "I want the stairs not to be broken". The walks on real meshes are in tests/jobs/navstairs_job.lua.
 
-local NS
+local NS, X -- X = tests/lib/navlint.lua
 
 -- a flat tread: id, footprint, height, links to (indices), attribute
 local function T(id, x0, y0, x1, y1, z, to, attr)
@@ -41,6 +41,7 @@ return ({
 		NavMeshNG.Include("navmeshng/navgen/sv_navlint.lua")
 		NavMeshNG.Include("navmeshng/navgen/sv_navstairs.lua")
 		NS = NavMeshNG.NavStairs
+		X = CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 	end,
 	cases = {
 		{
@@ -215,7 +216,7 @@ return ({
 		{
 			name = "NM-18 stairs: a complete flight has no touching tread left unlinked, no overlap, a walk up and a walk down over its own links",
 			func = function()
-				local fl = NS.Analyse(flight(5, 7), {walk = free})
+				local fl = X.Analyse(flight(5, 7), {walk = free})
 
 				expect(#fl).to.equal(1)
 				expect(#fl[1].unlinked).to.equal(0)
@@ -232,7 +233,7 @@ return ({
 				local a = flight(5, 7)
 				a[3].to[4], a[4].to[3] = nil, nil
 
-				local fl = NS.Analyse(a, {walk = free})
+				local fl = X.Analyse(a, {walk = free})
 
 				expect(#fl[1].unlinked).to.equal(1)
 				expect(fl[1].unlinked[1].ida).to.equal(103)
@@ -254,7 +255,7 @@ return ({
 				a[#a + 1] = T(300, 30, 50, 60, 100, 20, {[3] = true, [4] = true})
 				a[3].to[6], a[4].to[6] = true, true
 
-				local fl = NS.Analyse(a, {walk = free})
+				local fl = X.Analyse(a, {walk = free})
 
 				expect(#fl[1].unlinked).to.beGreaterThan(0)
 
@@ -270,7 +271,7 @@ return ({
 				local b = flight(5, 7)
 				b[3].to[4], b[4].to[3] = nil, nil
 
-				local fb = NS.Analyse(b, {walk = free})
+				local fb = X.Analyse(b, {walk = free})
 				expect(fb[1].unlinked[1].way).to.beFalse()
 			end
 		},
@@ -280,11 +281,11 @@ return ({
 				local a = flight(5, 7)
 				a[3].to[4], a[4].to[3] = nil, nil
 
-				local wall = NS.Analyse(a, {walk = function() return "wall" end})
+				local wall = X.Analyse(a, {walk = function() return "wall" end})
 				expect(wall[1].unlinked[1].defect).to.beFalse()
 				expect(wall[1].unlinked[1].why).to.equal("wall")
 
-				local cut = NS.Analyse(a, {walk = free, whyGen = function() return "cut:riser" end})
+				local cut = X.Analyse(a, {walk = free, whyGen = function() return "cut:riser" end})
 				expect(cut[1].cut).to.equal(1)
 			end
 		},
@@ -295,7 +296,7 @@ return ({
 				a[3].zNW, a[3].zNE, a[3].zSE, a[3].zSW = 28, 28, 28, 28
 				a[4].zNW, a[4].zNE, a[4].zSE, a[4].zSW = 35, 35, 35, 35
 
-				local fl = NS.Analyse(a, {walk = free})
+				local fl = X.Analyse(a, {walk = free})
 
 				expect(#fl).to.equal(1)
 				expect(fl[1].steep).to.equal(1)
@@ -310,7 +311,7 @@ return ({
 				local a = flight(5, 7)
 				a[#a + 1] = T(900, 10, 30, 90, 70, 9, {})
 
-				local fl = NS.Analyse(a, {walk = free})
+				local fl = X.Analyse(a, {walk = free})
 
 				expect(fl[1].overlaps).to.beGreaterThan(0)
 			end

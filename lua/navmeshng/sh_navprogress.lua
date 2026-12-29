@@ -10,36 +10,35 @@ NavMeshNG = NavMeshNG or {}
 local NPG = {}
 NavMeshNG.NavProgress = NPG
 
-NPG.PHASES = {"sampling", "rectangles", "links", "jumps", "keep", "edges", "clearing", "areas", "hiding", "saving", "zones", "rooms", "sending", "dump"}
+NPG.PHASES = {"sampling", "rectangles", "links", "jumps", "keep", "edges", "clearing", "areas", "hiding", "saving", "zones", "rooms", "sending"}
 NPG.LABELS = {
 	sampling = "Sampling...", rectangles = "Rectangles...", links = "Links...", jumps = "Jump links...", keep = "Sorting the pieces...", edges = "Checking the edges...", clearing = "Removing the old mesh...", areas = "Creating the areas...",
 	hiding = "Cover points...", -- FNAVHIDE: the corners soldiers take cover at, computed for OUR mesh at the end of a generation (navgen/sv_navhiding.lua)
 	saving = "Saving...", -- from here on: what follows the mesh, on the same bar (sv_navafter.lua)
 	zones = "Indoor and outdoor...", -- the in/out map (sv_zones.lua); a bar of its own when it is computed alone
 	rooms = "Rooms...", -- the rooms and the openings (sv_rooms.lua); the same
-	sending = "Sending to the players...", -- the mesh, for the shockwave (sv_navwave.lua)
-	dump = "Writing the mesh..." -- the mesh dump of the branch navmeshng-ui; never sent on main
+	sending = "Sending to the players..." -- the mesh, for the shockwave (sv_navwave.lua)
 }
 -- the share of the time of each phase, MEASURED on gm_construct: the sampling is most of it
 -- (gm_construct, world seeds, 26 u, 1.47 M cells, 39 561 areas: sampling 39.4 s, rectangles 2.6, links 4.5, keep 0.2, areas 66 s: the lift traces of the big areas;
 -- FNAVHIDE: hiding 5 s = 4 %, taken from the areas)
-NPG.WEIGHTS = {sampling = 0.34, rectangles = 0.03, links = 0.04, jumps = 0.02, keep = 0.01, edges = 0.01, clearing = 0.03, areas = 0.43, hiding = 0.04, saving = 0.005, zones = 0.015, rooms = 0.02, sending = 0.01, dump = 0} -- dump is not part of a generation: it has its own bar (NPG.New({dump = 1}), navmeshng_navnote done), so its share of a generation is 0
+NPG.WEIGHTS = {sampling = 0.34, rectangles = 0.03, links = 0.04, jumps = 0.02, keep = 0.01, edges = 0.01, clearing = 0.03, areas = 0.43, hiding = 0.04, saving = 0.005, zones = 0.015, rooms = 0.02, sending = 0.01}
 NPG.SEND_INTERVAL = 0.25 -- 4 messages a second at most
 NPG.MAX_BEFORE_END = 0.99
 NPG.ETA_STEADY = 1.3 -- the last three estimates of the time left within this ratio: shown
 
 -- The words of the bar (English only: owner, 2026-12-13). The bar shows a title, the phase and the percent, nothing else.
-local TITLE, DUMP_TITLE, DUMP_DONE = "Navmesh", "Mesh notes", "Mesh written"
+local TITLE = "Navmesh"
 
 -- the line of the bar for a decoded message (NPG.Decode): "Navmesh: Sampling...  12 %"
 function NPG.Title(s)
 	if s.state == 1 then
-		return (s.phase == "dump" and DUMP_DONE or (TITLE .. ": done"))
+		return TITLE .. ": done"
 	elseif s.state == 2 then
 		return TITLE .. ": failed"
 	end
 
-	return (s.phase == "dump" and DUMP_TITLE or TITLE) .. ": " .. (NPG.LABELS[s.phase] or "...") .. "  " .. s.pct .. " %"
+	return TITLE .. ": " .. (NPG.LABELS[s.phase] or "...") .. "  " .. s.pct .. " %"
 end
 
 -- why a mesh that was there is made again, in a coloured tag beside the title, for every player (owner, 2026-12-29): p.newVersion, our mesh was made by a version of the generator that is not kept any more;
@@ -65,8 +64,6 @@ end
 --   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav)
 --          {ok = false, why = "..."}                                                          it could not be built
 --          {cancelled = true} or {ok = false, why = "cancelled"}                              the run was stopped
-NPG.END_MAX = 200 -- bytes: the chat limit is 255 with the prefix (NavMeshNG.Chat.MAX)
-
 function NPG.EndText(info)
 	if info.cancelled or (not info.ok and info.why == "cancelled") then return "The navmesh generation was cancelled." end
 

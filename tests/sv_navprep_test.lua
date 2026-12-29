@@ -1,6 +1,6 @@
 -- Tests of the map preparation (lua/navmeshng/sv_navprep.lua; research N-2 "prepare this map" command, N-3 the map with neither .nav nor .ain),
 -- GLuaTest format, server realm, one frame. Pure parts: the .nav header check ("out of date"), the report of what the map has, the pieces of a mesh,
--- the command's arguments, the coarse mesh planned over a synthetic world (the generator's seam), the snapshot written to data/navmeshng_nav. The
+-- the command's arguments, the coarse mesh planned over a synthetic world (the generator's seam), the snapshot as plain data. The
 -- building on a real map and the command itself are in tests/jobs/navprep_job.lua. Nothing is ever written to garrysmod/maps.
 
 local NP, NF
@@ -17,6 +17,11 @@ end
 local function stub(tbl, key, fn)
 	savedFns[#savedFns + 1] = {tbl, key, tbl[key]}
 	tbl[key] = fn
+end
+
+-- a helper of tests/ (not under lua/: read from the mounted worktree)
+local function lib(path)
+	return CompileString(file.Read(path, "MOD"), path)()
 end
 
 -- a file reader that gives the values it was handed, in order (the real one is a file handle)
@@ -184,7 +189,6 @@ return ({
 			name = "N-2: the module is there, with its switches off and its limits stated",
 			func = function()
 				expect(NP).to.exist()
-				expect(NavMeshNG.Cvar("navmeshng_fallback_generate")).to.equal(0)
 				expect(NP.COARSE_CELL).to.equal(26)
 				expect(NP.SAVE_DIR).to.equal("navmeshng_nav")
 			end
@@ -247,6 +251,7 @@ return ({
 				expect(text).to.contain("no navmesh")
 				expect(text).to.contain("no node graph")
 				expect(text).to.contain("navmeshng_nav_prepare generate")
+				expect(text:find("save", 1, true)).to.beNil()
 			end
 		},
 		{
@@ -274,26 +279,22 @@ return ({
 			end
 		},
 		{
-			name = "N-2 arguments: generate, save, fine; anything else is listed as unknown (never guessed)",
+			name = "N-2 arguments: generate, fine; anything else is listed as unknown (never guessed)",
 			func = function()
 				local a = NP.ParseArgs({})
 				expect(a.generate).to.beFalse()
-				expect(a.save).to.beFalse()
 				local b = NP.ParseArgs({"generate"})
 				expect(b.generate).to.beTrue()
-				expect(b.save).to.beFalse()
 				-- the owner, 2026-12-13: "by default the generation is fine and from the spawns, so that it makes the most and the best areas possible"
 				expect(b.fine).to.beTrue()
 				expect(NP.ParseArgs({"generate", "coarse"}).fine).to.beFalse()
-				local c = NP.ParseArgs({"Generate", "SAVE", "fine"})
+				local c = NP.ParseArgs({"Generate", "FINE"})
 				expect(c.generate).to.beTrue()
-				expect(c.save).to.beTrue()
 				expect(c.fine).to.beTrue()
 				local d = NP.ParseArgs({"generate", "wipe"})
 				expect(d.unknown[1]).to.equal("wipe")
-				-- `save` alone would have nothing to save when the map has a mesh of its own: it saves what is in memory, but only with generate
-				local e = NP.ParseArgs({"save"})
-				expect(e.generate).to.beFalse()
+				-- the word of the text file that only the tests read is gone (the mesh is kept by the cache)
+				local e = NP.ParseArgs({"generate", "save"})
 				expect(e.unknown[1]).to.equal("save")
 			end
 		},
@@ -471,14 +472,6 @@ return ({
 			end
 		},
 		{
-			name = "N-2 saving: the file goes to data/navmeshng_nav/<map>.json, never to maps/, whatever the map name holds",
-			func = function()
-				expect(NP.SavePath("gm_construct")).to.equal("navmeshng_nav/gm_construct.json")
-				expect(NP.SavePath("../maps/evil")).to.equal("navmeshng_nav/___maps_evil.json")
-				expect(NP.SavePath("a b/c")).to.equal("navmeshng_nav/a_b_c.json")
-			end
-		},
-		{
 			name = "N-2 snapshot: areas and links survive the trip to JSON (flat numbers, links by index)",
 			func = function()
 				local snap = {areas = {
@@ -502,55 +495,7 @@ return ({
 			end
 		},
 		{
-			-- FIX-2 (2026-11-26): util.JSONToTable gives back at most 15 000 items of an array, so NP.Save (format 1, the numbers as JSON arrays) came back short for a mesh of
-			-- more than 1 250 areas (12 numbers each): the file of gm_construct's 3 536 areas lost two thirds of its areas.
-			name = "N-2 saving: a mesh of 3 000 areas is written whole and read back whole (FIX-2, the 15 000 items of util.JSONToTable)",
-			func = function()
-				local N = 3000
-				local snap = {areas = {}}
-
-				for i = 1, N do
-					local x = (i % 60) * 26
-					local y = math.floor(i / 60) * 26
-					snap.areas[i] = {id = 1000 + i, c = {x, y, 5, x + 26, y, 5, x + 26, y + 26, 6.5, x, y + 26, 6}, to = {}, attr = (i % 7 == 0) and 4096 or 0}
-				end
-
-				for i = 1, N - 1 do
-					snap.areas[i].to[1] = 1000 + i + 1
-				end
-
-				-- the premise (the engine's limit): the plain JSON arrays of format 1 are cut; if this ever fails the engine changed and the text format may go
-				local cut = util.JSONToTable(util.TableToJSON(NP.EncodeSnapshot(snap, {map = "gm_x", bspSize = 1})))
-				expect(#cut.corners < N * 12).to.beTrue()
-
-				-- NP.Save itself, for a map name of its own (the real file of the map is never touched), with the snapshot stubbed
-				stub(game, "GetMap", function() return "navmeshng_fix2_test" end)
-				stub(NP, "Snapshot", function() return snap end)
-				local path, n = NP.Save()
-				expect(path).to.equal("navmeshng_nav/navmeshng_fix2_test.json")
-				expect(n).to.equal(N)
-				local text = file.Read(path, "DATA")
-				file.Delete(path)
-				file.Delete("navmeshng_nav/navmeshng_fix2_test_old.json")
-				expect(isstring(text)).to.beTrue()
-				local back = NP.DecodeSnapshot(util.JSONToTable(text))
-				expect(#back.areas).to.equal(N)
-				expect(back.areas[N].id).to.equal(1000 + N)
-				expect(back.areas[N].c[10]).to.equal(snap.areas[N].c[10])
-				expect(back.areas[N].c[9]).to.equal(6.5)
-				expect(back.areas[7].attr).to.equal(4096)
-				local links = 0
-
-				for _, a in ipairs(back.areas) do
-					links = links + #a.to
-				end
-
-				expect(links).to.equal(N - 1)
-				expect(back.areas[100].to[1]).to.equal(101)
-			end
-		},
-		{
-			name = "N-2 saving: a file written by the old format (JSON arrays) is still read",
+			name = "N-2 snapshot: the JSON arrays of an encoded snapshot decode back",
 			func = function()
 				local snap = {areas = {
 					{id = 5, c = {0, 0, 0, 26, 0, 0, 26, 26, 0, 0, 26, 0}, to = {6}},
@@ -559,6 +504,33 @@ return ({
 				local back = NP.DecodeSnapshot(util.JSONToTable(util.TableToJSON(NP.EncodeSnapshot(snap, {map = "gm_x", bspSize = 1}))))
 				expect(#back.areas).to.equal(2)
 				expect(back.areas[2].to[1]).to.equal(1)
+			end
+		},
+		{
+			name = "by default a generation keeps no diagnostic: no summary of its seeds, no callback for the ones it rejects",
+			func = function()
+				local got
+				stub(NP, "PlanMesh", function(_, _, opt) got = opt return nil, "stopped by the test" end)
+				local res, why = NP.Generate({world = room(520), spec = {spawns = {}}, replace = true})
+				expect(res).to.beNil()
+				expect(why).to.equal("stopped by the test")
+				expect(got.keepDiag).to.beNil()
+				expect(got.onReject).to.beNil()
+			end
+		},
+		{
+			name = "tests/lib/navnote.lua: asked, a plan gives the seeds it started from and the ones the generator rejected",
+			func = function()
+				local note = lib("tests/lib/navnote.lua")
+				local po = {}
+				local diag = note.Watch(po)
+				local plan = NP.PlanMesh(room(520), {spawns = {{260, 260, 0}, {900, 900, 0}}}, po)
+				note.Seeds(diag, plan)
+				expect(plan.diag).to.beNil()
+				expect(#diag.seeds).to.equal(4)
+				expect(diag.seeds[1]).to.equal(260)
+				expect(diag.seeds[4]).to.equal(1) -- 1: a trusted seed (a spawn, a ground node)
+				expect(table.concat(diag.rejected, " ")).to.equal("900 900 0 2") -- 2: a spawn with no floor or no room for the body
 			end
 		},
 		{
@@ -610,35 +582,6 @@ return ({
 				local plan = NP.PlanMesh(room(520), {bounds = {x0 = -200, y0 = -200, x1 = 720, y1 = 720, top = 500}, spacing = 200}, {})
 				expect(plan).to.exist()
 				expect(plan.G.count).to.equal(361)
-			end
-		},
-		{
-			name = "N-3 the seam: a map with no navmesh and no node graph starts the coarse generation only with navmeshng_fallback_generate 1",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				local started = 0
-				local realExists = file.Exists
-				stub(NF, "HasMesh", function() return false end)
-				stub(file, "Exists", function(path, where)
-					if tostring(path):find("%.nav$") then return false end
-
-					return realExists(path, where)
-				end)
-				stub(file, "Open", function() return nil end)
-				stub(NP, "StartFallback", function() started = started + 1 return true end)
-				setCvar("navmeshng_navfallback", 1)
-
-				setCvar("navmeshng_fallback_generate", 0)
-				local built, why = NF.Ensure({nocache = true})
-				expect(built).to.beFalse()
-				expect(why).to.contain("no node graph")
-				expect(started).to.equal(0)
-
-				setCvar("navmeshng_fallback_generate", 1)
-				built, why = NF.Ensure({nocache = true})
-				expect(built).to.beFalse()
-				expect(why).to.contain("no node graph")
-				expect(started).to.equal(1)
 			end
 		},
 		{

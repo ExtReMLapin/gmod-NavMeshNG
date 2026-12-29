@@ -21,7 +21,7 @@ local GREEN, RED, BAR = Color(90, 200, 110), Color(230, 70, 60), Color(80, 160, 
 local HINT = Color(200, 200, 200)
 local TAG, TAG_TEXT = Color(240, 165, 50), Color(25, 20, 10)
 
-local NOT_A_MESH = {zones = true, rooms = true, dump = true} -- the bars of the passes that are not the generation
+local NOT_A_MESH = {zones = true, rooms = true} -- the bars of the passes that are not the generation
 
 -- the line under the bar, nil: none. Only for who can change the setting, while it is on
 function V.Hint(s, ply)

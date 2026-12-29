@@ -218,7 +218,7 @@ return ({
 					expect(P.Hint({phase = "sampling", state = 0}, guest)).to.beNil()
 					expect(P.Hint({phase = "sampling", state = 1}, super)).to.beNil()
 
-					for _, phase in ipairs({"zones", "rooms", "dump"}) do expect(P.Hint({phase = phase, state = 0}, super)).to.beNil() end
+					for _, phase in ipairs({"zones", "rooms"}) do expect(P.Hint({phase = phase, state = 0}, super)).to.beNil() end
 
 					on = false
 					expect(P.Hint({phase = "sampling", state = 0}, super)).to.beNil()

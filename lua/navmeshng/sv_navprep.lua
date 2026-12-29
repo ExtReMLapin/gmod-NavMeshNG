@@ -2,23 +2,22 @@
 --
 -- N-2 (research T3 "Prepare this map" command): `navmeshng_nav_prepare` (superadmin) reports in chat and console what the map has (a .nav file? out of date? a
 --     node graph? how many areas? connected in how many pieces?). With the argument `generate` it builds a mesh IN MEMORY with the generator of
---     lua/navmeshng/navgen (progress printed while it runs, spread over frames) and reports; with `generate save` it also writes the areas to
---     data/navmeshng_nav/<map>.json. NOTHING is ever written to garrysmod/maps (no .nav): saving to the engine's file is a separate step for the owner
+--     lua/navmeshng/navgen (progress printed while it runs, spread over frames) and reports. NOTHING is ever written to garrysmod/maps (no .nav): saving to the engine's file is a separate step for the owner
 -- (navmesh.Save replaces maps/<map>.nav without asking). That separate step now exists: navmeshng_nav_save
 --     (sv_navsave.lua, NAVSAVE-1: a typed command, a backup first, never by itself).
 -- N-3 (the .ain node graph fallback itself is soldier/sv_navfallback.lua: NF.ParseAin, PlanTiles, Build, Ensure): a map with NEITHER a .nav nor an .ain
---     gets a coarse mesh from the same generator when navmeshng_fallback_generate is 1 (default 0): NF.Ensure starts it, in the background, over several frames.
+--     gets a coarse mesh from the same generator: NF.Ensure asks for it (NP.StartFallback), in the background, over several frames.
 --     The generator is only USED here (seeds without an engine mesh: NG.BuildSeeds, NG.Sample, NG.Rectangles, NG.Links, NG.Keep, NG.ToNavMesh).
 --
 --   NP.ParseNavHeader(reader) -> {version, subVersion, bspSize, analyzed} | nil, reason      the .nav file's header
 --   NP.NavState(header, bspSize) -> "ok" | "out_of_date" | "unknown"
 --   NP.PieceSummary(sizes) -> {areas, pieces, biggest, fraction}                              from NF.PieceSizes()
 --   NP.Report(facts) -> lines                                                                the text of the command (a pure function)
---   NP.ParseArgs(args) -> {generate, save, fine, unknown}
+--   NP.ParseArgs(args) -> {generate, replace, fine, coarse, fresh, seed, unknown}
 --   NP.PlanMesh(W, spec, opt) -> plan | nil, reason       seeds, sampling, rectangles, links, keep: pure over the world seam W (tests use a made-up one)
 --   NP.Generate(opts) -> result | nil, reason             plan + the areas in memory (navmesh.CreateNavArea), in the caller's frames (opts.tick)
 --   NP.Start(opts, onDone) -> started, reason             the same, spread over frames by a timer that lives only while it runs
---   NP.Snapshot() / EncodeSnapshot / DecodeSnapshot / Save() / SavePath(map)    the areas as plain data, and data/navmeshng_nav/<map>.json
+--   NP.Snapshot() / EncodeSnapshot / DecodeSnapshot / SaveCache / LoadCache       the areas as plain data, and data/navmeshng_nav/<map>_cache.json
 
 NavMeshNG = NavMeshNG or {}
 
@@ -30,16 +29,14 @@ NP.FINE_CELL = 13
 NP.SAVE_DIR = "navmeshng_nav"
 NP.LADDERS_MAX = 10000 -- O3: above this many areas the ladders are not joined to a built mesh at the end (one call: 7 s on 39 561 areas); NAVREVIEW1-b: only when gsol_ladders_slice_ms is 0, otherwise the joins run in slices
 NP.PIECES_MAX = 20000 -- O3: above this many areas the report does not count the connected pieces (a walk over every link in one frame: 11 s on gm_boreas)
-NP.SLICE = 0.008 -- seconds of work per frame while a generation runs (the default of navmeshng_navprep_ms_per_frame)
 
-NavMeshNG.AddCvar("navmeshng_fallback_generate", "0", "1: on a map with neither a navmesh nor a node graph (.ain), build a coarse mesh in memory with the addon's generator (a few seconds to a minute, spread over frames; never written to maps/); 0: soldiers cannot walk there (N-3)")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cell", "13", "Side in units of the grid of the mesh built on a map with none: 13 (the default since 2026-12-13: the most and the best areas; when the map is too big for it, the 26 u grid is used instead, once) or 26 (the body's width: a quarter of the memory and time)")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_cap", "0", "Most grid cells a mesh of the addon's generator may use; 0 (the default) = what the memory cap allows (10 GB on a 64-bit game, 1.5 GB on a 32-bit one; 220 bytes a cell at the peak: about 7 million cells for 1500 MB). The cells are estimated BEFORE the build: a bigger map is refused at once with the numbers instead of eating the memory")
-NavMeshNG.AddCvar("navmeshng_navprep_ms_per_frame", "8", "O3: milliseconds of work per frame of a generation of the addon's navmesh generator (navmeshng_nav_prepare generate, navmeshng_fallback_generate): every phase (sampling, rectangles, links, areas) hands the frame back after this, so the game does not freeze (1 to 100; more = faster but jerkier)")
+NavMeshNG.AddCvar("navmeshng_navprep_ms_per_frame", "8", "O3: milliseconds of work per frame of a generation of the addon's navmesh generator (navmeshng_nav_prepare generate, the mesh of a map with none): every phase (sampling, rectangles, links, areas) hands the frame back after this, so the game does not freeze (1 to 100; more = faster but jerkier)")
 NavMeshNG.AddCvar("navmeshng_navprep_idle_ms_per_frame", "30", "NAVSPEED3: milliseconds of work per frame of a generation (and of the passes that follow it) while NO human player is connected (a dedicated server alone, a server with only bots): nobody feels a long frame there, and 30 ms instead of 8 made the same generation 7 to 15 % faster on a real-time server ( 6.1). With a human connected the 8 ms of navmeshng_navprep_ms_per_frame stay. The larger of the two numbers is used. 0 = off, always navmeshng_navprep_ms_per_frame (0 to 100; 0 turns it off)")
 NavMeshNG.AddCvar("navmeshng_navprep_keep_awake", "1", "1 (default) = while the addon builds or works on the mesh, a dedicated server with no player is kept awake (sv_hibernate_think 1, put back to 0 after): a hibernating server runs no Lua at all, so the build would stop until somebody joins. 0 = never touch sv_hibernate_think")
 NavMeshNG.AddCvar("navmeshng_nav_cache_generate", "1", "NAVSPEED4: 1 (default) = `navmeshng_nav_prepare generate replace` (and the Navigation window's Generate) reads the mesh it made earlier for this map from data/navmeshng_nav/<map>_cache.json instead of building it again when the file's signature fits (the same map file, generator version, grid, decomposition and every option that changes the areas): 6 s for 14 594 areas against 61 s (gm_lakeview; most of the 6 s is the engine taking the old areas away), the mesh is the same (corners, attributes, links), the hiding spots and the blocked marks are computed again as after a build; after a build the file is written (about 2.4 MB, in data/, never in maps/). Any other option, another map file or a new generator version builds it. Add the word `fresh` to build it once without the cache. 0 = never read and never written")
-NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (navmeshng_fallback_generate, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
+NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (for a map with none, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
 NavMeshNG.AddCvar("navmeshng_navgen_attributes", "1", "O3 E8 (ON by default since 2026-12-13, owner: options are on unless there is a reason): 1 = the mesh our generator builds marks its areas STAIRS (steps, not a ramp), CLIFF (an edge over a drop of 300 u), NO_JUMP (a ceiling under 90 u) and PRECISE (a corridor the body barely fits), as the engine's generator does; they act on the soldier only with the soldier addon's nav_stairs, nav_cliff and nav_attributes settings. 0 = no attribute")
 NavMeshNG.AddCvar("navmeshng_navgen_stairs_flights", "1", "NAVREVIEW1-c: 1 = with navmeshng_navgen_attributes, the treads of every staircase of the generated mesh (our generator cuts a flight into one flat area per step, so the per-area rule never marked one: gm_construct, 8 real flights, 0 marked) get STAIRS, found by the staircase reader (all risers of the flight 6 u or more, a climb of 12 u or more; a hillside of 2 to 5 u steps is not a staircase); 0 = only the per-area rule")
 
@@ -65,8 +62,6 @@ NavMeshNG.AddCvar("navmeshng_navgen_relink", "1", "NM-16: 1 (default) = the addo
 NavMeshNG.AddCvar("navmeshng_navgen_shift_hold", "1", "NM-16: 1 (default) = an area of the addon's navmesh generator that was moved a few units to follow the soldier's body through a narrow door (navmeshng_navgen_nudge) stops its moved side where the area beside it starts, so it never overlaps that area (two areas covering the same floor confuse the soldier's position); 0 = the whole area moves as before")
 NavMeshNG.AddCvar("navmeshng_navgen_ledge_walk", "1", "fpinkstair (a defect fix, found on the Workshop map gm_pinkhouse): 1 (default) = when the addon's navmesh generator tests whether a soldier can walk between two touching areas a step apart (<= 18 u) and the straight line is refused because the body's back edge is still over the ledge it leaves (the landing of a stair above the first tread: the first floor of the Pink House was cut off, no link up or down), it also tries the way a walker takes: level to the edge then the drop (down), lift then level (up); a wall in the way still refuses it; 0 = the straight line only, as before")
 NavMeshNG.AddCvar("navmeshng_navgen_drop_slivers", "1", "fsliverdoor (a defect fix, found on the Workshop map gm_floot_derws): 1 (default) = the addon's navmesh generator drops a narrow area (a side under 32 u) that the soldier's body fits at none of nine places of and that no sweep along it crosses (a row of floor between a wall and the big area beside it, next to a door frame): the sliver pass NM-19 used to cut its links and leave it, so a soldier standing there had no start area for his path. Never dropped when it is the only bridge between two parts of the mesh. 0 = as before")
-NavMeshNG.AddCvar("navmeshng_navnote_keep", "1", "NAVNOTE: 1 = a generation keeps a small summary of itself for navmeshng_navnote (the seeds, the seeds it rejected, the rectangles NG.Keep dropped with their footprint; at most 200 000 numbers, none of the grid): it lets the note say WHY a spot has no zone. Invisible, the mesh is byte-identical; 0 = keeps nothing")
-NP.DIAG_MAX = 200000 -- the hard cap on the numbers kept by navmeshng_navnote_keep
 
 local ABORT = {} -- thrown by the progress callback when the cap is passed
 
@@ -165,13 +160,13 @@ function NP.Report(facts)
 	end
 
 	if areas == 0 and not facts.hasNavFile then
-		lines[#lines + 1] = "- to build a mesh now, in memory only: navmeshng_nav_prepare generate (add `save` to also write data/navmeshng_nav/" .. tostring(facts.map) .. ".json; `fine` for a finer grid)"
+		lines[#lines + 1] = "- to build a mesh now, in memory only: navmeshng_nav_prepare generate (`fine` for a finer grid)"
 	end
 
 	return lines
 end
 
--- navmeshng_nav_prepare [generate [replace] [save] [fine | coarse] [fresh] [seed=mesh|engine|spawns]]   (NAVSPEED4: `fresh` = do not read the mesh cache, build it)
+-- navmeshng_nav_prepare [generate [replace] [fine | coarse] [fresh] [seed=mesh|engine|spawns]]   (NAVSPEED4: `fresh` = do not read the mesh cache, build it)
 -- O3 (the owner, 2026-11-26: "no console command runs OUR generator in the game"): `replace` builds the mesh IN MEMORY in place of the loaded one (the fine 13 u grid unless
 -- `coarse`; seeds: `seed=mesh` = the centres of the areas loaded now, like tools/navgen_build_job.lua, or `seed=spawns` (the default since 2026-12-13) = the spawns, the .ain ground nodes and a lattice (and, NM-15,
 -- the up-facing faces of the map's BSP: navmeshng_navgen_bsp_seeds), what a
@@ -179,7 +174,7 @@ end
 NP.SEEDS = {mesh = "mesh", engine = "mesh", spawns = "spawns"}
 
 function NP.ParseArgs(args)
-	local a = {generate = false, save = false, fine = false, replace = false, coarse = false, fresh = false, seed = nil, unknown = {}}
+	local a = {generate = false, fine = false, replace = false, coarse = false, fresh = false, seed = nil, unknown = {}}
 	local list = {}
 
 	for _, w in ipairs(args or {}) do
@@ -187,7 +182,7 @@ function NP.ParseArgs(args)
 
 		if w == "generate" then
 			a.generate = true
-		elseif w == "save" or w == "fine" or w == "replace" or w == "coarse" or w == "fresh" or w:sub(1, 5) == "seed=" then
+		elseif w == "fine" or w == "replace" or w == "coarse" or w == "fresh" or w:sub(1, 5) == "seed=" then
 			list[#list + 1] = w
 		else
 			a.unknown[#a.unknown + 1] = w
@@ -196,7 +191,7 @@ function NP.ParseArgs(args)
 
 	for _, w in ipairs(list) do
 		if not a.generate then
-			a.unknown[#a.unknown + 1] = w -- `save`, `fine`, `replace`, `coarse` and `seed=` only mean something with `generate`
+			a.unknown[#a.unknown + 1] = w -- `fine`, `replace`, `coarse` and `seed=` only mean something with `generate`
 		elseif w:sub(1, 5) == "seed=" then
 			local s = NP.SEEDS[w:sub(6)]
 
@@ -232,15 +227,7 @@ function NP.PlanMesh(W, spec, opt)
 	if cap <= 0 then cap = NP.CellCapFromMemory(opt.memMB) end
 	local tick = opt.tick
 	local gopt = {cell = opt.cell or NP.COARSE_CELL, decomp = opt.decomp, rise = opt.rise, -- opt.rise: the stair move of a coarse grid (NG.Sample; 18 = as before O3)
-		nudge = opt.nudge, stepSweep = opt.stepSweep, crouch = opt.crouch, water = opt.water, exclude = spec.exclude} -- NAVSKY1: spec.exclude = the room of the 3D skybox (NG.Sample refuses its cells and seeds; NG.BuildSeeds its lattice and floor seeds) -- NAVREVIEW1: opt.stepSweep (navmeshng_navgen_step_sweep, nil = on) the level sweep of a riser; NM-15: opt.nudge (navmeshng_navgen_nudge): a cell may hold the body off its centre across the move (NG.Sample, NG.NudgeShift)
-	-- NAVNOTE: opt.keepDiag (navmeshng_navnote_keep) = the retained diagnostics: flat arrays filled on the side by the generator's phases, never read back by them
-	local diag
-
-	if opt.keepDiag then
-		diag = {n = 0, max = tonumber(opt.diagMax) or NP.DIAG_MAX, truncated = false, seeds = {}, rejected = {}, droppedRects = {}, stats = {}}
-		gopt.diag = diag
-	end
-
+		nudge = opt.nudge, stepSweep = opt.stepSweep, crouch = opt.crouch, water = opt.water, onReject = opt.onReject, exclude = spec.exclude} -- NAVSKY1: spec.exclude = the room of the 3D skybox (NG.Sample refuses its cells and seeds; NG.BuildSeeds its lattice and floor seeds) -- NAVREVIEW1: opt.stepSweep (navmeshng_navgen_step_sweep, nil = on) the level sweep of a riser; NM-15: opt.nudge (navmeshng_navgen_nudge): a cell may hold the body off its centre across the move (NG.Sample, NG.NudgeShift)
 	-- O3: spec.seeds = explicit seeds {x, y, z} (the centres of the areas loaded now: `navmeshng_nav_prepare generate replace`), spec.surface = the floor they stand for (u^2)
 	local seeds, sst
 
@@ -267,24 +254,6 @@ function NP.PlanMesh(W, spec, opt)
 
 	if #seeds == 0 then
 		return nil, "no walkable seed: no spawn, no ground node and no floor under the lattice fits a soldier"
-	end
-
-	if diag then
-		for i = 1, #seeds do
-			local sd = seeds[i]
-
-			if sd[5] then break end -- NM-15: the extra seeds (the BSP floor) come last and are not listed one by one (sst.floor counts them)
-			if diag.n + 4 > diag.max then diag.truncated = true break end
-
-			local t = diag.seeds
-			local k = #t
-			t[k + 1], t[k + 2], t[k + 3], t[k + 4] = sd[1], sd[2], sd[3], sd[4] and 1 or 0 -- the 4th number: 1 = a trusted seed (a spawn, a ground node)
-			diag.n = diag.n + 4
-		end
-
-		diag.stats = {mode = spec.seeds and "mesh" or "spawns", spacing = (not spec.seeds) and (spec.spacing or 400) or nil, -- seed=mesh has no lattice: nil, never 0
-			bounds = spec.bounds, cell = gopt.cell, cap = cap, minCells = 16, seedCount = #seeds,
-			seedStats = sst, spawns = spec.spawns and #spec.spawns or 0, nodes = spec.nodes and #spec.nodes or 0}
 	end
 
 	-- MEM-1: the peak Lua memory is estimated from the seeds BEFORE the flood (every lattice floor stands for spacing^2 of floor) and the
@@ -460,61 +429,10 @@ function NP.PlanMesh(W, spec, opt)
 		kept = kept - nd
 	end
 
-	-- NAVNOTE: the rectangles NG.Keep dropped, with their footprint, their cells and the size of the group they belonged to (a group is a connected set of rectangles by the walking links)
-	if diag then
-		NP.KeepDiag(NG, G, R, L, keep, diag)
-		diag.seedsUsed, diag.seedsCovered, diag.seedsRejected = G.seedsUsed, G.seedsCovered, G.seedsRejected
-	end
-
 	return {G = G, R = R, L = L, keep = keep, seeds = seeds, W = W,
-		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
+		stats = {cells = G.count, waterRefused = G.waterRefused, seedsWater = G.seedsWater, seedsHidden = G.seedsHidden, slabs = G.slabs.dropped, slabCells = G.slabs.cells, skyRefused = G.skyRefused, seedsSky = G.seedsSky, skyExcluded = sst and sst.excluded, skyBoxes = spec.exclude and #spec.exclude or 0, rects = R.count, kept = kept, dropped = dropped, rescued = rescued, seeds = sst, seedsUsed = G.seedsUsed, seedsRejected = G.seedsRejected, drops = extra and extra.drops, jumps = extra and extra.jumps, ladders = ladders, edges = edges, shifted = shifted, nudged = G.nudge and table.Count(G.ox) + table.Count(G.oy) or nil,
 			quality = quality, borders = borders, merged = quality and quality.merged, edgeRows = quality and quality.rows, touchLinks = quality and quality.touchLinks},
-		diag = diag, cap = cap}
-end
-
--- NAVNOTE: appends to diag.droppedRects the footprint of every rectangle NG.Keep dropped: x0, y0, x1, y1 (world units), z, its cells, the cells of its group, the rectangles of its group.
-function NP.KeepDiag(NG, G, R, L, keep, diag)
-	local group, groupCells, groupRects = {}, {}, {}
-
-	for r = 1, R.count do
-		if not keep[r] and group[r] == nil then
-			local queue, h, cells = {r}, 1, 0
-
-			group[r] = r
-
-			while h <= #queue do
-				local a = queue[h]
-
-				cells = cells + (R.x1[a] - R.x0[a] + 1) * (R.y1[a] - R.y0[a] + 1)
-
-				for b in pairs(L.adj[a]) do
-					if group[b] == nil then
-						group[b] = r
-						queue[#queue + 1] = b
-					end
-				end
-
-				h = h + 1
-			end
-
-			groupCells[r], groupRects[r] = cells, #queue
-		end
-	end
-
-	for r = 1, R.count do
-		if not keep[r] then
-			if diag.n + 8 > diag.max then diag.truncated = true break end
-
-			local x0, y0, x1, y1 = NG.Bounds(G, R, L, r)
-			local t = diag.droppedRects
-			local k = #t
-			local g = group[r]
-
-			t[k + 1], t[k + 2], t[k + 3], t[k + 4], t[k + 5] = math.floor(x0 * 10 + 0.5) / 10, math.floor(y0 * 10 + 0.5) / 10, math.floor(x1 * 10 + 0.5) / 10, math.floor(y1 * 10 + 0.5) / 10, math.floor(R.z[r] * 10 + 0.5) / 10
-			t[k + 6], t[k + 7], t[k + 8] = (R.x1[r] - R.x0[r] + 1) * (R.y1[r] - R.y0[r] + 1), groupCells[g] or 0, groupRects[g] or 1
-			diag.n = diag.n + 8
-		end
-	end
+		cap = cap}
 end
 
 -- O3: the cell cap that follows the memory cap of mem1 (NavMem.CapMB / NavMem.PEAK_BYTES), or 3 000 000 when the memory module is not there
@@ -845,8 +763,6 @@ function NP.Generate(opts)
 	if links == nil then links = NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 end
 	local attrs = opts.attributes
 	if attrs == nil then attrs = NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 end
-	local keepDiag = opts.keepDiag
-	if keepDiag == nil then keepDiag = NavMeshNG.Cvar("navmeshng_navnote_keep") == 1 end
 	local spec = opts.spec or NP.CollectSpec(opts)
 	if spec.doors == nil and not opts.world then spec.doors = NP.DoorBoxes() end -- NM-16: seed=mesh gives its own spec
 	if spec.exclude == nil and spec.skyboxWhy == nil and not opts.world then spec.exclude, spec.skyboxWhy = NP.SkyboxFor(opts, NP.SpawnPoints()) end -- NAVSKY1: seed=mesh gives its own spec: the centres of a loaded mesh that holds the toy are not seeds either
@@ -866,7 +782,7 @@ function NP.Generate(opts)
 		W = NW.World(W, list)
 	end
 
-	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links, keepDiag = keepDiag}))
+	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links}))
 
 	if not plan then
 		return nil, why
@@ -915,7 +831,6 @@ function NP.Generate(opts)
 	hidingPass(opts, r)
 	r.seconds = SysTime() - t0
 	r.cell = plan.G.cell
-	r.diag = plan.diag -- NAVNOTE: nil when navmeshng_navnote_keep is 0
 	r.cap = plan.cap
 	r.seedMode = (opts.spec and opts.spec.seeds) and "mesh" or "spawns"
 	r.replaced = opts.replace and true or false
@@ -957,30 +872,8 @@ function NP.GenerateFromCache(opts, snap)
 	NG.ClearMesh({clearing = tick and function(done, total) tick(done, total, "clearing") end, waitFrame = tick and coroutine.running() ~= nil and function() coroutine.yield() end or nil, fitGrid = opts.fitGrid, extent = extent})
 	NavMeshNG.Bridge.Changed("generate replace") -- roomkey1 (B9)
 
-	local made, created, failed, n = {}, 0, 0, #snap.areas
-
-	for i, a in ipairs(snap.areas) do
-		if tick and i % 64 == 0 then tick(i, n, "areas") end
-
-		local c = a.c
-		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
-
-		if area then
-			area:SetCorner(0, Vector(c[1], c[2], c[3]))
-			area:SetCorner(1, Vector(c[4], c[5], c[6]))
-			area:SetCorner(2, Vector(c[7], c[8], c[9]))
-			area:SetCorner(3, Vector(c[10], c[11], c[12]))
-
-			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
-
-			created = created + 1
-			made[i] = area
-		else
-			failed = failed + 1
-		end
-	end
-
-	NP.LinkSnapshot(snap, made, tick)
+	local made, created = NP.LayDown(snap, tick)
+	local failed = #snap.areas - created
 
 	local stats = {created = created, failed = failed}
 	local links = opts.links
@@ -1454,7 +1347,7 @@ function NP.Start(opts, onDone)
 	return true
 end
 
--- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph, when navmeshng_fallback_generate is 1. Once per map.
+-- N-3: called by NF.Ensure on a map with neither a navmesh nor a node graph. Once per map.
 function NP.StartFallback()
 	if running or NP.attempted == game.GetMap() then
 		return false
@@ -1518,25 +1411,8 @@ function NP.StartFallback()
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
--- Saving: the areas as plain numbers in data/navmeshng_nav/<map>.json. Never maps/.
-
-function NP.SavePath(map)
-	return NP.SAVE_DIR .. "/" .. string.gsub(tostring(map), "[^%w_%-]", "_") .. ".json"
-end
-
--- MEASURED (navcache_job, gm_construct): util.JSONToTable gives back at most 15 000 items of an array (27 252 corners came back as 15 000): the cache keeps its number lists
--- as TEXT ("1,2.5,-3") and NP.CheckCache reads them back. FIX-2: NP.Save (format 2) does the same now (its format 1, the JSON arrays, was cut at 1 250 areas).
--- (moved up: the snapshot file's reader needs it too)
-local function pack(list)
-	local parts = {}
-
-	for i = 1, #list do
-		parts[i] = string.format("%.1f", (tonumber(list[i]) or 0) + 0.0)
-	end
-
-	return table.concat(parts, ",")
-end
-
+-- The areas as plain numbers. MEASURED (navcache_job, gm_construct): util.JSONToTable gives back at most 15 000 items of an array (27 252 corners came back as 15 000): the cache keeps
+-- its number lists as TEXT ("1,2.5,-3") and NP.CheckCache reads them back.
 local function unpackList(s)
 	local list, n = {}, 0
 
@@ -1549,7 +1425,7 @@ local function unpackList(s)
 end
 
 -- areas: {id, c = 12 numbers (the 4 corners x, y, z), to = ids it leads to, side = the side of each link of `to` (0 to 3, NG.Reconnect; optional: files made before it was kept), attr = the attribute bits (O3, optional)}
--- NAVSPEED4: the cache keeps the engine's float32 exactly (nine significant digits), the snapshot file of NP.Save one decimal as before
+-- NAVSPEED4: the cache keeps the engine's float32 exactly (nine significant digits)
 local function packPrecise(list)
 	local parts = {}
 
@@ -1589,19 +1465,8 @@ function NP.EncodeSnapshot(snap, info)
 	return {format = 1, map = info and info.map, bspSize = info and info.bspSize, ids = ids, corners = corners, links = links, sides = anySide and sides or nil, attrs = anyAttr and attrs or nil}
 end
 
--- FIX-2: the file of NP.Save, format 2: the encoded snapshot with its number lists written as text, one string each ("1,2.5,-3"), which util.JSONToTable gives back whole
--- (format 1 kept them as JSON arrays and came back cut at 15 000 items: a mesh of more than 1 250 areas lost its corners). NP.DecodeSnapshot reads both.
-function NP.TextSnapshot(e)
-	return {format = 2, map = e.map, bspSize = e.bspSize, ids = pack(e.ids), corners = pack(e.corners), links = pack(e.links), sides = pack(e.sides or {}), attrs = pack(e.attrs or {})}
-end
-
 function NP.DecodeSnapshot(t)
 	local snap = {map = t.map, bspSize = t.bspSize, areas = {}}
-
-	-- FIX-2: format 2 keeps each number list as one text (util.JSONToTable gives back at most 15 000 items of an array); format 1 (arrays) is still read
-	if isstring(t.corners) then
-		t = {map = t.map, bspSize = t.bspSize, ids = unpackList(t.ids), corners = unpackList(t.corners), links = unpackList(t.links), sides = unpackList(t.sides or ""), attrs = isstring(t.attrs) and #t.attrs > 0 and unpackList(t.attrs) or nil}
-	end
 
 	for i, id in ipairs(t.ids) do
 		local c = {}
@@ -1648,17 +1513,34 @@ function NP.Snapshot()
 	return {areas = list}
 end
 
--- the links of a decoded snapshot (`to` = indexes) between the areas made from it (made[i] = CNavArea or nil), each on the side it had. tick: called every 256 areas
-function NP.LinkSnapshot(snap, made, tick)
-	local NG, box = loadNG(), {}
+-- the areas of a decoded snapshot created and linked (`to` = indexes, each link on the side it had); returns made[i] = the CNavArea of snap.areas[i] (nil: the engine refused it) and their
+-- number. tick: called every 64 areas, then every 256 for the links
+function NP.LayDown(snap, tick)
+	local NG, box, made, created, n = loadNG(), {}, {}, 0, #snap.areas
 
 	for i, a in ipairs(snap.areas) do
+		if tick and i % 64 == 0 then tick(i, n, "areas") end
+
 		local c = a.c
+		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
+
+		if area then
+			area:SetCorner(0, Vector(c[1], c[2], c[3]))
+			area:SetCorner(1, Vector(c[4], c[5], c[6]))
+			area:SetCorner(2, Vector(c[7], c[8], c[9]))
+			area:SetCorner(3, Vector(c[10], c[11], c[12]))
+
+			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
+
+			created = created + 1
+			made[i] = area
+		end
+
 		box[i] = {c[1], c[2], c[7], c[8], c[3], c[6], c[9], c[12]}
 	end
 
 	for i, a in ipairs(snap.areas) do
-		if tick and i % 256 == 0 then tick(i, #snap.areas, "areas") end
+		if tick and i % 256 == 0 then tick(i, n, "areas") end
 
 		if made[i] then
 			for k, j in ipairs(a.to) do
@@ -1666,6 +1548,8 @@ function NP.LinkSnapshot(snap, made, tick)
 			end
 		end
 	end
+
+	return made, created
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1679,7 +1563,7 @@ NP.GEN_VERSION = NavMeshNG.NavParts.LIST.mesh.version -- the versions and their 
 -- The oldest version whose SAVED meshes are kept at map start: a mesh of ours of a lower version, or with none noted, is built again once (NavSnap.Judge, "ours_old").
 NP.GEN_OLDEST = NavMeshNG.NavParts.LIST.mesh.oldest
 
-NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph (navmeshng_fallback_generate) is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
+NavMeshNG.AddCvar("navmeshng_nav_cache", "0", "O3 E6: 1 = the mesh the addon's generator builds for a map with neither a navmesh nor a node graph is kept in data/navmeshng_nav/<map>_cache.json with the map's signature and read back at the next load of the map instead of being built again (a few seconds to a minute saved); any change of the map file, the generator or its options builds it again. 0 = built at every load")
 
 function NP.CachePath(map)
 	return NP.SAVE_DIR .. "/" .. string.gsub(tostring(map), "[^%w_%-]", "_") .. "_cache.json"
@@ -1877,25 +1761,7 @@ end
 
 -- lays a snapshot down as nav areas (the map has none: the caller checks), with its links and attributes; returns the number of areas
 function NP.ApplySnapshot(snap, opts)
-	local made = {}
-
-	for i, a in ipairs(snap.areas) do
-		local c = a.c
-		local area = navmesh.CreateNavArea(Vector(c[1], c[2], c[3]), Vector(c[7], c[8], c[9]))
-
-		if area then
-			area:SetCorner(0, Vector(c[1], c[2], c[3]))
-			area:SetCorner(1, Vector(c[4], c[5], c[6]))
-			area:SetCorner(2, Vector(c[7], c[8], c[9]))
-			area:SetCorner(3, Vector(c[10], c[11], c[12]))
-
-			if (a.attr or 0) ~= 0 then area:SetAttributes(a.attr) end
-
-			made[i] = area
-		end
-	end
-
-	NP.LinkSnapshot(snap, made)
+	NP.LayDown(snap)
 
 	local NBK = NavMeshNG.Require("NavBlocked")
 
@@ -1928,28 +1794,6 @@ function NP.LoadCache(sig)
 	if NL.Wanted() then NL.Make((NL.Find(traceWorld({}, "trace")))) end -- the file keeps no ladder
 
 	return n
-end
-
--- Writes the areas in memory to data/navmeshng_nav/<map>.json; an earlier file of the map is kept as <map>_old.json. Returns the path and the number of areas.
-function NP.Save()
-	local path = NP.SavePath(game.GetMap())
-	local snap = NP.Snapshot()
-
-	if #snap.areas == 0 then
-		return nil, "no walking areas in memory"
-	end
-
-	file.CreateDir(NP.SAVE_DIR)
-
-	if file.Exists(path, "DATA") then
-		local old = string.gsub(path, "%.json$", "_old.json")
-		file.Delete(old)
-		file.Write(old, file.Read(path, "DATA") or "")
-	end
-
-	file.Write(path, util.TableToJSON(NP.TextSnapshot(NP.EncodeSnapshot(snap, {map = game.GetMap(), bspSize = file.Size("maps/" .. game.GetMap() .. ".bsp", "GAME")}))))
-
-	return path, #snap.areas
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
@@ -1990,7 +1834,7 @@ local function say(ply, text, chat)
 	end
 end
 
-NP.USAGE = "Usage: navmeshng_nav_prepare [generate [replace] [save] [fine | coarse] [fresh] [seed=mesh|spawns]]  (replace: build OUR mesh in memory in place of the loaded one; fresh: build it even when data/navmeshng_nav holds the same mesh already)"
+NP.USAGE = "Usage: navmeshng_nav_prepare [generate [replace] [fine | coarse] [fresh] [seed=mesh|spawns]]  (replace: build OUR mesh in memory in place of the loaded one; fresh: build it even when data/navmeshng_nav holds the same mesh already)"
 
 -- The body of the command (O3: testable; returns what it did: "denied", "unknown", "reported", "busy", "has_areas", "started", "failed"). ply nil = the server console.
 function NP.RunCommand(ply, args)
@@ -2051,7 +1895,7 @@ function NP.RunCommand(ply, args)
 	end
 
 	local ok, why = NP.Start(opts, function(res, reason)
-		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`: `save` writes data/navmeshng_nav)
+		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`)
 		local NB = NavMeshNG.NavBoot
 		local targets = NP.ProgressTargets(IsValid(ply) and ply or nil, NB ~= nil and NB.ProgressForAll() or false)
 		local text = NavMeshNG.NavProgress.EndText(res and {ok = true, areas = res.areas, saved = "off", map = game.GetMap()} or {ok = false, why = reason})
@@ -2094,10 +1938,6 @@ function NP.RunCommand(ply, args)
 			say(ply, "the ladders of the map were not joined to this mesh (more than " .. NP.LADDERS_MAX .. " areas and the soldier addon's ladders_slice_ms setting is 0: that step alone froze the game 7 s on 39 561 areas)")
 		end
 
-		if a.save then
-			local path, n = NP.Save()
-			say(ply, path and ("saved " .. n .. " areas to data/" .. path) or ("not saved: " .. tostring(n)))
-		end
 	end)
 
 	if not ok then

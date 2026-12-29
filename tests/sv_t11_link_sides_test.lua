@@ -172,18 +172,6 @@ return ({
 			end
 		},
 		{
-			name = "the snapshot file of NP.Save, read back with NP.DecodeSnapshot and laid down",
-			func = function()
-				same(function()
-					stub(game, "GetMap", function() return MAP end)
-					undo[#undo + 1] = function() file.Delete(NP.SavePath(MAP)) file.Delete((string.gsub(NP.SavePath(MAP), "%.json$", "_old.json"))) end
-					local path, n = NP.Save()
-					expect(n).to.equal(5)
-					NP.ApplySnapshot(NP.DecodeSnapshot(util.JSONToTable(file.Read(path, "DATA"))), {hiding = false})
-				end)
-			end
-		},
-		{
 			name = "a .nav (NR.Parse, NR.Rebuild): the side is the list of the file the link is in; a link by a corner, that ConnectTo refuses, is made too",
 			func = function()
 				same(function(old)
@@ -214,10 +202,8 @@ return ({
 				expect(why).to.beNil()
 				local e = NP.EncodeSnapshot(snap, {map = MAP, bspSize = 1})
 				e.sides = nil
-				local text = NP.TextSnapshot(e)
-				text.sides = nil
 
-				for _, s in ipairs({got, NP.DecodeSnapshot(e), NP.DecodeSnapshot(text)}) do
+				for _, s in ipairs({got, NP.DecodeSnapshot(e)}) do
 					local n = #m.areas
 					NP.ApplySnapshot(s, {hiding = false})
 					expect(links(since(m, n))).to.equal("1>2 side 1, 50 u\n2>1 side 3, 50 u")

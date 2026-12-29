@@ -119,7 +119,7 @@ return ({
 				expect(NPG.Title({phase = "sampling", pct = 12, state = 0})).to.equal("Navmesh: Sampling...  12 %")
 				expect(NPG.Title({phase = "areas", pct = 100, state = 1})).to.equal("Navmesh: done")
 				expect(NPG.Title({phase = "", pct = 0, state = 2})).to.equal("Navmesh: failed")
-				expect(NPG.Title({phase = "dump", pct = 40, state = 0})).to.equal("Mesh notes: Writing the mesh...  40 %")
+				expect(NPG.LABELS.dump).to.beNil() -- a phase nobody sends
 			end
 		},
 		{

@@ -96,7 +96,7 @@ collectgarbage()
 out.luaMB.after = mb()
 out.cell, out.cells, out.seconds, out.created, out.failed = res.cell, res.cells, math.Round(res.seconds or 0, 2), res.created, res.failed
 out.ladders = res.ladders and {found = res.ladders.found, made = res.ladders.made, unjoined = res.ladders.unjoined, refused = res.ladders.refused}
-out.seeds = {used = res.seedsUsed, rejected = res.diag and res.diag.seedsRejected, floor = res.seeds and res.seeds.floor, ms = res.seeds and res.seeds.floorStats and res.seeds.floorStats.ms, error = res.seeds and res.seeds.floorStats and res.seeds.floorStats.error}
+out.seeds = {used = res.seedsUsed, rejected = res.seedsRejected, floor = res.seeds and res.seeds.floor, ms = res.seeds and res.seeds.floorStats and res.seeds.floorStats.ms, error = res.seeds and res.seeds.floorStats and res.seeds.floorStats.error}
 res = nil
 
 -- 2. the mesh ---------------------------------------------------------------------------------------------------------------------------------------

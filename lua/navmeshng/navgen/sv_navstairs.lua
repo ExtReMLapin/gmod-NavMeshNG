@@ -7,25 +7,17 @@
 -- (union-find); a group of 3 areas or more that climbs 12 u or more is a flight. (The SDK's TestStairs rewrites ALL the attribute bits of an area: nothing here writes an attribute.)
 --   NS.Detect(areas, opt) -> flights    {id, areas = {index...} (bottom first), bottom, top (indices), rise, steps (step edges), maxRiser, minRiser, steep (edges over the soldier's step), attr (areas
 --                                       with STAIRS), cx / cy / cz of the bottom and of the top as bx, by, bz, tx, ty, tz}
---   NS.Analyse(areas, opt) -> flights   the same, each with its checks: unlinked = {{ida, idb, why, dz, x, y, z, class, defect, way (a way round of 3 links or less inside the flight)}} (touching treads a soldier could walk and that have no link; opt.walk says
---                                       why: nil = the body walks across: a defect), overlaps (overlaps at the same floor that involve an area of the flight), cut (pairs a stall rule of OUR generator
---                                       cut: opt.whyGen), walkUp / walkDown (a walkable route over the flight's own links, bottom to top and back: false = a link is missing or climbs over a step),
---                                       gap = the largest riser among the links of the flight (u): over opt.step (18) it is a fact of the map, not of the mesh
--- opt: gap 2, step 18 (the soldier's), riserMin 6, riserMax 30, tread 40, minAreas 3, minRise 12, walk(ax, ay, az, bx, by, bz) -> nil | reason, whyGen(a, b) -> string, yield().
+-- The checks of each flight (unlinked treads, overlaps, a walk up and down) are for the tests and the jobs only: X.Analyse of tests/lib/navlint.lua.
+-- opt: gap 2, step 18 (the soldier's), riserMin 6, riserMax 30, tread 40, minAreas 3, minRise 12, yield().
 
 NavMeshNG = NavMeshNG or {}
 
 local NS = {}
 NavMeshNG.NavStairs = NS
 
-NS.WAY_HOPS = 3 -- an unlinked pair with a way round of at most this many links inside its flight is a harmless cut
 NS.DEFAULTS = {step = 18, riserMin = 6, riserMax = 30, tread = 40, minAreas = 3, minRise = 12} -- riserMax: the lint's own limit of a pair; over the step (18) a riser is counted steep
 
 local abs, max, min = math.abs, math.max, math.min
-
-local function depth(A, axis)
-	return axis == "x" and (A.x1 - A.x0) or (A.y1 - A.y0)
-end
 
 local function centre(A)
 	local cx, cy = (A.x0 + A.x1) / 2, (A.y0 + A.y1) / 2
@@ -42,6 +34,7 @@ end
 -- the step edges: touching pairs that belong to a staircase
 local function edges(areas, opt)
 	local NL = load()
+	local depth = NL.Depth
 	local P = NL.Pairs(areas, opt)
 	local rmin, rmax, tread = opt.riserMin or NS.DEFAULTS.riserMin, opt.riserMax or NS.DEFAULTS.riserMax, opt.tread or NS.DEFAULTS.tread
 	local E = {}
@@ -164,43 +157,6 @@ function NS.Detect(areas, opt)
 	return flights
 end
 
--- is `to` reachable from `from` over the flight's own links that a soldier walks (a link that climbs at most the step, any drop), in at most maxHops links (nil: no limit)? The seam height of a
--- link is read from the edge list.
-local function route(flight, areas, from, to, step, maxHops)
-	local rise = {}
-
-	for _, e in ipairs(flight.edges) do
-		rise[e.a * 1048576 + e.b] = e.dz -- b - a at the seam
-		rise[e.b * 1048576 + e.a] = -e.dz
-	end
-
-	local member = {}
-
-	for _, i in ipairs(flight.areas) do member[i] = true end
-
-	local seen, q, h = {[from] = 0}, {from}, 1
-
-	while h <= #q do
-		local x = q[h]
-		h = h + 1
-
-		if x == to then return true end
-
-		if not maxHops or seen[x] < maxHops then
-			for y in pairs(areas[x].to) do
-				local dz = rise[x * 1048576 + y]
-
-				if member[y] and seen[y] == nil and (dz == nil or dz <= step) then
-					seen[y] = seen[x] + 1
-					q[#q + 1] = y
-				end
-			end
-		end
-	end
-
-	return false
-end
-
 -- NAVREVIEW1-c (2026-12-13): which areas of the flights NS.Detect found WRITE the STAIRS attribute. Our generator cuts a staircase into one flat tread per step, so its own per-area rule
 -- (sv_navgen_attrs.lua: a rise of more than a step INSIDE one area) never fires on it: gm_construct, attributes ON: 4 areas marked (the engine 19), none of the 8 real flights (24 areas).
 -- A flight is a staircase when EVERY step edge of it is a stair riser (minRiser at least opt.riserMin, 6 u) and it climbs opt.minRise (12 u): a hillside is a flight too (sloped areas, risers of
@@ -261,9 +217,10 @@ end
 -- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). Flat = it climbs less than one riser over the depth of a tread: the mesh may lay
 -- a floor a little aslant (gm_chinatown3, 8 u over 193). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
 local function flatSteps(areas, riserMin, riserMax, tread)
-	local up, down = {}, {}
+	local NL = load()
+	local depth, tilt, up, down = NL.Depth, NL.Tilt, {}, {}
 
-	for _, p in ipairs(load().Pairs(areas, {})) do
+	for _, p in ipairs(NL.Pairs(areas, {})) do
 		local dz = abs(p.dz)
 
 		if dz >= riserMin and dz <= riserMax then
@@ -276,9 +233,7 @@ local function flatSteps(areas, riserMin, riserMax, tread)
 
 	return function(i)
 		local A = areas[i]
-		local alongX = abs(A.zNE + A.zSE - A.zNW - A.zSW) / 2 / (A.x1 - A.x0)
-		local alongY = abs(A.zSW + A.zSE - A.zNW - A.zNE) / 2 / (A.y1 - A.y0)
-		local flat = max(alongX, alongY) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
+		local flat = tilt(A) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
 
 		return not flat or (up[i] and down[i]) == true
 	end
@@ -304,52 +259,6 @@ function NS.StairIndices(flights, opt)
 	end
 
 	return out
-end
-
-function NS.Analyse(areas, opt)
-	opt = opt or {}
-	local NL = load()
-	local flights = NS.Detect(areas, opt)
-	local lint = NL.Lint(areas, {walk = opt.walk, whyGen = opt.whyGen, yield = opt.yield, step = opt.step, size = false})
-	local member = {}
-	local step = opt.step or NS.DEFAULTS.step
-
-	for _, f in ipairs(flights) do
-		f.unlinked, f.overlaps, f.cut = {}, 0, 0
-
-		for _, i in ipairs(f.areas) do member[i] = f end
-
-		f.walkUp = route(f, areas, f.bottom, f.top, step)
-		f.walkDown = route(f, areas, f.top, f.bottom, step)
-		f.gap = 0
-
-		for _, e in ipairs(f.edges) do
-			-- a link of the flight that climbs: the riser of a walked edge
-			if (areas[e.a].to[e.b] or areas[e.b].to[e.a]) then f.gap = max(f.gap, abs(e.dz)) end
-		end
-	end
-
-	for _, u in ipairs(lint.unlinked) do
-		local f = member[u.a]
-
-		if f and member[u.b] == f then
-			-- a way round inside the flight (at most NS.WAY_HOPS links) for each direction that is missing: a cut that leaves one is harmless to a soldier, one that leaves none breaks the flight
-			local way = (not u.missAB or route(f, areas, u.a, u.b, step, NS.WAY_HOPS)) and (not u.missBA or route(f, areas, u.b, u.a, step, NS.WAY_HOPS))
-
-			f.unlinked[#f.unlinked + 1] = {ida = u.ida, idb = u.idb, why = u.why, gen = u.gen, dz = u.dz, x = u.x, y = u.y, z = u.z, class = u.class, defect = u.why == nil, way = way}
-
-			if type(u.gen) == "string" and u.gen:sub(1, 4) == "cut:" then f.cut = f.cut + 1 end
-		end
-	end
-
-	for _, o in ipairs(lint.overlapList) do
-		local fa, fb = member[o.a], member[o.b]
-
-		if fa then fa.overlaps = fa.overlaps + 1 end
-		if fb and fb ~= fa then fb.overlaps = fb.overlaps + 1 end
-	end
-
-	return flights, lint
 end
 
 return NS

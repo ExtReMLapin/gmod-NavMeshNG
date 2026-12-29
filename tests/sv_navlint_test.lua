@@ -5,7 +5,7 @@
 --   overlapping its neighbour (147), touching areas with no grid move between them, and the greedy cover's strips (gm_construct 26 u: 61 % of the areas thin).
 -- Pure: hand-made areas and synthetic worlds (the seam of sv_navgen_test.lua), the plan of NP.PlanMesh.
 
-local NG, NP, NL
+local NG, NP, NL, X -- X = tests/lib/navlint.lua
 local HALF, STEP = 13, 18
 
 -- walls {x0, y0, x1, y1, z0, z1} on a floor heightAt(x, y) (0); holes {x0, y0, x1, y1} have no floor
@@ -80,9 +80,9 @@ local function plan(W, seeds, cell, base, extra)
 	for k, v in pairs(extra or {}) do po[k] = v end
 
 	local P = assert(NP.PlanMesh(W, {seeds = seeds, doors = extra and extra.doors}, po))
-	local areas, rectOf = NL.FromPlan(P.G, P.R, P.L, P.keep)
-	local lint = NL.Lint(areas, {walk = function(ax, ay, az, bx, by, bz) if W.sweep(ax, ay, az, bx, by, bz) then return nil end return "wall" end,
-		whyGen = function(a, b) return NL.WhyUnlinked(P.G, P.R, P.L, rectOf[a], rectOf[b]) end})
+	local areas, rectOf = X.FromPlan(P.G, P.R, P.L, P.keep)
+	local lint = X.Lint(areas, {walk = function(ax, ay, az, bx, by, bz) if W.sweep(ax, ay, az, bx, by, bz) then return nil end return "wall" end,
+		whyGen = function(a, b) return X.WhyUnlinked(P.G, P.R, P.L, rectOf[a], rectOf[b]) end})
 
 	return P, areas, lint
 end
@@ -122,6 +122,7 @@ return ({
 		if not NavMeshNG.NavPrep then NavMeshNG.Include("navmeshng/sv_navprep.lua") end
 
 		NG, NP, NL = NavMeshNG.NavGen, NavMeshNG.NavPrep, NavMeshNG.NavLint
+		X = CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 	end,
 	cases = {
 		{
@@ -188,7 +189,7 @@ return ({
 		{
 			name = "NM-16 lint: sizes: areas per 1000 m2 and the share of areas with a side of 30 u or less; a pair of 26 u treads is stairs, a STAIRS flag is stairs",
 			func = function()
-				local s = NL.Size({A(0, 0, 100, 100, 0), A(0, 100, 20, 200, 0)})
+				local s = X.Size({A(0, 0, 100, 100, 0), A(0, 100, 20, 200, 0)})
 
 				expect(s.areas).to.equal(2)
 				expect(s.tiny).to.equal(1)

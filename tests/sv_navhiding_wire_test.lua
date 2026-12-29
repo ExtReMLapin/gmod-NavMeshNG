@@ -292,7 +292,7 @@ return ({
 				end)
 
 				local phases = {}
-				local res = NP.Generate({replace = true, world = room(520), spec = {spawns = {{260, 260, 0}}}, cell = 26, links = false, attributes = false, keepDiag = false,
+				local res = NP.Generate({replace = true, world = room(520), spec = {spawns = {{260, 260, 0}}}, cell = 26, links = false, attributes = false,
 					tick = function(_, _, phase) phases[phase] = (phases[phase] or 0) + 1 end})
 				expect(res).to.exist()
 				expect(applies).to.equal(1)
@@ -316,7 +316,7 @@ return ({
 				stub(navmesh, "GetAllNavAreas", function() return list end)
 				stub(navmesh, "GetNavAreaCount", function() return #list end)
 				stub(HD, "Apply", function() applies = applies + 1 return {areas = 0, spots = 0, in_cover = 0, exposed = 0, skipped = 0} end)
-				local function opts() return {replace = true, world = room(520), spec = {spawns = {{260, 260, 0}}}, cell = 26, links = false, attributes = false, keepDiag = false} end
+				local function opts() return {replace = true, world = room(520), spec = {spawns = {{260, 260, 0}}}, cell = 26, links = false, attributes = false} end
 				setCvar("navmeshng_navgen_hiding_spots", 0)
 				expect(NP.Generate(opts())).to.exist()
 				expect(applies).to.equal(0)
@@ -487,7 +487,7 @@ return ({
 				stub(NG, "TraceWorld", function() return room(520) end) -- no opts.world: the product path
 				stub(navmesh, "GetAllNavAreas", function() return list end)
 				stub(navmesh, "GetNavAreaCount", function() return #list end)
-				local function opts() return {replace = true, spec = {spawns = {{260, 260, 0}}}, provider = "trace", cell = 26, links = false, attributes = false, keepDiag = false} end
+				local function opts() return {replace = true, spec = {spawns = {{260, 260, 0}}}, provider = "trace", cell = 26, links = false, attributes = false} end
 				setCvar("navmeshng_navgen_hidespots", 1)
 				setCvar("navmeshng_navgen_hiding_spots", 1)
 				expect(NP.Generate(opts())).to.exist()

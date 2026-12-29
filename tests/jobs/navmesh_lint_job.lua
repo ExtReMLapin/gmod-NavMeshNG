@@ -23,7 +23,8 @@ if not NavMeshNG.NavGen then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua")
 NavMeshNG.Include("navmeshng/navgen/sv_navlint.lua")
 
 local args = job.args or {}
-local NG, NL, NP, U = NavMeshNG.NavGen, NavMeshNG.NavLint, NavMeshNG.NavPrep, NavMeshNG.JobUtil
+local NG, NP, U = NavMeshNG.NavGen, NavMeshNG.NavPrep, NavMeshNG.JobUtil
+local X = CompileString(file.Read("tests/lib/navlint.lua", "MOD"), "tests/lib/navlint.lua")()
 local errors = 0
 local watch = U.WatchErrors(function() errors = errors + 1 end)
 local out = {map = game.GetMap(), stamp = os.date("%Y%m%d-%H%M%S"), args = args}
@@ -131,8 +132,8 @@ local ok, err = pcall(function()
 		if not plan then error("the plan failed: " .. tostring(why), 0) end
 
 		local rectOf
-		areas, rectOf = NL.FromPlan(plan.G, plan.R, plan.L, plan.keep)
-		whyGen = function(a, b) return NL.WhyUnlinked(plan.G, plan.R, plan.L, rectOf[a], rectOf[b]) end
+		areas, rectOf = X.FromPlan(plan.G, plan.R, plan.L, plan.keep)
+		whyGen = function(a, b) return X.WhyUnlinked(plan.G, plan.R, plan.L, rectOf[a], rectOf[b]) end
 		out.plan = plan.stats
 		out.plan.seconds = SysTime() - t0
 		out.plan.peakKB = collectgarbage("count") - mem0
@@ -143,7 +144,7 @@ local ok, err = pcall(function()
 	end
 
 	job:progress(1, 3, #areas .. " areas: touching pairs")
-	local lint = NL.Lint(areas, {walk = walk, whyGen = whyGen, yield = yield})
+	local lint = X.Lint(areas, {walk = walk, whyGen = whyGen, yield = yield})
 	job:progress(2, 3, "linted")
 
 	local maxList = tonumber(args.maxList) or 2000
