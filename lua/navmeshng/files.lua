@@ -52,7 +52,6 @@ NavMeshNG.LISTS = {
 		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the status, the settings, generate now, then the drawings
 	},
 	server = {
-		"navmeshng/sh_commands.lua", -- the commands of the nav addon, listed with what they do (a registry for the docs and the tests; no window reads it on this branch)
 		"navmeshng/sv_navparts.lua", -- the version of each thing that is computed and kept (mesh, ladders, in/out map, rooms) and what depends on what
 		"navmeshng/sv_navcheck.lua", -- K14 E11: the check of the mesh at map load, navmeshng_nav_check
 		"navmeshng/sv_navmem.lua", -- MEM-1: memory estimate and caps of the generator, navmeshng_nav_cleanup

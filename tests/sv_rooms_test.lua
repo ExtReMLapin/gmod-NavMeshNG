@@ -654,7 +654,6 @@ return ({
 				who = "console"
 				run(NULL, "navmeshng_rooms_rebuild", {}, "")
 				expect(table.concat(asked, ", ")).to.equal("super force, super force, console force")
-				expect(NavMeshNG.Commands.BY_NAME["navmeshng_rooms_rebuild"]).to.exist()
 			end
 		},
 		{

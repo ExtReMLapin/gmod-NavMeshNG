@@ -1,9 +1,8 @@
--- NAVSEP1 (2026-12-13): the base of the nav addon that it used to borrow from the soldier addon, now its own (lua/navmeshng/): the list of commands (sh_commands.lua), the fault guard, the chat
+-- NAVSEP1 (2026-12-13): the base of the nav addon that it used to borrow from the soldier addon, now its own (lua/navmeshng/): the fault guard, the chat
 -- splitting, the pacing of the big net messages, the convar registry and its mirror for the soldier. GLuaTest format, server realm, one frame. (The settings channel and its checks, menu.lua and
 -- sv_menu.lua, are on the branch navmeshng-ui: the main branch has no UI; this file was sv_navmeshngmenu_test.lua.)
 -- Research read: (NAVSPLIT1 analysis)
 
-local C
 local made = {}
 
 local function admin(isAdmin)
@@ -17,57 +16,11 @@ local function restore()
 end
 
 return ({
-	groupName = "NavMeshNG base: commands list, fault guard, chat, pacing (NAVSEP1, server)",
-	beforeAll = function()
-		C = NavMeshNG.Commands
-	end,
+	groupName = "NavMeshNG base: fault guard, chat, pacing (NAVSEP1, server)",
 	afterEach = function()
 		restore()
 	end,
 	cases = {
-		{
-			name = "the list of commands: every console command a nav file registers has its entry (title, description, what you see); there is no entry for a window that does not exist on this branch",
-			func = function()
-				local files = {}
-
-				if not NavMeshNG.LISTS then NavMeshNG.Include("navmeshng/files.lua") end
-
-				for _, kind in ipairs({"core", "shared", "client", "server"}) do
-					for _, entry in ipairs(NavMeshNG.LISTS[kind] or {}) do
-						if entry:find("%.lua$") then files[#files + 1] = entry end
-					end
-				end
-
-				for _, f in pairs(NavMeshNG.FILES) do files[#files + 1] = "navmeshng/navgen/" .. f end
-
-				files[#files + 1] = "navmeshng/navgen/sv_navgen_attrs.lua"
-				files[#files + 1] = "navmeshng/navgen/sv_navgen_quality.lua"
-
-				local found, missing = 0, {}
-
-				for _, path in ipairs(files) do
-					local text = NavMeshNG.Read(path) or ""
-
-					for name in text:gmatch("concommand%.Add%(%s*\"(navmeshng_[%w_]+)\"") do
-						found = found + 1
-
-						if not C.BY_NAME[name] then missing[#missing + 1] = name .. " (" .. path .. ")" end
-					end
-				end
-
-				expect(found >= 10).to.beTrue()
-				expect(table.concat(missing, ", ")).to.equal("")
-
-				for _, e in ipairs(C.LIST) do
-					expect(isstring(e.title) and #e.title > 0).to.beTrue()
-					expect(isstring(e.desc) and #e.desc > 10).to.beTrue()
-					expect(isstring(e.sees) and #e.sees > 0).to.beTrue()
-				end
-
-				expect(C.BY_NAME.navmeshng_navgui).to.beNil() -- the Navigation window is on the branch navmeshng-ui
-				expect(C.BY_NAME.navmeshng).to.beNil()
-			end
-		},
 		{
 			name = "the fault guard: a failing function is reported once, the caller goes on; Entry and Hook never throw; a timer that fails 10 times in a row is paused",
 			func = function()

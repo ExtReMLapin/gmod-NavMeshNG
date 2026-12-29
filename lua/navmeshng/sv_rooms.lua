@@ -659,9 +659,3 @@ concommand.Add("navmeshng_rooms_rebuild", function(ply)
 
 	if IsValid(ply) then ply:ChatPrint(text) else MsgN(text) end
 end, nil, "Works out the rooms, the openings and the buildings of the level again (superadmin or console)")
-
-if NavMeshNG.Commands then
-	NavMeshNG.Commands.Add({name = "navmeshng_rooms_rebuild", group = "navigation", exec = "server", danger = "none", title = "Make the rooms again",
-		desc = "Works out again the rooms, the openings and the buildings of the level, writes data/navmeshng_rooms and sends them to the super admins who draw them.",
-		sees = "A bar at the top of the screen, for a minute at most; the drawings (navmeshng_rooms_show 1) then show the new rooms."})
-end
