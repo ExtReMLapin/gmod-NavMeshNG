@@ -35,6 +35,7 @@ NB.LUMP = {PLANES = 1, TEXDATA = 2, VERTEXES = 3, TEXINFO = 6, FACES = 7, EDGES 
 local byte, sub, floor, huge = string.byte, string.sub, math.floor, math.huge
 local band = bit.band
 
+local function u8(s, i) return byte(s, i) end
 local function u16(s, i) local a, b = byte(s, i, i + 1) return a + b * 256 end
 local function i16(s, i) local v = u16(s, i) if v >= 32768 then v = v - 65536 end return v end
 local function u32(s, i) local a, b, c, d = byte(s, i, i + 3) return a + b * 256 + c * 65536 + d * 16777216 end
