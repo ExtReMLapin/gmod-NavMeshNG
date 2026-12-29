@@ -624,6 +624,8 @@ function NG.Sample(W, seeds, opt)
 		local sd = seeds[s]
 		local ix, iy = floor(sd[1] / cell + 0.5), floor(sd[2] / cell + 0.5)
 
+		if sd[6] and not G.propFrom then G.propFrom = G.count + 1 end -- the cells from this one on are those that only the tops of the props gave (their seeds are the last ones)
+
 		if find(G, ix, iy, sd[3]) ~= nil then
 			-- engine bug (j): a covered seed ends all the later seeds. Here it is only counted.
 			G.seedsCovered = G.seedsCovered + 1
@@ -998,8 +1000,8 @@ function NG.BuildSeeds(W, spec, opt)
 	local cell = (opt and opt.cell) or D.cell
 	local layer = (opt and opt.layer) or D.layer
 
-	-- returns how many of the points became seeds
-	local function extra(fp)
+	-- returns how many of the points became seeds; prop: they are tops of static props (seed[6], NG.Keep)
+	local function extra(fp, prop)
 		local n0 = #all
 
 		for i = 1, #fp do
@@ -1024,7 +1026,7 @@ function NG.BuildSeeds(W, spec, opt)
 				st.duplicates = st.duplicates + 1
 			else
 				list[#list + 1] = p[3]
-				all[#all + 1] = {p[1], p[2], p[3], false, true}
+				all[#all + 1] = {p[1], p[2], p[3], false, true, prop}
 			end
 
 			if opt and opt.yield and i % 4096 == 0 then opt.yield(0, 1) end
@@ -1043,7 +1045,7 @@ function NG.BuildSeeds(W, spec, opt)
 	if spec.propSource then
 		local boxes, pst = spec.propSource(opt and opt.yield)
 
-		if boxes then st.props = extra(NG.PropSeeds(W, boxes, opt)) end
+		if boxes then st.props = extra(NG.PropSeeds(W, boxes, opt), true) end
 
 		st.propStats = pst
 	end
@@ -2676,6 +2678,8 @@ end
 -- Two rescues (NG2): (1) a small group that holds a TRUSTED seed is kept (opt.seeds = the seed list, a seed is trusted when its fourth
 -- field is true: a spawn, a ground node; a lattice probe is not: it may sit on a prop). A closet with a spawn in it is a place the game puts people. (2) a small group
 -- that a KEPT group DROPS into (L.drop, one-way links) is reachable, so it is kept; a prop top that only drops OUT of itself, with nothing entering it, still goes.
+-- A group that only the seeds on the props found (G.propFrom) is big enough when it holds a square of 4 x 4 cells (the root of minCells), not by its cells alone: the top of a fence, a trunk or a railing is long and
+-- narrow (gm_lakeview: 31 of the 172 groups that the props gave go, 226 areas). The two rescues hold for it too: one that a body climbs or falls on is a way.
 -- Returns keep[i] (boolean per rectangle), the number of rectangles dropped and the number kept only by these two rescues.
 function NG.Keep(G, R, L, opt)
 	local minCells = (opt and opt.minCells) or 16
@@ -2711,9 +2715,46 @@ function NG.Keep(G, R, L, opt)
 	end
 
 	local ok, big = {}, {}
+	local narrow = {} -- the groups of prop cells alone in which no square was found
+
+	if G.propFrom and G.propFrom <= G.count then
+		local id, ix, iy = R.id, G.ix, G.iy
+		local side = floor(minCells ^ 0.5)
+
+		for c = G.propFrom, G.count do
+			if id[c] then narrow[comp[id[c]]] = true end
+		end
+
+		for c = 1, G.propFrom - 1 do
+			if id[c] then narrow[comp[id[c]]] = nil end
+			if yield and c % 65536 == 0 then yield(c, G.count) end
+		end
+
+		-- is there a cell of the group in every column of the square whose low corner is c
+		local function square(c, g)
+			for a = 0, side - 1 do
+				for b = 0, side - 1 do
+					local n = G.col[key(ix[c] + a, iy[c] + b)]
+
+					while n and not (id[n] and comp[id[n]] == g) do n = G.nxt[n] end
+
+					if not n then return false end
+				end
+			end
+
+			return true
+		end
+
+		for c = G.propFrom, G.count do
+			local g = id[c] and comp[id[c]]
+
+			if g and narrow[g] and square(c, g) then narrow[g] = nil end
+			if yield and c % 1024 == 0 then yield(c, G.count) end
+		end
+	end
 
 	for g, cells in pairs(groupCells) do
-		big[g] = cells >= minCells
+		big[g] = cells >= minCells and not narrow[g]
 		ok[g] = big[g]
 	end
 

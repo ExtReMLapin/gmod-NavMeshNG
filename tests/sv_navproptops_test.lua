@@ -81,7 +81,7 @@ local function build(W, spec, opt)
 	return NG.Sample(W, seeds, opt), seeds, st
 end
 
-local GROUND = {-1000, -1000, 1000, 1000, 0}
+local GROUND = {-200, -200, 600, 600, 0}
 
 -- one static prop, as NB.StaticProps gives it
 local function prop(t)
@@ -133,8 +133,8 @@ return {
 			func = function()
 				for k = 0, 51, 3 do
 					local x, y = 300 + k, 300 + (k * 7) % 52
-					local W = world({GROUND, {x, y, x + 52, y + 52, 500}})
-					local G = build(W, {spawns = {{0, 0, 0}}, propSource = source({{x, y, 0, x + 52, y + 52, 500}})})
+					local W = world({{x, y, x + 52, y + 52, 500}})
+					local G = build(W, {propSource = source({{x, y, 0, x + 52, y + 52, 500}})})
 					local n = 0
 
 					for c = 1, G.count do n = n + (G.zv[c] == 500 and 1 or 0) end
@@ -198,6 +198,40 @@ return {
 				_, seeds = build(W, {propSource = source({{300, 300, -4000, 351, 351, 4000}})})
 				expect(#seeds).to.equal(0)
 				expect(W.lines <= 8).to.beTrue()
+			end
+		},
+		{
+			name = "a top that only its own seeds find and that nothing leads to: kept with a square of 4 x 4 cells, dropped when it is narrow (a fence, a trunk), however long it is",
+			func = function()
+				local W = world({GROUND, {300, 300, 326, 700, 500}, {500, 300, 560, 360, 500}})
+				local boxes = {{300, 300, 0, 326, 700, 500}, {500, 300, 0, 560, 360, 500}}
+
+				local function kept(spec)
+					local seeds = NG.BuildSeeds(W, spec, {cell = 13})
+					local G = NG.Sample(W, seeds, {cell = 13})
+					local R = NG.Rectangles(G, {})
+					local L = NG.Links(G, R, {})
+					NG.JumpLinks(W, G, R, L)
+					local keep = NG.Keep(G, R, L, {seeds = seeds})
+					local function has(x, y, z) local c = at(G, x, y, z) return c ~= nil and keep[R.id[c]] == true end
+
+					return has(312, 500, 500), has(533, 333, 500), has(0, 0, 0), G
+				end
+
+				local fence, tower, ground, G = kept({spawns = {{0, 0, 0}}, propSource = source(boxes)})
+				expect(at(G, 312, 500, 500)).to.exist()
+				expect(fence).to.beFalse()
+				expect(tower).to.beTrue()
+				expect(ground).to.beTrue()
+
+				-- the same fence found by the map's own floor points: as it was before
+				fence = kept({spawns = {{0, 0, 0}}, floorPoints = {{312, 500, 502}}, propSource = source(boxes)})
+				expect(fence).to.beTrue()
+
+				-- a floor 40 u under it, from where a body climbs on it: a way over, kept
+				W = world({GROUND, {300, 300, 326, 700, 500}, {500, 300, 560, 360, 500}, {339, 300, 480, 700, 460}})
+				fence = kept({spawns = {{0, 0, 0}, {400, 500, 460}}, propSource = source(boxes)})
+				expect(fence).to.beTrue()
 			end
 		},
 		{
