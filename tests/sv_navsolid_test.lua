@@ -182,7 +182,7 @@ return ({
 				local S = NS.Load(bsp({GROUND, {0, -64, 0, 64, 64, 64, planes = {{r, 0, r, 64 * r}}}, WALL}))
 				local how, z, up = S.Down(-50, 0, 20, -64)
 				expect(how).to.equal(NS.FREE)
-				expect(z).to.equal(0.03125)
+				expect(math.abs(z - 0.03125) < 0.00001).to.beTrue()
 				expect(up).to.equal(1)
 
 				how, z, up = S.Down(32, 0, 60, -24)
@@ -205,7 +205,15 @@ return ({
 				local S = NS.Load(bsp({GROUND, {-100, -100, 40, 0, 100, 48}}))
 				local how, z = S.Down(-50, 0, 68.03, -0.01)
 				expect(how).to.equal(NS.FREE)
-				expect(z).to.equal(48.03125)
+				expect(math.abs(z - 48.03125) < 0.00001).to.beTrue()
+			end
+		},
+		{
+			name = "a bevel that cuts into its brush (the compiler makes some) stops bodies there, and no line",
+			func = function()
+				local S = NS.Load(bsp({GROUND, {0, 0, 0, 64, 64, 64, planes = {{1, 0, 0, 40, true}}}}))
+				expect(rest(S, 60, 32, 0.03125)).to.equal(NS.FREE)
+				expect((S.Down(50, 32, 40, -44))).to.equal(NS.BLOCKED)
 			end
 		},
 		{
@@ -221,7 +229,8 @@ return ({
 				expect(math.abs(up - 64 / math.sqrt(64 * 64 + 8 * 8)) < 0.0001).to.beTrue()
 				expect((S.Down(100, 64, 60, -30))).to.equal(NS.ASK) -- on the side of two triangles
 				expect(rest(S, 100, 40, 5)).to.equal(NS.FREE)
-				expect(rest(S, 100, 40, -20)).to.equal(NS.ASK)
+				expect(rest(S, 100, 40, -20)).to.equal(NS.BLOCKED)
+				expect(rest(S, 100, 40, 6.65 - 18)).to.equal(NS.ASK) -- by a hair: the hill is 6.625 u high under the edge of the body
 				expect(move(S, 100, 40, 5, 100, 60, 7)).to.equal(NS.FREE)
 				expect(move(S, 100, 40, -20, 100, 60, -18)).to.equal(NS.ASK)
 
@@ -239,7 +248,7 @@ return ({
 				expect(rest(S, 100, 40, -20)).to.equal(NS.FREE)
 				expect(select(2, S.Down(100, 40, 60, -30))).to.exist()
 				S = far({power = 2, lift = hill.lift, flags = 2147483648 + 8})
-				expect(rest(S, 100, 40, -20)).to.equal(NS.ASK)
+				expect(rest(S, 100, 40, -20)).to.equal(NS.BLOCKED)
 				expect(select(2, S.Down(100, 40, 60, -30))).to.beNil()
 			end
 		},
@@ -307,7 +316,7 @@ return ({
 				expect(M.sweep(60, 0, 0, 80, 0, 0)).to.beTrue()
 				expect(M.sweep(190, 0, 0, 170, 0, 0)).to.beFalse()
 				expect(M.sweepLow(190, 0, 0, 170, 0, 0)).to.beTrue()
-				expect(M.floor(0, 0, 0)).to.equal(0.03125)
+				expect(math.abs(M.floor(0, 0, 0) - 0.03125) < 0.00001).to.beTrue()
 				expect(M.floor(0, 0, 200)).to.beNil()
 				expect(#asked).to.equal(0)
 				expect(M.fits(86.995, 0, 0.03125)).to.equal("engine")
@@ -347,6 +356,7 @@ return ({
 				stub(NavMeshNG, "Cvar", function(name) return name == "navmeshng_navgen_provider" and value or cvar(name) end)
 				stub(_G, "print", function(s) said[#said + 1] = s end)
 				local S = NS.Load(bsp({GROUND, WALL}))
+				local map = NS.Map
 				stub(NS, "Map", function() return S end)
 				expect(NG.World({}).provider).to.equal("map")
 				expect(NG.World({provider = "trace"}).provider).to.equal("trace")
@@ -365,7 +375,8 @@ return ({
 				expect(#said).to.equal(1)
 				expect(said[1]:find("no such file", 1, true) ~= nil).to.beTrue()
 
-				NS.Map = function() error("an odd lump") end
+				NS.Map = map
+				stub(NB, "StaticProps", function() error("an odd lump") end)
 				expect(NG.World({provider = "map"}).provider).to.equal("trace")
 				expect(NG.World({provider = "map"}).providerWhy:find("an odd lump", 1, true) ~= nil).to.beTrue()
 			end

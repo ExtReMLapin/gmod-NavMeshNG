@@ -3402,11 +3402,11 @@ function NG.World(opt)
 	if want ~= "map" then return W end
 
 	local NS = NavMeshNG.Require("NavSolid")
-	local ok, S, why = pcall(NS.Map, opt)
+	local S, why = NS.Map(opt)
 
-	if ok and S then return NS.World(W, S, opt) end
+	if S then return NS.World(W, S, opt) end
 
-	W.providerWhy = tostring(ok and why or S)
+	W.providerWhy = tostring(why)
 	print("[NavMeshNG] the map file is not read for this generation, the engine's traces are used (same mesh, slower): " .. W.providerWhy)
 
 	return W

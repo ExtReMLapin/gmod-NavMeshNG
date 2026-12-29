@@ -16,6 +16,9 @@ NS.SIZE = 52 -- u: the side of a bucket
 NS.REACH = 31 -- u: a bucket lists what is within this of it: half a body and half its move
 NS.HAIR = 0.01 -- u: closer to a face than this, the engine's single precision decides
 NS.LINE_HAIR = 0.05 -- u: the same for a line: the engine finds the brushes of a line by the halves of the map it crosses
+NS.PROP_PAD = 0.5 -- u: how much larger a prop is taken
+NS.PROP_PLANES = 16 -- of one piece of a prop
+NS.PROP_PIECES = 32 -- a prop of more pieces is taken as its box
 NS.EDGE = 16384 -- u: the map cannot be larger
 NS.MEM_SHARE = 8 -- of the memory the generator may use (NavMem.CapMB), the map gets one part in this many
 
@@ -25,6 +28,8 @@ NS.FREE, NS.BLOCKED, NS.ASK = FREE, BLOCKED, ASK
 local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops, and how far after one it leaves a brush (not one of six straight sides): the two are told apart from PAD before to HAIR after
 local PAD = STOP + NS.HAIR
 local STEEP = 0.1 -- a triangle that looks up less than this is left to the engine: its height is not precise, or it is seen from behind
+local SINGLE = 2 ^ 29 + 1 -- x * SINGLE - (x * SINGLE - x) = x in single precision, as the engine keeps it
+local SKIN = 0.05 -- u: a triangle and a body closer than this, or less deep in one another, are left to the engine
 local FLAT = 0.001 -- a side whose axis is that of the face says nothing more than the face
 local floor, ceil, abs, max, min, sqrt, huge = math.floor, math.ceil, math.abs, math.max, math.min, math.sqrt, math.huge
 local band, rshift, tobit = bit.band, bit.rshift, bit.tobit
@@ -96,16 +101,16 @@ local function triangles(read, opt)
 	return T
 end
 
--- the box of a convex: its axial planes, which the compiler gives every brush (its own, or bevels)
+-- the box of a brush: its axial planes, which the compiler gives every brush (its own, or bevels). Of two for one side the outer one: a bevel can cut into the brush (gm_lakeview, by 1.5 u), and lines do not see it
 local function boxOf(B, i)
-	local x0, y0, z0, x1, y1, z1 = -huge, -huge, -huge, huge, huge, huge
+	local x0, y0, z0, x1, y1, z1 = huge, huge, huge, -huge, -huge, -huge
 
 	for p = B.first[i], B.first[i] + B.count[i] - 1 do
 		local a, b, c, d = B.nx[p], B.ny[p], B.nz[p], B.nd[p]
 
-		if a == 1 then x1 = min(x1, d) elseif a == -1 then x0 = max(x0, -d)
-		elseif b == 1 then y1 = min(y1, d) elseif b == -1 then y0 = max(y0, -d)
-		elseif c == 1 then z1 = min(z1, d) elseif c == -1 then z0 = max(z0, -d) end
+		if a == 1 then x1 = max(x1, d) elseif a == -1 then x0 = min(x0, -d)
+		elseif b == 1 then y1 = max(y1, d) elseif b == -1 then y0 = min(y0, -d)
+		elseif c == 1 then z1 = max(z1, d) elseif c == -1 then z0 = min(z0, -d) end
 	end
 
 	return x0, y0, z0, x1, y1, z1
@@ -186,7 +191,7 @@ function NS.Load(read, opt)
 	for i = 1, nb do
 		local x0, y0, z0, x1, y1, z1 = boxOf(B, i)
 
-		if x1 - x0 > 4 * NS.EDGE or y1 - y0 > 4 * NS.EDGE or z1 - z0 > 4 * NS.EDGE then return nil, "a brush has no box" end
+		if not (x1 > x0 and y1 > y0 and z1 > z0) then return nil, "a brush has no box" end
 
 		X0[i], Y0[i], Z0[i], X1[i], Y1[i], Z1[i] = x0, y0, z0, x1, y1, z1
 		g.x, g.y, gx1, gy1 = min(g.x, x0), min(g.y, y0), max(gx1, x1), max(gy1, y1)
@@ -247,29 +252,31 @@ function NS.Load(read, opt)
 	local GX, GY, CX, CY = g.x, g.y, g.nx, g.ny
 	local HAIR, LINE_HAIR = NS.HAIR, NS.LINE_HAIR
 
-	-- The box (centre x, y, z, half sides h, h, hz) and the triangle t: FREE when an axis keeps them apart (the engine's test: the box, the face, and each side against each axis), ASK otherwise. A move
-	-- (dx, dy, dz) is taken as the box that holds it all along each axis: it asks more often, never less. The boxes of the two are known to meet
-	local function apart(t, x, y, z, h, hz, dx, dy, dz)
+	-- Does an axis keep the box (centre x, y, z, half sides h, h, hz, made larger by pad) apart from the triangle t, all along its move (-dx, -dy, -dz) .. (dx, dy, dz)? The axes of the engine's test: the face, and each
+	-- side against x, y and z; x, y and z themselves are for the caller. The engine's sweep does not take a body behind a face (under a hillside), nor beyond the corner that is not of a side, for one apart from it:
+	-- nor does this, unless geometry = true
+	local function apart(t, x, y, z, h, hz, dx, dy, dz, pad, geometry)
 		local a, b, c = TA[t], TB[t], TC[t]
 		local ax, ay, az, bx, by, bz, cx, cy, cz = VX[a] - x, VY[a] - y, VZ[a] - z, VX[b] - x, VY[b] - y, VZ[b] - z, VX[c] - x, VY[c] - y, VZ[c] - z
-		h, hz = h + 0.05, hz + 0.05
+		h, hz = h + pad, hz + pad
 		local ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
 		local nx, ny, nz1 = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
 
-		-- in front of the face only, and below beyond the side only, not beyond the third corner: the engine's sweep does not take a body behind a face (under a hillside) for one apart from it
-		if nx * ax + ny * ay + nz1 * az > (abs(nx) + abs(ny)) * h + abs(nz1) * hz + abs(nx * dx + ny * dy + nz1 * dz) then return true end
+		local front, reach = nx * ax + ny * ay + nz1 * az, (abs(nx) + abs(ny)) * h + abs(nz1) * hz + abs(nx * dx + ny * dy + nz1 * dz)
+
+		if front > reach or geometry and -front > reach then return true end
 
 		for _ = 1, 3 do
 			-- the side a -> b (u) and the corner c, against x, y, z
 			local p, q = ay * uz - az * uy, cy * uz - cz * uy
 			local r = abs(uz) * h + abs(uy) * hz + abs(dy * uz - dz * uy)
-			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			if p > r and (q > p + r * FLAT or geometry and q > r) or p < -r and (q < p - r * FLAT or geometry and q < -r) then return true end
 			p, q = az * ux - ax * uz, cz * ux - cx * uz
 			r = abs(uz) * h + abs(ux) * hz + abs(dz * ux - dx * uz)
-			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			if p > r and (q > p + r * FLAT or geometry and q > r) or p < -r and (q < p - r * FLAT or geometry and q < -r) then return true end
 			p, q = ax * uy - ay * ux, cx * uy - cy * ux
 			r = (abs(uy) + abs(ux)) * h + abs(dx * uy - dy * ux)
-			if p > r and q > p + r * FLAT or p < -r and q < p - r * FLAT then return true end
+			if p > r and (q > p + r * FLAT or geometry and q > r) or p < -r and (q < p - r * FLAT or geometry and q < -r) then return true end
 			ax, ay, az, bx, by, bz, cx, cy, cz = bx, by, bz, cx, cy, cz, ax, ay, az
 			ux, uy, uz = bx - ax, by - ay, bz - az
 		end
@@ -306,7 +313,13 @@ function NS.Load(read, opt)
 			if z - hz > Z1[i] + HAIR or z + hz < Z0[i] - HAIR or x - h > X1[i] + HAIR or x + h < X0[i] - HAIR or y - h > Y1[i] + HAIR or y + h < Y0[i] - HAIR then
 				-- far from it
 			elseif i > nz then
-				if not ask and THULL[i - nz] and not apart(i - nz, x, y, z, h, hz, 0, 0, 0) then ask = true end
+				if THULL[i - nz] and not apart(i - nz, x, y, z, h, hz, 0, 0, 0, SKIN, false) then
+					-- deep in it on every axis
+					if z - hz < Z1[i] - SKIN and z + hz > Z0[i] + SKIN and x - h < X1[i] - SKIN and x + h > X0[i] + SKIN and y - h < Y1[i] - SKIN and y + h > Y0[i] + SKIN
+						and not apart(i - nz, x, y, z, h, hz, 0, 0, 0, -SKIN, true) then return BLOCKED end
+
+					ask = true
+				end
 			else
 				local miss, doubt = false, i > nb
 
@@ -346,7 +359,7 @@ function NS.Load(read, opt)
 			if mz - rz > Z1[i] or mz + rz < Z0[i] or mx - rx > X1[i] or mx + rx < X0[i] or my - ry > Y1[i] or my + ry < Y0[i] then
 				-- far from it
 			elseif i > nz then
-				if not ask and THULL[i - nz] and not apart(i - nz, mx, my, mz, h, hz, dx, dy, dz) then ask = true end
+				if not ask and THULL[i - nz] and not apart(i - nz, mx, my, mz, h, hz, dx, dy, dz, SKIN, false) then ask = true end
 			else
 				-- when it enters and when it leaves the brush, as parts of the way: the soonest and the latest
 				local enter0, enter1, leave0, leave1, out, doubt, miss = 0, 0, 1, 1, false, i > nb, false
@@ -466,7 +479,12 @@ function NS.Load(read, opt)
 		if ask > -huge and ask >= best or not open(x, y, top) then return ASK end
 		if best == -huge then return FREE end
 
-		return FREE, best, up
+		-- the height as the engine gives it, its rounding included: start + part of the way * way. The same number gives the same mesh, to the last digit
+		local part, start = (top - best) / (top - bottom) * SINGLE, top * SINGLE
+		part, start = part - (part - part / SINGLE), start - (start - top)
+		best = (start - part * (top - bottom)) * SINGLE
+
+		return FREE, best - (best - best / SINGLE), up
 	end
 
 	return S
@@ -475,8 +493,9 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The loaded map
 
--- the box of a model in its own space (the header of the .mdl: the larger of its two boxes), {x0, y0, z0, x1, y1, z1}, or nil
-local function modelBox(name)
+-- A piece of a model, in its own space: {verts = {{x, y, z}, ...}, planes = {{nx, ny, nz, d}, ...}}, the planes turned out. Fewer planes than the piece has make it larger, never smaller: more is asked, nothing is missed.
+-- the box of a model (the header of the .mdl: the larger of its two boxes) as one piece, or nil
+local function boxPiece(name)
 	local f = file.Open(name, "rb", "GAME")
 
 	if not f then return nil end
@@ -487,89 +506,192 @@ local function modelBox(name)
 	if not h or #h < 152 then return nil end
 
 	local F32 = NavMeshNG.Require("NavBsp").F32
-	local b = {}
+	local piece = {verts = {}, planes = {}}
+	local lo, hi = {}, {}
 
 	for k = 0, 2 do
-		b[k + 1] = min(F32(h, 105 + k * 4), F32(h, 129 + k * 4))
-		b[k + 4] = max(F32(h, 117 + k * 4), F32(h, 141 + k * 4))
+		lo[k + 1] = min(F32(h, 105 + k * 4), F32(h, 129 + k * 4)) - 1
+		hi[k + 1] = max(F32(h, 117 + k * 4), F32(h, 141 + k * 4)) + 1
+		piece.planes[k * 2 + 1] = {k == 0 and 1 or 0, k == 1 and 1 or 0, k == 2 and 1 or 0, hi[k + 1]}
+		piece.planes[k * 2 + 2] = {k == 0 and -1 or 0, k == 1 and -1 or 0, k == 2 and -1 or 0, -lo[k + 1]}
 	end
 
-	return b
+	for k = 0, 7 do piece.verts[k + 1] = {k % 2 == 0 and lo[1] or hi[1], k % 4 < 2 and lo[2] or hi[2], k < 4 and lo[3] or hi[3]} end
+
+	return piece
 end
 
--- the zone of a static prop: the box of its model, turned as the prop is, 1 u larger
-local function propZone(p, b)
-	local ang, pos = Angle(p.pitch, p.yaw, p.roll), Vector(p.x, p.y, p.z)
-	local zone = {huge, huge, huge, -huge, -huge, -huge, planes = {}}
+-- a convex of the collision model, from its triangles (three points each), or nil
+local function convexPiece(points)
+	local piece, seen = {verts = {}, planes = {}}, {}
 
-	for k = 0, 7 do
-		local w = LocalToWorld(Vector(b[k % 2 == 0 and 1 or 4], b[k % 4 < 2 and 2 or 5], b[k < 4 and 3 or 6]), angle_zero, pos, ang)
+	for _, q in ipairs(points) do
+		local p = q.pos or q
+		local key = p.x .. " " .. p.y .. " " .. p.z
 
-		for i = 1, 3 do zone[i], zone[i + 3] = min(zone[i], w[i] - 1), max(zone[i + 3], w[i] + 1) end
+		if not seen[key] then
+			seen[key] = true
+			piece.verts[#piece.verts + 1] = {p.x, p.y, p.z}
+		end
 	end
 
-	for k, n in ipairs({ang:Forward(), -ang:Right(), ang:Up()}) do
-		local at = n:Dot(pos)
-		zone.planes[k * 2 - 1] = {n.x, n.y, n.z, at + b[k + 3] + 1}
-		zone.planes[k * 2] = {-n.x, -n.y, -n.z, -at - b[k] + 1}
+	for i = 1, #points - 2, 3 do
+		if #piece.planes >= NS.PROP_PLANES then break end
+
+		local a, b, c = points[i].pos or points[i], points[i + 1].pos or points[i + 1], points[i + 2].pos or points[i + 2]
+		local n = (b - a):Cross(c - a)
+
+		if n:Length() > 0.001 then
+			n:Normalize()
+			local lo, hi, twin = huge, -huge, false
+
+			for _, v in ipairs(piece.verts) do
+				local d = n.x * v[1] + n.y * v[2] + n.z * v[3]
+				lo, hi = min(lo, d), max(hi, d)
+			end
+
+			-- the side of the face where nothing is left
+			local at = n:Dot(a)
+			local sign = hi - at <= at - lo and 1 or -1
+
+			for _, p in ipairs(piece.planes) do twin = twin or (p[1] * n.x + p[2] * n.y + p[3] * n.z) * sign > 0.999 end
+
+			if not twin then piece.planes[#piece.planes + 1] = {n.x * sign, n.y * sign, n.z * sign, (sign == 1 and hi or -lo) + NS.PROP_PAD} end
+		end
+	end
+
+	return #piece.planes > 3 and piece or nil
+end
+
+-- the pieces of the collision model of a static prop, or nil. Only a physics object tells them: `maker` is one entity that takes each model in turn, never spawned
+local function convexPieces(maker, name)
+	if not IsValid(maker) then return nil end
+
+	maker:SetModel(name)
+	maker:PhysicsInit(SOLID_VPHYSICS)
+
+	local phys = maker:GetPhysicsObject()
+	local mesh = IsValid(phys) and phys:GetMeshConvexes()
+
+	if not mesh or #mesh == 0 or #mesh > NS.PROP_PIECES then return nil end
+
+	local pieces = {}
+
+	for i, points in ipairs(mesh) do
+		pieces[i] = convexPiece(points)
+		if not pieces[i] then return nil end
+	end
+
+	return pieces
+end
+
+-- a piece set down in the world, as a zone
+local function place(piece, pos, ang)
+	local f, l, u = ang:Forward(), -ang:Right(), ang:Up()
+	local zone = {huge, huge, huge, -huge, -huge, -huge, planes = {}}
+	local pad = NS.PROP_PAD
+
+	for _, v in ipairs(piece.verts) do
+		local w = pos + f * v[1] + l * v[2] + u * v[3]
+
+		for i = 1, 3 do zone[i], zone[i + 3] = min(zone[i], w[i] - pad), max(zone[i + 3], w[i] + pad) end
+	end
+
+	for i, p in ipairs(piece.planes) do
+		local n = f * p[1] + l * p[2] + u * p[3]
+		zone.planes[i] = {n.x, n.y, n.z, p[4] + n:Dot(pos)}
 	end
 
 	return zone
 end
 
-local function propZones(read, yield, zones)
+-- the pieces of a model, each model read once: get(name) -> pieces, or {} (it cannot be read); stop() at the end
+local function pieceReader()
+	local models, maker = {}, nil
+
+	local function get(name)
+		if not models[name] then
+			maker = maker or ents.Create("prop_physics")
+			models[name] = convexPieces(maker, name) or {boxPiece(name)}
+		end
+
+		return models[name]
+	end
+
+	return get, function() if IsValid(maker) then maker:Remove() end end
+end
+
+local function propZones(read, yield, zones, get)
 	local props, why = NavMeshNG.Require("NavBsp").StaticProps(read, {find = "", yield = yield})
 
 	if not props then return nil, why end
 
-	local boxes = {}
-
 	for k, p in ipairs(props) do
 		if p.solid ~= 0 then
 			if p.version > 10 then return nil, "static props of version " .. p.version .. " are not understood" end
-			if boxes[p.model] == nil then boxes[p.model] = modelBox(p.model) or false end
 
-			local b = boxes[p.model]
+			local pieces = p.solid == SOLID_VPHYSICS and get(p.model) or {}
+			local pos, ang = Vector(p.x, p.y, p.z), Angle(p.pitch, p.yaw, p.roll)
 
-			if b and p.solid == SOLID_VPHYSICS then
-				zones[#zones + 1] = propZone(p, b)
-			else
-				local r = 1
+			for _, piece in ipairs(pieces) do zones[#zones + 1] = place(piece, pos, ang) end
 
-				for i = 1, 6 do r = max(r, b and abs(b[i]) * 2 or 512) end
-
-				zones[#zones + 1] = {p.x - r, p.y - r, p.z - r, p.x + r, p.y + r, p.z + r}
-			end
+			-- another kind of solid, or a model that cannot be read: all around it
+			if #pieces == 0 then zones[#zones + 1] = {p.x - 512, p.y - 512, p.z - 512, p.x + 512, p.y + 512, p.z + 512} end
 		end
 
-		if yield and k % 64 == 0 then yield() end
+		if yield and k % 16 == 0 then yield() end
 	end
 
 	return zones
 end
 
-function NS.Map(opt)
-	opt = opt or {}
-	local NB, NG = NavMeshNG.Require("NavBsp"), NavMeshNG.Require("NavGen")
-	local body, line = NG.WallFilters(opt.entities)
-	local zones = {}
+-- what stops a body besides the map, now: a brush entity as its box, a prop as its pieces
+local function obstacleZones(body, line, yield, zones, get)
+	for _, e in ipairs(ents.GetAll()) do
+		if IsValid(e) and not e:IsWorld() and body(e) then
+			local stops = line(e) == true
+			local model = e:GetModel() or ""
+			local pieces = e:GetSolid() == SOLID_VPHYSICS and string.sub(model, 1, 1) ~= "*" and e:GetModelScale() == 1 and get(model) or {}
 
-	if body then
-		for _, e in ipairs(ents.GetAll()) do
-			if not e:IsWorld() and body(e) then
-				local a, b = e:WorldSpaceAABB()
-				zones[#zones + 1] = {a.x - 2, a.y - 2, a.z - 2, b.x + 2, b.y + 2, b.z + 2, line = line(e) == true}
+			for _, piece in ipairs(pieces) do
+				zones[#zones + 1] = place(piece, e:GetPos(), e:GetAngles())
+				zones[#zones].line = stops
 			end
+
+			if #pieces == 0 then
+				local a, b = e:WorldSpaceAABB()
+				zones[#zones + 1] = {a.x - 2, a.y - 2, a.z - 2, b.x + 2, b.y + 2, b.z + 2, line = stops}
+			end
+
+			if yield then yield() end
 		end
 	end
+end
 
-	return NB.WithMap(function(read)
-		local all, why = propZones(read, opt.yield, zones)
+function NS.Map(opt)
+	opt = opt or {}
+	local yield = opt.yield
+	local body, line = NavMeshNG.Require("NavGen").WallFilters(opt.entities)
+	local zones = {}
+	local get, stop = pieceReader()
 
-		if not all then return nil, why end
+	local ok, S, why = pcall(function()
+		if body then obstacleZones(body, line, yield, zones, get) end
 
-		return NS.Load(read, {mask = body and MASK_NPCSOLID or MASK_NPCSOLID_BRUSHONLY, zones = all, yield = opt.yield, memMB = opt.memMB})
+		return NavMeshNG.Require("NavBsp").WithMap(function(read)
+			local all, whyNot = propZones(read, yield, zones, get)
+
+			if not all then return nil, whyNot end
+
+			return NS.Load(read, {mask = body and MASK_NPCSOLID or MASK_NPCSOLID_BRUSHONLY, zones = all, yield = yield, memMB = opt.memMB})
+		end)
 	end)
+
+	stop()
+
+	if not ok then return nil, "Lua error: " .. tostring(S) end
+
+	return S, why
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
