@@ -12,7 +12,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | the lookup grid keeps its size when a mesh is made from Lua: slow searches ([issue 7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)) | the grid is made for the new mesh |
 | loading a finished mesh again freezes the server on a large map ([issue 7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)) | the mesh is put in memory without loading it again |
 | takes the window of a door for a wall: a red area under an unlocked door, at map load and after a cleanup | the red is taken off |
-| a locked `prop_door_rotating` is marked blocked only when its lock turns or after a cleanup | marked on a new mesh and at map load too |
+| a locked `prop_door_rotating` is marked blocked only when its lock turns or after a cleanup | marked on a new mesh and at map load too; every change of it is told to the other addons and to the live view at once |
 | a `func_nav_avoid` or `func_nav_prefer` takes every other mark (crouch, stairs, avoid...) off the areas under it, each time one is made, switched or removed | put back in the same frame; a `func_nav_blocker` that shares its place with one keeps its red too |
 | `navmesh.BeginGeneration()` gives the engine's mesh | gives this one |
 

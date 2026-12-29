@@ -328,6 +328,53 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a locked door that opens shows green seconds later (gm_funkis, the padlock): the areas the game marks at a door are told the moment after, in one list; nothing changed: nothing told; an entity that is no such door is not looked at",
+			func = function()
+				local wasAreas, wasSoon, wasTell = NB.State.AreasIn, NB.State.Soon, NB.State.Changed
+				local red, looked, later, told, lock = {}, 0, {}, {}, false
+				local a, b = fakeArea(1), fakeArea(2)
+				for i, area in ipairs({a, b}) do function area:IsBlocked() return red[i] == true end end
+				red[1] = true
+				local function door(class) return {IsValid = function() return true end, GetClass = function() return class end, WorldSpaceAABB = function() return Vector(), Vector(4, 48, 108) end, GetInternalVariable = function(_, n) return n == "m_bLocked" and lock end} end
+				local locked, other = door("prop_door_rotating"), door("func_door")
+				local input, gone = hook.GetTable().AcceptInput.navmeshng_navblocked_doors, hook.GetTable().EntityRemoved.navmeshng_navblocked_doors
+				local function run() local f = later later = {} for _, fn in ipairs(f) do fn() end end
+
+				local ok, err = pcall(function()
+					NB.State.AreasIn = function() looked = looked + 1 return {a, b} end
+					NB.State.Soon = function(fn) later[#later + 1] = fn end
+					NB.State.Changed = function(areas) told[#told + 1] = areas end
+
+					expect(input(other, "Unlock")).to.equal(nil)
+					expect(looked).to.equal(0)
+					input(locked, "Unlock")
+					input(locked, "Open") -- the same moment: one look
+					red[1] = false
+					expect(#told).to.equal(0)
+					run()
+					expect(#told).to.equal(1)
+					expect(#told[1]).to.equal(1)
+					expect(told[1][1]).to.equal(a)
+					input(locked, "Close")
+					run()
+					expect(#told).to.equal(1)
+					gone(locked)
+					run()
+					expect(#told).to.equal(1)
+					-- a locked door that is destroyed: the game has freed its floor before it says that the door goes
+					lock = true
+					red[2] = true
+					gone(locked)
+					run()
+					expect(#told).to.equal(2)
+					expect(#told[2]).to.equal(1)
+					expect(told[2][1]).to.equal(a)
+				end)
+				NB.State.AreasIn, NB.State.Soon, NB.State.Changed = wasAreas, wasSoon, wasTell
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
 			name = "NM-13 Mark: an area given a mark by hand keeps working; an invalid area is skipped without an error",
 			func = function()
 				local a = fakeArea(1)

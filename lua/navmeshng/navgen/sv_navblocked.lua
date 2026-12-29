@@ -382,6 +382,45 @@ local function freeUnder(ent)
 	end
 end
 
+-- The game marks and frees the floor of a prop_door_rotating by itself, in the tick after the input that locks or unlocks it (measured: gm_funkis), and tells nobody: its event nav_blocked comes for
+-- MarkAsBlocked only. So the areas at the door are read before the input and in the next tick, and what differs is told
+local DOORS_ID = "navmeshng_navblocked_doors"
+local looking = {}
+
+NB.State.Soon = function(fn) timer.Simple(0, fn) end
+
+NB.State.Changed = function(areas)
+	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
+	NavMeshNG.EmitChanged(areas)
+end
+
+local function atDoor(door, removed)
+	if door:GetClass() ~= "prop_door_rotating" or looking[door] then return end
+
+	local lo, hi = door:WorldSpaceAABB()
+	local was = {}
+	-- a locked door that goes: its floor is free already (measured), so what is not red there may just have been
+	local freed = removed and door:GetInternalVariable("m_bLocked") == true
+
+	for _, area in ipairs(NB.State.AreasIn(lo - ROUND - OVER, hi + ROUND)) do was[area] = freed or area:IsBlocked() end
+
+	looking[door] = true
+	NB.State.Soon(function()
+		looking[door] = nil
+		local changed = {}
+
+		for area, red in pairs(was) do
+			if area:IsValid() and area:IsBlocked() ~= red then changed[#changed + 1] = area end
+		end
+
+		if changed[1] then NB.State.Changed(changed) end
+	end)
+end
+
+-- no value goes back: the first hook that returns one ends the run
+hook.Add("AcceptInput", DOORS_ID, function(ent) if IsValid(ent) then atDoor(ent) end end)
+hook.Add("EntityRemoved", DOORS_ID, function(ent) if IsValid(ent) then atDoor(ent, true) end end)
+
 -- A mesh the game read itself as the map loaded has the marks of the game's own test, false under the window of a door, and none of a locked prop_door_rotating (gm_late, rp_downtown_v2, without
 -- this addon too). Only the doors are looked at
 function NB.Loaded()

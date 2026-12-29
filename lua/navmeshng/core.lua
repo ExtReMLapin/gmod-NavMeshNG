@@ -512,7 +512,7 @@ end
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
 --   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
 --                                            (the repair and narrow-area passes may still change links some seconds after a load)
---   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (water that moves, a danger switched on or off)
+--   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (water that moves, a danger switched on or off, a door locked, unlocked or destroyed)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
 
 if SERVER then

@@ -18,7 +18,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
 | `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
 | `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored` |
-| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: water that moves, a danger switched on or off. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
+| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: water that moves, a danger switched on or off, a `prop_door_rotating` locked, unlocked or destroyed. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded`. On a client: `{map, boxes}`, when the map has arrived |
@@ -55,7 +55,7 @@ hook.Add("NavMeshNG_AreasChanged", "my_bots", function(areas)
 end)
 ```
 
-A door that is locked or unlocked is not in it: the game marks it itself, `area:IsBlocked()` says it.
+It comes in the moment after the change, once for all the areas. `area:IsBlocked()` says if an area is under a locked door. What another addon changes itself (`MarkAsBlocked`, `Disconnect`...) is not in it.
 
 ## Indoors or outdoors
 
