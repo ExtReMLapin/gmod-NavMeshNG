@@ -42,7 +42,7 @@ end
 
 local popt = {cell = CELL, decomp = A.decomp, tick = function() job:step() end}
 
-for k, v in pairs(A.opts or {}) do popt[k] = v end -- NAVDECOMP1: args.opts = {edgeRows = false, mergeFlat = false, largestFlat = true, ...} overrides a PlanOptions field
+for k, v in pairs(A.opts or {}) do popt[k] = v end -- NAVDECOMP1: args.opts = {edgeRows = false, mergeFlat = false, ...} overrides a PlanOptions field
 
 local po = NP.PlanOptions(popt, {links = true})
 t0 = SysTime()

@@ -2,7 +2,7 @@
 -- same seeds and compares everything: the cells (DirsHash and every cell), the rectangles (every field), the links (adjacency and clearance) and the CORNERS of every
 -- area as NG.ToNavMesh would make them (bounds, corner heights, snap and lift on the real world), with no rounding.
 --   1. load the OLD generator into NavMeshNG.NavGen first: lua_exec_file {realm: server, path: <a copy of sv_navgen.lua from git, e.g. git show 5d0c8f3:...>}
---   2. lua_job path=<worktree>\tools\navmesh\mem_identity_job.lua args={decomps = {"greedy", "fat"}}
+--   2. lua_job path=<worktree>\tools\navmesh\mem_identity_job.lua args={decomps = {"greedy", "best"}}
 -- The new generator is the worktree's lua/navmeshng/navgen/sv_navgen.lua (included here). Seeds: the centres of the loaded mesh (as the gate). Returns per decomposition the counts
 -- of each and the number of differences (0 everywhere = identical).
 local A = (job and job.args) or {}

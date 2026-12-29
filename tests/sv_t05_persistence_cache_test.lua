@@ -301,7 +301,7 @@ return ({
 						seen = seen + 1
 						local c = GetConVar(name)
 						local was = c:GetString()
-						c:SetString(name == "navmeshng_navgen_decomp" and (was == "largest" and "strips" or "largest") or tonumber(was) == 0 and "1" or "0")
+						c:SetString(name == "navmeshng_navgen_decomp" and (was == "greedy" and "best" or "greedy") or tonumber(was) == 0 and "1" or "0")
 						local same = NP.SigEqual(base, NP.CacheSig({map = MAP, bsp = 1, cell = 13}))
 						c:SetString(was)
 

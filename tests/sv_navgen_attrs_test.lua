@@ -327,7 +327,7 @@ return ({
 				}
 				local W = world(flat, walls)
 				local G = NG.Sample(W, {{130, 130, 0}}, {})
-				local R = NG.Rectangles(G, {decomp = "fat"})
+				local R = NG.Rectangles(G, {decomp = "best"})
 				local function rectAt(x, y)
 					local c = NG.Find(G, math.floor(x / G.cell + 0.5), math.floor(y / G.cell + 0.5), 0)
 

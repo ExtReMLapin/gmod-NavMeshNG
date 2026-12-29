@@ -54,7 +54,7 @@ NavMeshNG.AddCvar("navmeshng_navgen_nudge", "1", "NM-15: 1 (default) = the addon
 NavMeshNG.AddCvar("navmeshng_navgen_entities", "2", "NM-15: what the addon's navmesh generator treats as a wall besides the map itself. 2 (default) = a door that opens (func_door, func_door_rotating when not locked; prop_door_rotating always, its lock is the game's affair) is NOT a wall, so the rooms behind closed doors are joined to the street as in the engine's own mesh; a locked func_door / func_door_rotating, a func_wall / func_brush, a breakable, a pane of glass and a prop the map itself fixed in place (a solid prop_dynamic, a prop_physics the mapper froze; never one a player or a script spawned) are walls. 1 = the same but a pane of glass a soldier may break is not a wall either. 0 = every brush entity is a wall, closed doors included (before NM-15: a closed door cut the mesh in two)")
 NavMeshNG.AddCvar("navmeshng_navgen_provider", "1", "what tells the addon's navmesh generator where the walls and the floors are: 1 (default) = the map file, read once at the start of a generation (its brushes, terrain and static props), with an engine trace only where the file alone leaves a doubt: the same mesh, about two times sooner; 0 = engine traces only, as before. When the map file cannot be read the engine traces are used, and the console says why")
 NavMeshNG.AddCvar("navmeshng_navgen_bsp_seeds", "1", "NM-15: 1 (default) = a generation of the addon's navmesh with seed=spawns also starts from the map's own floor: every face of the map's BSP file that looks up (and the outdoor terrain) gives a starting point every 128 u, so a floor that no spawn, ground node or probe of the lattice reached (a building's rooms, an upper storey) gets areas too; 0 = spawns, ground nodes and the lattice only")
-NavMeshNG.AddCvar("navmeshng_navgen_decomp", "best", "NM-16: how the addon's navmesh generator cuts the walkable floor into areas. best (default) = from each corner it takes the biggest, squarest rectangle that fits in four directions (gm_construct, 26 u grid: 39 594 areas -> 25 806, areas with a side of 30 u or less 61 % -> 12 %, near the engine's own mesh); greedy = the rows-first cover used before NM-16 (long thin strips along ragged and diagonal edges); fat = rectangles grown from the middle of open floor (an option); largest = the biggest free rectangle of the whole floor first, then the next biggest, the thin leftovers joined by the merge passes (NAVSOTA1 R2; OFF by default because the generator gate is RED with it: on gm_construct 26 u, crouch rooms give 7 bad path points where the limit is 0, `best` has 2 there; measured on the 13 u product grid: 34 336 -> 20 881 areas, soldier path nodes expanded 61 -> 22 (median of 30 paths), areas with a side of 2 cells or less 19 % -> 16 %, but the cover alone takes 49 s instead of 10 s and grows the Lua memory by 800 MB instead of 269 MB; gm_lakeview: paths 50 % longer)")
+NavMeshNG.AddCvar("navmeshng_navgen_decomp", "best", "NM-16: how the addon's navmesh generator cuts the walkable floor into areas. best (default) = from each corner it takes the biggest, squarest rectangle that fits in four directions (gm_construct, 26 u grid: 39 594 areas -> 25 806, areas with a side of 30 u or less 61 % -> 12 %, near the engine's own mesh); greedy = the rows-first cover used before NM-16 (long thin strips along ragged and diagonal edges)")
 NavMeshNG.AddCvar("navmeshng_navgen_borders", "1", "1 (default) = after the floor is cut into areas, the addon's navmesh generator cuts each area and its neighbours again and keeps the cut with the shorter borders and fewer areas: a bot that walks crosses fewer borders, and each border on its path costs CPU time at every tick (gm_lakeview: borders 75 % shorter, 12 000 -> 8 500 areas); 0 = the first cut stays")
 NavMeshNG.AddCvar("navmeshng_navgen_edge_rows", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, the row of floor along a wall that a door frame, a skirting board or a pipe broke into thin strips (the fine 13 u grid: a corridor came out as one area and a chain of 13 u strips along each wall) joins the big area beside it, frames included (a gap of at most one body wide, 60 % of the row present, a floor under the gaps); 0 = the strips stay as before")
 NavMeshNG.AddCvar("navmeshng_navgen_merge", "1", "NM-16: 1 (default) = in a mesh of the addon's navmesh generator, two areas of FLAT floor side by side with the same width, the same height (2 u) and nothing between them (no wall, rail, step or door frame) become ONE area, as the engine's generator merges its own (a corridor is one long area instead of several pieces); stairs and ramps are never merged; 0 = no merge, as before")
@@ -359,10 +359,10 @@ function NP.PlanMesh(W, spec, opt)
 
 	if tick then tick(0, 1, "rectangles") end
 	gopt.yield = phased("rectangles")
-	-- NAVSOTA1 R2: the largest-first cover keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE the cover (the marks do not depend on it)
+	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
 
-	if (gopt.decomp == "largest" or opt.borders) and (opt.edgeRows or opt.mergeFlat) then noMergeN = NG.MarkNoMerge(G, spec.doors, gopt) end
+	if opt.borders and (opt.edgeRows or opt.mergeFlat) then noMergeN = NG.MarkNoMerge(G, spec.doors, gopt) end
 
 	local R = NG.Rectangles(G, gopt)
 	local borders
@@ -700,14 +700,11 @@ function NP.CollectSpec(opts)
 	return spec
 end
 
--- NM-16 (fmesh): the decomposition of the product path (navmeshng_navgen_decomp): "best" (NG.AnchoredRectangles), "greedy" (before NM-16), "fat" or "largest" (NAVSOTA1 R2, NG.LargestRectangles)
+-- NM-16 (fmesh): the decomposition of the product path (navmeshng_navgen_decomp): "best" (NG.AnchoredRectangles) or "greedy" (before NM-16); a removed one still noted is "best"
 function NP.Decomp()
 	local d = GetConVar("navmeshng_navgen_decomp")
-	d = d and string.lower(d:GetString()) or "best"
 
-	if d == "greedy" or d == "fat" or d == "best" or d == "largest" then return d end
-
-	return "best"
+	return d and string.lower(d:GetString()) == "greedy" and "greedy" or "best"
 end
 
 -- NM-16 (fmesh): the options of NP.PlanMesh that the product path reads from the convars (opts.* overrides each), in one place so the lint job

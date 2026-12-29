@@ -306,9 +306,8 @@ return ({
 			func = function()
 				local W = world(ring(0, 0, 260, 260), function(x, y) return 0.3 * x + (y > 130 and 8 or 0) end)
 				local G = NG.Sample(W, {{130, 60, 0.3 * 130}})
-				-- ng6: every cell against the plane the rectangle states (zf at its corner (x0, y0), slopes gx, gy); for the greedy cover zf is its first cell's height (the same test as
-				-- before ng6), for the fat one the plane through its seed; both decompositions are checked
-				for _, decomp in ipairs({"greedy", "fat"}) do
+				-- ng6: every cell against the plane the rectangle states (zf at its corner (x0, y0), slopes gx, gy); both decompositions are checked
+				for _, decomp in ipairs({"greedy", "best"}) do
 					local R = NG.Rectangles(G, {decomp = decomp})
 
 					for c = 1, G.count do
@@ -2195,7 +2194,7 @@ return ({
 
 				local W = world(walls)
 				local G = NG.Sample(W, {{130, 130, 0}})
-				-- ng6: the portal rule on the layout it was written for (the greedy cover); the fat default is checked at the end
+				-- ng6: the portal rule on the layout it was written for (the greedy cover); the product's cover is checked at the end
 				local R = NG.Rectangles(G, {decomp = "greedy"})
 				local old = NG.Links(G, R, {minPortal = 0}) -- the behaviour before the fix
 				local L = NG.Links(G, R)
@@ -2249,9 +2248,9 @@ return ({
 				expect(L.pruned).to.beGreaterThan(0)
 				expect(old.pruned).to.equal(0)
 
-				-- ng6: on the fat decomposition too, a portal under one cell survives only as the ONLY way into a part (here the strip under the block: both its links are 6.5 u, one goes),
+				-- ng6: on the best decomposition too, a portal under one cell survives only as the ONLY way into a part (here the strip under the block: both its links are 6.5 u, one goes),
 				-- and the mesh stays in one part
-				local F = NG.Rectangles(G, {decomp = "fat"})
+				local F = NG.Rectangles(G, {decomp = "best"})
 				local LF = NG.Links(G, F)
 				local fSeen, fq, fh = {[1] = true}, {1}, 1
 
@@ -2748,90 +2747,6 @@ return ({
 				expect(f(area(20, 0), area(10, 0, 7), nil, nil, 100)).to.aboutEqual(7 + 150, 1e-6)
 				expect(NG.MakeCostFunc(clr, 27)(area(20, 0), area(10, 0), nil, nil, 100)).to.beGreaterThan(5000)
 				expect(f(area(77, 0), area(10, 0, 3), nil, nil, 100)).to.equal(3 + 100) -- a link with no entry (a drop, a ladder, a link of another mesh): the plain length
-			end
-		},
-		{
-			-- ng6: the clearance of a cell = its distance in cells (over accepted moves) to the nearest cell with a refused move; the seed order of the "fat" decomposition (Recast grows its regions from the maxima of the distance field)
-			name = "ng6 clearance: NG.Clearance(G) is 0 on the cells along the walls and grows by one per cell toward the middle of a room (9 at the centre of a 19 x 19 room)",
-			func = function()
-				local G = NG.Sample(world(ring(0, 0, 260, 260)), {{130, 130, 0}})
-
-				expect(NG.Clearance).to.exist()
-
-				local clr = NG.Clearance(G)
-
-				expect(G.count).to.equal(361)
-				expect(clr[NG.Find(G, 1, 1, 0)]).to.equal(0) -- a corner cell
-				expect(clr[NG.Find(G, 1, 10, 0)]).to.equal(0) -- along the west wall
-				expect(clr[NG.Find(G, 2, 10, 0)]).to.equal(1)
-				expect(clr[NG.Find(G, 10, 10, 0)]).to.equal(9) -- the centre
-
-				for c = 1, G.count do
-					expect(clr[c]).to.exist()
-				end
-			end
-		},
-		{
-			-- ng6: the "fat" decomposition: seeds in decreasing clearance, each rectangle grown one row at a time in the four directions while the new row is free, linked by the flood and on the plane
-			name = "ng6 fat: the fat decomposition (decomp = fat, an option: the default stays greedy) covers every cell exactly once with full rectangles on their plane; no more rectangles and fewer one-cell strips than greedy among pillars",
-			func = function()
-				expect(NG.DEFAULTS.decomp).to.equal("greedy") --: fat regressed one indoor walk of gm_fugu_lawson (a corridor-room corner), so it is not the default
-
-				local walls = ring(0, 0, 520, 390)
-
-				walls[#walls + 1] = {60, 60, 100, 100, -10, 200}
-				walls[#walls + 1] = {300, 40, 330, 250, -10, 200}
-				walls[#walls + 1] = {150, 280, 420, 300, -10, 200}
-
-				local G = NG.Sample(world(walls), {{30, 30, 0}})
-				local F = NG.Rectangles(G, {decomp = "fat"})
-				local Gr = NG.Rectangles(G)
-
-				local function check(R, Gx)
-					local n, thin = 0, 0
-
-					local per = {}
-
-					for i = 1, R.count do
-						local w, h = R.x1[i] - R.x0[i] + 1, R.y1[i] - R.y0[i] + 1
-
-						n = n + w * h
-
-						if math.min(w, h) == 1 then thin = thin + 1 end
-					end
-
-					for c = 1, Gx.count do
-						local i = R.id[c]
-
-						expect(i).to.exist()
-						expect(Gx.ix[c] >= R.x0[i] and Gx.ix[c] <= R.x1[i] and Gx.iy[c] >= R.y0[i] and Gx.iy[c] <= R.y1[i]).to.beTrue()
-
-						local plane = R.zf[i] + R.gx[i] * (Gx.ix[c] - R.x0[i]) + R.gy[i] * (Gx.iy[c] - R.y0[i])
-
-						expect(math.abs(Gx.zv[c] - plane)).to.beLessThan(5 + 1e-6)
-						per[i] = (per[i] or 0) + 1
-					end
-
-					for i = 1, R.count do
-						expect(per[i]).to.equal((R.x1[i] - R.x0[i] + 1) * (R.y1[i] - R.y0[i] + 1)) -- a full box
-					end
-
-					expect(n).to.equal(Gx.count) -- every cell once
-
-					return thin
-				end
-
-				local thinF, thinG = check(F, G), check(Gr, G)
-
-				expect(F.count <= Gr.count).to.beTrue() -- 9 and 9 here (gm_construct: 2 808 against 3 536)
-				expect(thinF < thinG).to.beTrue() -- 0 against 1
-
-				-- the same on a ramp with a step of 8 u (the planes)
-				local W = world(ring(0, 0, 260, 260), function(x, y) return 0.3 * x + (y > 130 and 8 or 0) end)
-				local H = NG.Sample(W, {{130, 60, 0.3 * 130}})
-
-				check(NG.Rectangles(H, {decomp = "fat"}), H)
-				expect(NG.Rectangles(H, {decomp = "fat"}).count).to.beLessThan(5)
 			end
 		},
 		{

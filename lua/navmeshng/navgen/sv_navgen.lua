@@ -48,9 +48,8 @@ NG.DEFAULTS = {
 	planeTolAbove = 5, -- NG5: a cell may be this far ABOVE its rectangle's plane, planeTol below it; 2 keeps the plane off the floor but costs 37 % more areas for no clear gain
 	layer = 36, -- two floors of one column closer than this are the same floor (floors are at least a body height apart)
 	lipVar = 16, -- ng5: a link whose height change across the seam varies by this much along its run is a lip and goes when another route exists (0 = off); see NG.PruneLips
-	-- ng6. The generator before ng6 is {decomp = "greedy", lift = 0, riserMax = 0}. "fat" on gm_construct: 3 536 -> 2 808 areas, slivers 1 049 -> 573, missing links
-	-- 5 821 -> 2 444, the gate and the 30 walks green, but one indoor walk of gm_fugu_lawson stalls at a corridor-room corner (3 runs of 3): an option, not the default.
-	decomp = "greedy", -- "greedy": the lexicographic cover with two growth orders; "fat": seeds in decreasing clearance, rectangles grown in the four directions (NG.FatRectangles)
+	-- ng6. The generator before ng6 is {decomp = "greedy", lift = 0, riserMax = 0}.
+	decomp = "greedy", -- "greedy": the lexicographic cover with two growth orders; "best": NG.AnchoredRectangles (the product's, sv_navgen_quality.lua)
 	lift = 2, -- an area is raised until its surface is nowhere more than this many u UNDER the real floor (NG.LiftCorners, in NG.ToNavMesh with opt.world); 0 = off
 	headroom = 2, -- NAV-CROUCHGATE: more free air (u) over the body in the `fits` tests (NG.TraceWorld), see there; 0 = the generator before it (navmeshng_navgen_headroom)
 	riserMax = 54 -- a link whose portal ends beside a riser or a ledge up to this high goes when another route exists (NG.PruneRisers); 0 = off
@@ -1192,27 +1191,16 @@ local function grow(G, id, c0, firstX, tol, step, cap, tolUp)
 	return ex, ey, (na + 1) * (nb + 1), slopeB, slopeA
 end
 
--- ng6: NG.Rectangles(G, opt) builds with opt.decomp (default NG.DEFAULTS.decomp): "fat" (NG.FatRectangles) or "greedy" (NG.GreedyRectangles, the cover before ng6). Same result fields.
+-- ng6: NG.Rectangles(G, opt) builds with opt.decomp (default NG.DEFAULTS.decomp): "best" (NG.AnchoredRectangles) or else "greedy" (NG.GreedyRectangles). Same result fields.
 function NG.Rectangles(G, opt)
-	local decomp = (opt and opt.decomp) or D.decomp
-
-	if decomp == "greedy" then
-		return NG.GreedyRectangles(G, opt)
-	end
-
-	if decomp == "best" then
+	if ((opt and opt.decomp) or D.decomp) == "best" then
 		return NG.AnchoredRectangles(G, opt) -- NM-16 (sv_navgen_quality.lua)
 	end
 
-	if decomp == "largest" then
-		return NG.LargestRectangles(G, opt) -- NAVSOTA1 R2 (sv_navgen_largest.lua)
-	end
-
-	return NG.FatRectangles(G, opt)
+	return NG.GreedyRectangles(G, opt)
 end
 
--- NM-11: the rectangles that hold a crouch cell {[rect] = true} (the cells of a rectangle are all of one kind in the "best" and "greedy" decompositions; any one of them makes the area CROUCH
--- in the others, "fat": the soldier crouches in an area that is partly standing, never the other way round)
+-- NM-11: the rectangles that hold a crouch cell {[rect] = true} (the cells of a rectangle are all of one kind)
 function NG.CrouchRects(G, R)
 	local set = {}
 
@@ -1273,236 +1261,6 @@ function NG.GreedyRectangles(G, opt)
 			end
 
 			R.x0[r], R.y0[r], R.x1[r], R.y1[r], R.z[r], R.zf[r], R.gx[r], R.gy[r] = ix0, iy0, ex, ey, sum / cells, z0, ex > ix0 and gx or 0, ey > iy0 and gy or 0
-		end
-	end
-
-	return R
-end
-
--- ng6 CLEARANCE (Recast's distance field): clr[cell] = the number of accepted moves from the cell to the nearest cell with a REFUSED move (a wall, a drop,
--- a riser, the edge of the sampled region: that cell is 0). A breadth-first walk over the flood's own moves, no trace. The fat decomposition grows its rectangles from the largest values
--- first, as Recast grows its regions from the maxima of the distance field (its watershed partition).
-function NG.Clearance(G, opt)
-	local n, dirs, ix, iy, zv = G.count, G.dirs, G.ix, G.iy, G.zv
-	local clr, q, qh, qt = {}, {}, 1, 0
-	local yield = opt and opt.yield
-
-	for c = 1, n do
-		if dirs[c] ~= 15 then
-			clr[c] = 0
-			qt = qt + 1
-			q[qt] = c
-		end
-	end
-
-	while qh <= qt do
-		local c = q[qh]
-		local d = clr[c] + 1
-
-		qh = qh + 1
-
-		if yield and qh % NG.YIELD_EVERY == 0 then yield(qh, n) end
-
-		for k = 1, 4 do
-			if band(dirs[c], BIT[k]) ~= 0 then
-				local nc = find(G, ix[c] + DX[k], iy[c] + DY[k], zv[c])
-
-				if nc ~= nil and clr[nc] == nil then
-					clr[nc] = d
-					qt = qt + 1
-					q[qt] = nc
-				end
-			end
-		end
-	end
-
-	for c = 1, n do
-		if clr[c] == nil then clr[c] = 0 end -- every cell of a region with no refused move at all (cannot happen on a finite map; a synthetic torus)
-	end
-
-	return clr
-end
-
--- the cell of rectangle r in the column (ix, iy), or nil (a column holds one cell per floor)
-local function cellIn(G, id, r, ix, iy)
-	local c = G.col[key(ix, iy)]
-
-	while c do
-		if id[c] == r then return c end
-
-		c = G.nxt[c]
-	end
-
-	return nil
-end
-
-local strip = {}
-
--- tries to add one row (k = 1 +x, 2 -x: a column of cells; 3 +y, 4 -y: a row) to the rectangle r = [x0, x1] x [y0, y1] growing on the plane z0 + gx * (x - ix0) + gy * (y - iy0):
--- every new cell exists, is free, lies on the plane within the tolerances, is linked by the flood to the cell of the rectangle next to it AND to the previous new cell
--- (a rectangle never holds two cells with a refused move between them along its growth). Returns the number of new cells (left in `strip`), 0 when the row cannot be added.
-local function growRow(G, id, r, k, x0, y0, x1, y1, ix0, iy0, z0, gx, gy, tol, tolUp)
-	local dirs = G.dirs
-	local ns = 0
-
-	if k <= 2 then
-		local xn, xo = k == 1 and x1 + 1 or x0 - 1, k == 1 and x1 or x0
-
-		for yy = y0, y1 do
-			local nc = pick(G, id, xn, yy, z0 + gx * (xn - ix0) + gy * (yy - iy0), tol, tolUp)
-
-			if nc == nil then return 0 end
-
-			local oc = cellIn(G, id, r, xo, yy)
-
-			if oc == nil or band(dirs[oc], BIT[k]) == 0 then return 0 end
-			if ns > 0 and band(dirs[strip[ns]], BIT[3]) == 0 then return 0 end
-
-			ns = ns + 1
-			strip[ns] = nc
-		end
-	else
-		local yn, yo = k == 3 and y1 + 1 or y0 - 1, k == 3 and y1 or y0
-
-		for xx = x0, x1 do
-			local nc = pick(G, id, xx, yn, z0 + gx * (xx - ix0) + gy * (yn - iy0), tol, tolUp)
-
-			if nc == nil then return 0 end
-
-			local oc = cellIn(G, id, r, xx, yo)
-
-			if oc == nil or band(dirs[oc], BIT[k]) == 0 then return 0 end
-			if ns > 0 and band(dirs[strip[ns]], BIT[1]) == 0 then return 0 end
-
-			ns = ns + 1
-			strip[ns] = nc
-		end
-	end
-
-	return ns
-end
-
--- the slope along one axis at the seed: the mean of the two linked free neighbours, else the one there is, else 0
-local function seedSlope(G, id, c0, kPlus, kMinus)
-	local dirs, zv = G.dirs, G.zv
-	local ix0, iy0, z0 = G.ix[c0], G.iy[c0], zv[c0]
-	local p, m
-
-	if band(dirs[c0], BIT[kPlus]) ~= 0 then
-		p = find(G, ix0 + DX[kPlus], iy0 + DY[kPlus], z0)
-
-		if p ~= nil and id[p] ~= nil then p = nil end
-	end
-
-	if band(dirs[c0], BIT[kMinus]) ~= 0 then
-		m = find(G, ix0 + DX[kMinus], iy0 + DY[kMinus], z0)
-
-		if m ~= nil and id[m] ~= nil then m = nil end
-	end
-
-	if p and m then return (zv[p] - zv[m]) / 2 end
-	if p then return zv[p] - z0 end
-	if m then return z0 - zv[m] end
-
-	return 0
-end
-
--- ng6 THE FAT DECOMPOSITION (the default): the cells are taken in decreasing clearance (NG.Clearance; ties in the column order of the greedy cover, so the result does not
--- depend on the order the cells were sampled in). A free cell opens a rectangle on the plane through it (slopes from its free linked neighbours), which then grows ONE ROW AT A TIME
--- in turn to +x, -x, +y, -y while the row fits (growRow); a direction that fails once is closed; the size cap holds on each axis. Big open floors become one rectangle from their
--- middle, and what is left along the walls is cut by the walls themselves, not by the scan order: on gm_construct 2 808 rectangles against 3 536, 573 slivers against 1 049, on the same
--- cells. Same result fields as NG.GreedyRectangles; zf is the plane at the corner (x0, y0).
-function NG.FatRectangles(G, opt)
-	local tol = (opt and opt.planeTol) or D.planeTol
-	local tolUp = (opt and opt.planeTolAbove) or D.planeTolAbove
-	local cap = (opt and opt.maxCells) or D.maxCells
-	local n = G.count
-	local zv = G.zv
-	local yield = opt and opt.yield
-	local clr = NG.Clearance(G, opt)
-	local maxC = 0
-
-	for c = 1, n do
-		if clr[c] > maxC then maxC = clr[c] end
-	end
-
-	local order = NG.CellOrder(G, opt) -- MEM-1: the column order without a hash per cell
-	local done = 0
-
-	local buckets = {}
-
-	for d = 0, maxC do buckets[d] = {} end
-
-	for i = 1, n do
-		local c = order[i]
-		local b = buckets[clr[c]]
-
-		b[#b + 1] = c
-	end
-
-	local R = {count = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}}
-	local id = R.id
-
-	for d = maxC, 0, -1 do
-		local b = buckets[d]
-
-		for i = 1, #b do
-			local c0 = b[i]
-
-			done = done + 1
-			if yield and done % NG.YIELD_EVERY == 0 then yield(done, n) end
-
-			if id[c0] == nil then
-				curCr = G.cr and G.cr[c0] or false -- NM-11: a rectangle takes the cells of its seed's kind only
-
-				local r = R.count + 1
-				local ix0, iy0, z0 = G.ix[c0], G.iy[c0], zv[c0]
-				local gx, gy = seedSlope(G, id, c0, 1, 2), seedSlope(G, id, c0, 3, 4)
-				local x0, y0, x1, y1 = ix0, iy0, ix0, iy0
-				local sum, cells = z0, 1
-				local o1, o2, o3, o4 = true, true, true, true
-
-				R.count = r
-				id[c0] = r
-
-				while o1 or o2 or o3 or o4 do
-					for k = 1, 4 do
-						local open = (k == 1 and o1) or (k == 2 and o2) or (k == 3 and o3) or (k == 4 and o4)
-
-						if open then
-							local ns = 0
-
-							if (k <= 2 and x1 - x0 + 1 < cap) or (k > 2 and y1 - y0 + 1 < cap) then
-								ns = growRow(G, id, r, k, x0, y0, x1, y1, ix0, iy0, z0, gx, gy, tol, tolUp)
-							end
-
-							if ns > 0 then
-								for s = 1, ns do
-									local c = strip[s]
-
-									id[c] = r
-									sum = sum + zv[c]
-								end
-
-								cells = cells + ns
-
-								if k == 1 then x1 = x1 + 1 elseif k == 2 then x0 = x0 - 1 elseif k == 3 then y1 = y1 + 1 else y0 = y0 - 1 end
-							elseif k == 1 then o1 = false
-							elseif k == 2 then o2 = false
-							elseif k == 3 then o3 = false
-							else o4 = false
-							end
-						end
-					end
-				end
-
-				local sx, sy = x1 > x0 and gx or 0, y1 > y0 and gy or 0
-
-				R.x0[r], R.y0[r], R.x1[r], R.y1[r] = x0, y0, x1, y1
-				R.z[r] = sum / cells
-				R.gx[r], R.gy[r] = sx, sy
-				R.zf[r] = z0 + sx * (x0 - ix0) + sy * (y0 - iy0)
-			end
 		end
 	end
 
@@ -4099,7 +3857,6 @@ end
 
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_attrs.lua") -- O3 E8: NG.ATTR, NG.AreaAttributes, NG.PreciseRect, NG.StairsProfile
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_quality.lua") -- NM-16: NG.MarkNoMerge, NG.EdgeRows, NG.MergeFlat, NG.TouchLinks
-NavMeshNG.Include("navmeshng/navgen/sv_navgen_largest.lua") -- NAVSOTA1 R2: NG.LargestRectangles (decomp = "largest")
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_borders.lua") -- NG.ShortenBorders, NG.BorderLength
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_slabs.lua") -- NG.DropSlabs
 

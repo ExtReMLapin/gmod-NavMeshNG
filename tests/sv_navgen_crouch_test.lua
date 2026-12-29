@@ -324,9 +324,9 @@ return ({
 			end
 		},
 		{
-			name = "no rectangle mixes a crouch cell with a standing one, in any decomposition (best, greedy, fat, largest), and the crouch cells of one low passage join each other",
+			name = "no rectangle mixes a crouch cell with a standing one, in any decomposition (best, greedy), and the crouch cells of one low passage join each other",
 			func = function()
-				for _, decomp in ipairs({"best", "greedy", "fat", "largest"}) do
+				for _, decomp in ipairs({"best", "greedy"}) do
 					local G = NG.Sample(world(crawl(55)), {{13, 65, 0}}, {crouch = true})
 					local R = NG.Rectangles(G, {decomp = decomp})
 					local kind = {}

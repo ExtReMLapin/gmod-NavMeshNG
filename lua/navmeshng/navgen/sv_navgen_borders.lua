@@ -1,12 +1,12 @@
--- THE BORDERS OF A COVER: NG.ShortenBorders(G, R, opt), run on the cover "largest" before the wall rows and the merges (opt.borders of NG.Rectangles).
+-- THE BORDERS OF A COVER: NG.ShortenBorders(G, R, opt), run on the cover before the wall rows and the merges (opt.borders of NG.Rectangles).
 -- Why. A bot that crosses the border of two areas gets one more point on its path, and PathFollower::Update traces towards every point within its look-ahead (300 u) each tick: most of the CPU time of
 -- a walking bot. How many borders a straight walk crosses goes with the LENGTH of the borders per surface of floor (2 / pi times it, measured on gm_construct and gm_lakeview), not with the number of
 -- areas. The shortest cover of a floor with holes cannot be found in a useful time (NP-hard), so an existing cover is improved piece by piece.
--- How. For a rectangle and its neighbours (those the body walks to and from, of the same kind, NG.CellKinds), the lines of their sides cut their union in a few boxes. Every full box of that small
+-- How. For a rectangle and its neighbours (those the body walks to and from, of the same kind, kindsOf), the lines of their sides cut their union in a few boxes. Every full box of that small
 -- grid is taken first in turn, the rest is filled with the largest boxes left; the cut with the smallest cost (width + height of each rectangle, plus NG.BORDER_AREA cells per rectangle: a search of a path
 -- goes over the areas one by one) replaces the old one when it is cheaper. What was changed is looked at again, NG.BORDER_PASSES times at most.
 -- A side that is walked along a part of it only (a step here, too high there) would send a bot against the high part: a cut that makes more of them is refused (mixed).
--- The rules of a rectangle are those of NG.LargestRectangles: a full box of cells, every inner move accepted both ways, one kind, one plane (planeTol / planeTolAbove), the size cap.
+-- The rules of a rectangle: a full box of cells, every inner move accepted both ways, one kind, one plane (planeTol / planeTolAbove), the size cap.
 
 local NG = NavMeshNG.NavGen
 local D = NG.DEFAULTS
@@ -31,6 +31,30 @@ end
 local X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS -- the cover being worked on; CELLS[r] = its cells row by row, false when it is not a full box
 local GG, KIND, CAPN, TOL, TOLUP
 local REACH = 64 -- u: a cell of the next column this far up or down is beside the side of a rectangle (more is another floor)
+
+-- the kind of each cell, or nil when all cells are of one kind: 1 crouch (NM-11), 2 door frame (G.noMerge)
+local function kindsOf(G)
+	local n = G.count
+	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
+	local nm = G.noMerge
+
+	if nm and next(nm) == nil then nm = nil end
+
+	if not (cr or nm) then return nil end
+
+	local kind = {}
+
+	for c = 1, n do
+		local k = 0
+
+		if cr and cr[c] then k = 1 end
+		if nm and nm[c] then k = k + 2 end
+
+		kind[c] = cr and cr[c] and cr[c] ~= true and cr[c] or k -- a crouch cell with the body off its centre: with those of the same offset only
+	end
+
+	return kind
+end
 
 -- the neighbours of rectangle a that the body walks to and from, the longest shared side first
 local function neighbours(a, most)
@@ -413,7 +437,7 @@ function NG.ShortenBorders(G, R, opt)
 	local areaCost = opt.areaCost or NG.BORDER_AREA
 	local near, passes, yield = opt.near or NG.BORDER_NEAR, opt.passes or NG.BORDER_PASSES, opt.yield
 
-	GG, KIND = G, NG.CellKinds(G)
+	GG, KIND = G, kindsOf(G)
 	CAPN, TOL, TOLUP = opt.maxCells or D.maxCells, opt.planeTol or D.planeTol, opt.planeTolAbove or D.planeTolAbove
 	X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS = {}, {}, {}, {}, {}, {}, {}, {}, {}, {}
 
@@ -587,7 +611,7 @@ function NG.ShortenBorders(G, R, opt)
 	end
 
 	-- the survivors in order
-	local M = {count = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}, largest = R.largest}
+	local M = {count = 0, x0 = {}, y0 = {}, x1 = {}, y1 = {}, z = {}, zf = {}, gx = {}, gy = {}, id = {}}
 	local num = {}
 
 	for r = 1, count do

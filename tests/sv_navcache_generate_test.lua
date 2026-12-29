@@ -81,7 +81,7 @@ return ({
 
 				-- name, a value other than the default
 				local options = {
-					{"navmeshng_navgen_water", 1}, {"navmeshng_navgen_skybox", 0}, {"navmeshng_navgen_crouch", 0}, {"navmeshng_navgen_decomp", "largest"},
+					{"navmeshng_navgen_water", 1}, {"navmeshng_navgen_skybox", 0}, {"navmeshng_navgen_crouch", 0}, {"navmeshng_navgen_decomp", "greedy"},
 					{"navmeshng_navgen_attributes", 0}, {"navmeshng_fallback_generate_links", 0}, {"navmeshng_navgen_borders", 0}, {"navmeshng_navgen_edge_rows", 0}, {"navmeshng_navgen_merge", 0}, {"navmeshng_navgen_touch_links", 0},
 					{"navmeshng_navgen_shift_hold", 0}, {"navmeshng_navgen_relink", 0}, {"navmeshng_navgen_prune_local", 0}, {"navmeshng_navgen_ledge_walk", 0}, {"navmeshng_navgen_drop_slivers", 0},
 					{"navmeshng_navgen_stair_exempt", 0}, {"navmeshng_navgen_entities", 0}, {"navmeshng_navgen_bsp_seeds", 0}, {"navmeshng_navgen_edge_reach", 0}, {"navmeshng_navgen_nudge", 0},

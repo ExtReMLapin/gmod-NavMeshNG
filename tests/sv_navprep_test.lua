@@ -89,6 +89,17 @@ return ({
 	end,
 	cases = {
 		{
+			name = "a server that still has a removed decomposition noted (largest, fat) gets best, in the cover and in the cache signature",
+			func = function()
+				for noted, want in pairs({largest = "best", fat = "best", greedy = "greedy", best = "best", other = "best"}) do
+					setCvar("navmeshng_navgen_decomp", noted)
+
+					expect(NP.Decomp()).to.equal(want)
+					expect(NP.CacheSig({map = "gm_x", bsp = 1}).decomp).to.equal(want)
+				end
+			end
+		},
+		{
 			name = "the ground nodes of an .ain (NP.GroundNodes): type 2 alone, at their place; another version, a silly count and a file cut short give what is there, never an error",
 			func = function()
 				local function ain(version, count, nodes)

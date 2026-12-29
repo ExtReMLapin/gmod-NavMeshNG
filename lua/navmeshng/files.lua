@@ -15,7 +15,7 @@ NavMeshNG = NavMeshNG or {}
 
 -- the helpers of navmeshng/navgen that load on first use (NavMeshNG.Require): [global name] = file of lua/navmeshng/navgen
 NavMeshNG.FILES = {
-	NavGen = "sv_navgen.lua", -- the generator (it includes sv_navgen_attrs.lua, sv_navgen_quality.lua and sv_navgen_largest.lua itself)
+	NavGen = "sv_navgen.lua", -- the generator (it includes the other sv_navgen_*.lua itself)
 	NavBsp = "sv_navbsp.lua",
 	NavSolid = "sv_navsolid.lua", -- the generator's questions answered from the map file, without the engine (navmeshng_navgen_provider)
 	EngineSeeds = "sv_engineseeds.lua",

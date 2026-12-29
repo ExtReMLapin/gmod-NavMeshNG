@@ -80,7 +80,7 @@ end
 local ok, err = pcall(function()
 	NavMeshNG.JobUtil.EnsureMarks(job)
 
-	-- every generator option at its shipped default (the test server's config.cfg is shared and may hold ARCHIVED stale values: decomp largest, water 1, attributes 0 ...)
+	-- every generator option at its shipped default (the test server's config.cfg is shared and may hold ARCHIVED stale values: decomp greedy, water 1, attributes 0 ...)
 	out.options = {}
 
 	for _, d in ipairs(NavMeshNG.CONVARS) do

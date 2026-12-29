@@ -204,7 +204,7 @@ return ({
 				walls[#walls + 1] = {65, 52, 300, 300, -500, 200} -- 4 cells wide and 10 high, 14 wide and 3 high: 42 cells across (cut 4 long) or 40 cells up (cut 3 long)
 
 				local G = NG.Sample(world(walls), {{26, 26, 0}})
-				local R = NG.LargestRectangles(G)
+				local R = handCut(G, function(ix, iy) return iy <= 3 and "across" or "up" end)
 
 				expect(G.count).to.equal(70)
 				expect(NG.BorderLength(R)).to.equal(28)
@@ -223,7 +223,7 @@ return ({
 
 				for seed = 1, 6 do
 					local G = NG.Sample(world(pillars(14, 780, 780, seed)), {{20, 20, 0}})
-					local R = NG.LargestRectangles(G)
+					local R = NG.AnchoredRectangles(G)
 					local M, st = NG.ShortenBorders(G, R)
 					local M2 = NG.ShortenBorders(G, R)
 
@@ -247,7 +247,7 @@ return ({
 				local function hill(x, y) return 30 * math.sin(x / 90) + 24 * math.cos(y / 70) end
 
 				local G = NG.Sample(world(ring(0, 0, 780, 780), hill), {{390, 390, hill(390, 390)}})
-				local R = NG.LargestRectangles(G)
+				local R = NG.AnchoredRectangles(G)
 				local M, st = NG.ShortenBorders(G, R)
 
 				expect(G.count).to.beGreaterThan(1000)
@@ -263,7 +263,7 @@ return ({
 
 				check(G, M, 19)
 				expect(M.count).to.equal(1)
-				check(G, NG.ShortenBorders(G, NG.LargestRectangles(G, {maxCells = 5}), {maxCells = 5}), 5)
+				check(G, NG.ShortenBorders(G, NG.AnchoredRectangles(G, {maxCells = 5}), {maxCells = 5}), 5)
 			end
 		},
 		{
@@ -275,7 +275,8 @@ return ({
 
 				for c = 1, G.count do if G.ix[c] == 9 and G.iy[c] >= 4 and G.iy[c] <= 8 then G.noMerge[c] = true end end
 
-				local M = NG.ShortenBorders(G, NG.LargestRectangles(G))
+				-- the frame's cells are a rectangle of their own, the floor around it in four
+				local M = NG.ShortenBorders(G, handCut(G, function(ix, iy) return ix < 9 and "w" or ix > 9 and "e" or iy < 4 and "s" or iy > 8 and "n" or "frame" end))
 				local kind = {}
 
 				check(G, M)
@@ -358,7 +359,7 @@ return ({
 				-- the hand cut puts both floors in one strip: not a full box, so nothing is touched
 				expect(G.count).to.beGreaterThan(1000)
 
-				local ok = NG.ShortenBorders(G, NG.LargestRectangles(G))
+				local ok = NG.ShortenBorders(G, NG.AnchoredRectangles(G))
 
 				check(G, ok)
 				expect(ok.count).to.equal(2)
