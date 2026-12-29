@@ -52,6 +52,19 @@ function Sel.Unq(q)
 	return q / 2
 end
 
+-- one area as sv_navshow.lua writes it, read from the message under way into the flat arrays S as their next one -> its number
+function Sel.ReadArea(S)
+	local x0, y0, x1, y1 = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
+	local zNW, zNE, zSE, zSW = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
+	local n = S.n + 1
+	S.n = n
+	S.x0[n], S.y0[n], S.x1[n], S.y1[n] = x0, y0, x1, y1
+	S.zNW[n], S.zNE[n], S.zSE[n], S.zSW[n] = zNW, zNE, zSE, zSW
+	S.cx[n], S.cy[n], S.cz[n] = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (zNW + zNE + zSE + zSW) * 0.25
+
+	return n
+end
+
 function Sel.SizeFor(radius)
 	return radius <= 2000 and 512 or radius <= 10000 and 1024 or 2048
 end

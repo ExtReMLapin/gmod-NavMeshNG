@@ -478,13 +478,7 @@ net.Receive("navmeshng_navshow", function()
 		local S = V.S
 
 		for _ = 1, net.ReadUInt(10) do
-			local n = S.n + 1
-			local x0, y0, x1, y1 = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
-			local zNW, zNE, zSE, zSW = Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS)), Sel.Unq(net.ReadInt(Sel.COORD_BITS))
-			S.n = n
-			S.x0[n], S.y0[n], S.x1[n], S.y1[n] = x0, y0, x1, y1
-			S.zNW[n], S.zNE[n], S.zSE[n], S.zSW[n] = zNW, zNE, zSE, zSW
-			S.cx[n], S.cy[n], S.cz[n] = (x0 + x1) * 0.5, (y0 + y1) * 0.5, (zNW + zNE + zSE + zSW) * 0.25
+			local n = Sel.ReadArea(S)
 			S.kind[n] = net.ReadUInt(Sel.KIND_BITS)
 			if not LINE[S.kind[n]] then S.kind[n] = Sel.NORMAL end
 		end

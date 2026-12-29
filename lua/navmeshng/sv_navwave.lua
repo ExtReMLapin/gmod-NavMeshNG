@@ -93,25 +93,9 @@ local function sendTo(ply, snap, plan, cut, dist)
 	local name = timerName(ply)
 
 	timer.Remove(name) -- a new send restarts the old one
-	sending[name] = true
 
-	local step = 0
-	local steps = #plan
-
-	local delay, reps, due = NS.Pace(ply, steps)
-
-	NavMeshNG.SafeTimer(name, delay, reps, function()
-		if not IsValid(ply) then
-			timer.Remove(name)
-			sending[name] = nil
-
-			return
-		end
-
-		if not due() then return end
-
-		step = step + 1
-		share[name] = step / steps
+	NS.Paced(ply, name, #plan, sending, function(step)
+		share[name] = step / #plan
 		local b = plan[step]
 
 		net.Start("navmeshng_navwave")
@@ -133,11 +117,6 @@ local function sendTo(ply, snap, plan, cut, dist)
 		end
 
 		NW.Transmit(ply)
-
-		if step >= steps then
-			sending[name] = nil
-			timer.Remove(name)
-		end
 	end)
 end
 

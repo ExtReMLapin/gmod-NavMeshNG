@@ -168,6 +168,33 @@ local function timerName(ply)
 	return "navmeshng_navshow_send_" .. ply:UserID()
 end
 
+-- send(1), send(2) ... send(steps) to ply, paced (NS.Pace), by the timer `name`; sending[name] is true until the last one goes or the player leaves
+function NS.Paced(ply, name, steps, sending, send)
+	local step = 0
+	local delay, reps, due = NS.Pace(ply, steps)
+	sending[name] = true
+
+	NavMeshNG.SafeTimer(name, delay, reps, function()
+		if not IsValid(ply) then
+			timer.Remove(name)
+			sending[name] = nil
+
+			return
+		end
+
+		if not due() then return end
+
+		step = step + 1
+
+		if step >= steps then
+			sending[name] = nil
+			timer.Remove(name)
+		end
+
+		send(step)
+	end)
+end
+
 local function writeArea(snap, i)
 	net.WriteInt(Sel.Q(snap.x0[i]), Sel.COORD_BITS)
 	net.WriteInt(Sel.Q(snap.y0[i]), Sel.COORD_BITS)
@@ -214,36 +241,15 @@ function NS.Send(ply)
 
 	local snap = NS.Snapshot()
 	local plan, cut = NS.Plan(snap.n, snap.links.n, #snap.ladders)
-	local step = 0
-	local steps = #plan
 
 	if cut then
 		print("[navmeshng] navshow: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
 	end
 
-	sending[name] = true
 	NS.holders[ply] = true
 
-	local delay, reps, due = NS.Pace(ply, steps)
-
-	NavMeshNG.SafeTimer(name, delay, reps, function()
-		if not IsValid(ply) then
-			timer.Remove(name)
-			sending[name] = nil
-
-			return
-		end
-
-		if not due() then return end
-
-		step = step + 1
+	NS.Paced(ply, name, #plan, sending, function(step)
 		local b = plan[step]
-
-		if step >= steps then
-			sending[name] = nil
-			timer.Remove(name)
-		end
-
 		net.Start("navmeshng_navshow")
 
 		if step == 1 then
