@@ -16,6 +16,8 @@ A better way to solve this problem would be a native multithreaded generator but
 | **Automatic** | generates at map start when it is needed, saves the mesh in `maps/`, shows a progress bar |
 | **The whole map** | starts from every spawn and from the floor of the map, not from one spawn only |
 | **Made for a player's body** | no area or link that a player-sized body cannot use |
+| **Large areas** | the floor is cut into large areas rather than thin strips: a bot crosses fewer borders, so it costs less CPU and walks straighter |
+| **Tops of props** | rocks, towers and other large props one can stand on have their area |
 | **Crouch areas** | low passages are in the mesh and marked as such |
 | **Ladders** | found by itself, on the right side, joined at the foot and at the top |
 | **Stairs and moving walkways** | stairs are marked; folding stairs, drawbridges and hatches have their floor in the mesh |
@@ -107,7 +109,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 059 pass, 43 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 081 pass, 43 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

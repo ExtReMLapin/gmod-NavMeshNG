@@ -318,6 +318,14 @@ return ({
 			end
 		},
 		{
+			name = "borders: every mesh made before the new cut and the tops of the props is generated once again (owner, 2026-12-29)",
+			func = function()
+				expect(NavMeshNG.NavPrep.GEN_VERSION >= 21).to.beTrue()
+				expect(NavMeshNG.NavPrep.GEN_OLDEST >= 21).to.beTrue()
+				expect(NavMeshNG.NavParts.Old("mesh", 20)).to.beTrue()
+			end
+		},
+		{
 			name = "borders: the plan of the product has the pass (navmeshng_navgen_borders, on), and its floor is cut with shorter borders",
 			func = function()
 				local NP = NavMeshNG.Require("NavPrep")
