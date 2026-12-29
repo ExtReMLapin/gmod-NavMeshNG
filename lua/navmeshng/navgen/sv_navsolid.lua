@@ -25,7 +25,7 @@ NS.MEM_SHARE = 8 -- of the memory the generator may use (NavMem.CapMB), the map 
 local FREE, BLOCKED, ASK = 1, 0, 2
 NS.FREE, NS.BLOCKED, NS.ASK = FREE, BLOCKED, ASK
 
-local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops, and how far after one it leaves a brush (not one of six straight sides): the two are told apart from PAD before to HAIR after
+local STOP = 0.03125 -- DIST_EPSILON: how far before a face the engine stops a body, and how far before one it says that the body has left (at the face itself for a brush of six straight sides): the two are told apart from PAD before to HAIR after
 local PAD = STOP + NS.HAIR
 local STEEP = 0.1 -- a triangle that looks up less than this is left to the engine: its height is not precise, or it is seen from behind
 local SKIN = 0.05 -- u: a triangle and a body closer than this, or less deep in one another, are left to the engine
@@ -379,7 +379,7 @@ function NS.Load(read, opt)
 						out = true
 						if d2 <= 0 then enter0, enter1 = max(enter0, (d1 - PAD) / (d1 - d2)), max(enter1, (d1 + HAIR) / (d1 - d2)) end
 					elseif d2 > 0 then
-						leave0, leave1 = min(leave0, (d1 + HAIR) / (d1 - d2)), min(leave1, (d1 - PAD) / (d1 - d2))
+						leave0, leave1 = min(leave0, (d1 + PAD) / (d1 - d2)), min(leave1, (d1 - HAIR) / (d1 - d2))
 					end
 				end
 
@@ -477,7 +477,7 @@ function NS.Load(read, opt)
 								if z1 < stop then stop, at = z1, p end
 							end
 						elseif d2 > 0 then
-							leave0, leave1 = max(leave0, top - (d1 + HAIR) / c), max(leave1, top - (d1 - PAD) / c)
+							leave0, leave1 = max(leave0, top - (d1 + PAD) / c), max(leave1, top - (d1 - HAIR) / c)
 						end
 					end
 				end
@@ -649,7 +649,7 @@ local function propZones(read, yield, zones, get)
 
 	if not props then return nil, why end
 
-	for k, p in ipairs(props) do
+	for _, p in ipairs(props) do
 		if p.solid ~= 0 then
 			if p.version > 10 then return nil, "static props of version " .. p.version .. " are not understood" end
 
@@ -662,7 +662,7 @@ local function propZones(read, yield, zones, get)
 			if #pieces == 0 then zones[#zones + 1] = {p.x - 512, p.y - 512, p.z - 512, p.x + 512, p.y + 512, p.z + 512} end
 		end
 
-		if yield and k % 16 == 0 then yield() end
+		if yield then yield() end -- the first prop of a model reads it: some ms
 	end
 
 	return zones
