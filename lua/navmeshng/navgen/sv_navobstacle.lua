@@ -8,6 +8,8 @@
 --        nil        no wall: a door that opens (a prop_door_rotating always does, its lock is a matter of the game: who owns the house), a mover, a player, a prop (below)
 --   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze. Never one that a player or a script spawned
 --        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
+--   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break. Not a frozen physics prop: a physgun
+--        lets it go, and its area would hang in the air.
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
 local NO = {}
@@ -59,6 +61,10 @@ function NO.IsFixed(ent)
 	local phys = ent:GetPhysicsObject()
 
 	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
+end
+
+function NO.IsFloor(ent)
+	return NO.IsFixed(ent) and DYNAMIC[ent:GetClass()] == true and ent:GetName() == "" and not (ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0)
 end
 
 return NO

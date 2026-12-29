@@ -649,9 +649,25 @@ end
 
 NB.PROP_ROOM = 16 * 13 * 13 -- u^2: the floor of the smallest group of areas that is kept (NG.Keep: 16 cells)
 
+-- The box in the world of a prop whose own box is lo .. hi, or nil when it has no room for such a floor. What counts is the shadow of the prop's own box under the sky, not that of the box around it: a fence set at
+-- an angle has none
+function NB.PropBox(lo, hi, mid, ang, s)
+	local axes, half, size = {ang:Forward(), -ang:Right(), ang:Up()}, {0, 0, 0}, {}
+
+	for k = 1, 3 do
+		size[k] = (hi[k] - lo[k]) * s
+		mid = mid + axes[k] * ((hi[k] + lo[k]) / 2 * s)
+		for i = 1, 3 do half[i] = half[i] + math.abs(axes[k][i]) * size[k] / 2 end
+	end
+
+	local shadow = size[1] * size[2] * math.abs(axes[3].z) + size[2] * size[3] * math.abs(axes[1].z) + size[1] * size[3] * math.abs(axes[2].z)
+
+	return shadow >= NB.PROP_ROOM and {mid.x - half[1], mid.y - half[2], mid.z - half[3], mid.x + half[1], mid.y + half[2], mid.z + half[3]} or nil
+end
+
 -- The solid static props that may carry such a floor, as their boxes in the world {{x0, y0, z0, x1, y1, z1}, ...} and {props = read, boxes = given}, or nil and why. They are in no face of the map, so NB.FloorPoints
--- does not know their tops (owner, 2026-12-29: a tower and rocks of gm_white_forest_valley with no area). What counts is the shadow of the prop's own box under the sky, not that of the box around it: a fence
--- set at an angle has none. opt.box(model) -> two corners | nil (NB.ModelBox)
+-- does not know their tops (owner, 2026-12-29: a tower and rocks of gm_white_forest_valley with no area).
+-- opt.box(model) -> two corners | nil (NB.ModelBox)
 function NB.PropBoxes(read, opt)
 	local yield, boxOf = opt and opt.yield, opt and opt.box or NB.ModelBox
 	local props, why = NB.StaticProps(read, {find = "", yield = yield})
@@ -672,24 +688,21 @@ function NB.PropBoxes(read, opt)
 			end
 
 			if m.lo then
-				local ang, s = Angle(p.pitch, p.yaw, p.roll), p.scale or 1
-				local axes = {ang:Forward(), -ang:Right(), ang:Up()}
-				local mid, half, size = Vector(p.x, p.y, p.z), {0, 0, 0}, {}
-
-				for k = 1, 3 do
-					size[k] = (m.hi[k] - m.lo[k]) * s
-					mid = mid + axes[k] * ((m.hi[k] + m.lo[k]) / 2 * s)
-					for i = 1, 3 do half[i] = half[i] + math.abs(axes[k][i]) * size[k] / 2 end
-				end
-
-				local shadow = size[1] * size[2] * math.abs(axes[3].z) + size[2] * size[3] * math.abs(axes[1].z) + size[1] * size[3] * math.abs(axes[2].z)
-
-				if shadow >= NB.PROP_ROOM then boxes[#boxes + 1] = {mid.x - half[1], mid.y - half[2], mid.z - half[3], mid.x + half[1], mid.y + half[2], mid.z + half[3]} end
+				boxes[#boxes + 1] = NB.PropBox(m.lo, m.hi, Vector(p.x, p.y, p.z), Angle(p.pitch, p.yaw, p.roll), p.scale or 1)
 			end
 		end
 	end
 
 	return boxes, {props = #props, boxes = #boxes}
+end
+
+-- the same boxes for the entities one walks on (a boat that is a prop_dynamic: NO.IsFloor), added to the list
+function NB.AddFloorEntities(boxes)
+	for _, e in ipairs(ents.FindByClass("prop_dynamic*")) do
+		if NavMeshNG.Bridge.PropFloor(e) then boxes[#boxes + 1] = NB.PropBox(e:OBBMins(), e:OBBMaxs(), e:GetPos(), e:GetAngles(), 1) end
+	end
+
+	return boxes
 end
 
 function NB.MapPropBoxes(opt)

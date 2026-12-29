@@ -132,6 +132,29 @@ return ({
 			end
 		},
 		{
+			name = "the floors (owner, 2026-12-29: the boats of gm_lakeview and gm_white_forest_valley are walked on): a fixed prop_dynamic that nothing can move, take away or break; not a named one (the map may), one with health, a frozen physics prop (a physgun lets it go), one that moves or that a script made",
+			func = function()
+				local function floor(class, v)
+					v = v or {}
+					v.health = v.health or 0
+
+					return NO.IsFloor(fake(class, v))
+				end
+
+				expect(floor("prop_dynamic")).to.beTrue()
+				expect(floor("prop_dynamic_override")).to.beTrue()
+				expect(floor("prop_dynamic", {health = 10, takedamage = 0})).to.beTrue()
+				expect(floor("prop_dynamic", {name = "bridge"})).to.beFalse()
+				expect(floor("prop_dynamic", {health = 10})).to.beFalse()
+				expect(floor("prop_dynamic", {map = false})).to.beFalse()
+				expect(floor("prop_dynamic", {parent = fake("func_tracktrain")})).to.beFalse()
+				expect(floor("prop_dynamic", {solid = SOLID_NONE})).to.beFalse()
+				expect(floor("prop_physics", {motion = false, flags = 8})).to.beFalse()
+				expect(floor("func_brush")).to.beFalse() -- a brush: NO.KindOf
+				expect(NO.IsFloor(NULL)).to.beFalse()
+			end
+		},
+		{
 			name = "the physics props: only one the MAPPER froze (motion disabled by its own spawn flag, and still so); never one that can move, nor one a player froze",
 			func = function()
 				for _, class in ipairs({"prop_physics", "prop_physics_multiplayer", "prop_physics_override"}) do
@@ -263,15 +286,20 @@ return ({
 				expect(W.sweep(at.x - 80, at.y, z, at.x + 80, at.y, z)).to.beFalse()
 				expect(NG.TraceWorld({entities = 1}).fits(at.x, at.y, z)).to.beFalse()
 
-				-- a wall, not a floor: no area on the roof of a car (gm_lakeview: 496 of them on boats, trucks and barricades when the floor lines saw the props)
-				local onIt = W.below(at.x, at.y, at.z + 100)
-				expect(onIt == nil or onIt < at.z - 60).to.beTrue()
+				-- its top is a floor when the rule says so (NO.IsFloor), and only then
+				for _, is in ipairs({false, true}) do
+					stub(NO, "IsFloor", function() return is end)
+					W = NG.TraceWorld({entities = 2})
+					local onIt = W.below(at.x, at.y, at.z + 100)
+					expect(onIt ~= nil and onIt > at.z and onIt < at.z + 60).to.equal(is)
+					expect(W.fits(at.x, at.y, z)).to.beFalse()
+				end
 			end
 		},
 		{
 			name = "a cache made before this rule is built again (GEN_VERSION moved)",
 			func = function()
-				expect(NavMeshNG.NavPrep.GEN_VERSION >= 15).to.beTrue()
+				expect(NavMeshNG.NavPrep.GEN_VERSION >= 23).to.beTrue()
 			end
 		}
 	}

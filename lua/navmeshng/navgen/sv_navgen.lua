@@ -3331,10 +3331,12 @@ function NG.WallFilters(entMode)
 		return kind ~= nil
 	end
 
-	-- the bodies also stop at a prop the map fixed in place; never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
+	-- the lines, which look for the floors, stop at a fixed prop one walks on (a boat); the bodies at any prop the map fixed in place, never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
 	return function(ent)
 		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent))
-	end, lineFilter
+	end, function(ent)
+		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFloor(ent))
+	end
 end
 
 -- THE REAL WORLD: the three seam functions over util.TraceLine / util.TraceHull with the world-only mask the engine's generator uses. The body hull is
@@ -3354,8 +3356,7 @@ function NG.TraceWorld(opt)
 
 	-- O3 E14: with opt.entities the FLOOR lines see the same entities as the hulls: a vertical line that starts inside a closed func_door that opens (8 u thick, a cell centre in it
 	-- one time in two) found "no floor" there, so the cells of the doorway were missing and the door still cut the mesh (3 door links more of 50 with entities 2 on funkis);
-	-- it now goes through the door to the floor under it. A prop is not a floor, fixed or not: seen by the lines, the props of gm_lakeview gave 496 areas on the roofs of boats, trucks and barricades,
-	-- which NG.Keep leaves (a body steps or drops from one to the next).
+	-- it now goes through the door to the floor under it. The tops of the fixed props are floors since version 23 (owner, 2026-12-29; NO.IsFloor), as those of the static props.
 	if entMode then
 		lineT.mask, lineT.filter = entMask, lineFilter
 	end

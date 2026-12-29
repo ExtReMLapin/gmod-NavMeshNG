@@ -693,7 +693,7 @@ function NP.CollectSpec(opts)
 
 			if not boxes then return nil, {error = st} end
 
-			return boxes, st
+			return NavMeshNG.Cvar("navmeshng_navgen_entities") ~= 0 and NB.AddFloorEntities(boxes) or boxes, st
 		end
 	end
 

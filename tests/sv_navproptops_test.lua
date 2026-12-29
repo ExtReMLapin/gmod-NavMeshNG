@@ -273,6 +273,49 @@ return {
 			end
 		},
 		{
+			name = "the fixed prop_dynamic of the map get seeds on their tops too (a boat of gm_lakeview): their boxes come with those of the static props, one with no room is left out, and both providers find the top",
+			func = function()
+				local NO = NavMeshNG.Require("NavObstacle")
+				local spawn = ents.FindByClass("info_player_start")[1]
+				local up = util.TraceLine({start = spawn:GetPos() + Vector(0, 0, 40), endpos = spawn:GetPos() + Vector(0, 0, 16000), mask = MASK_SOLID_BRUSHONLY})
+				local at = LerpVector(0.5, spawn:GetPos(), up.HitPos)
+				local made, was = {}, NO.IsFloor
+
+				for i, model in ipairs({"models/props_vehicles/truck001a.mdl", "models/props_c17/signpole001.mdl"}) do
+					local e = ents.Create("prop_dynamic")
+					made[i] = e
+					e:SetModel(model)
+					e:SetPos(at)
+					e:SetKeyValue("solid", "6")
+					e:Spawn()
+				end
+
+				NO.IsFloor = function(e) return e == made[1] or e == made[2] end
+				local fixed = NO.IsFixed
+				NO.IsFixed = function(e) return e == made[1] or fixed(e) end
+				local created = FindMetaTable("Entity").CreatedByMap
+				FindMetaTable("Entity").CreatedByMap = function(e) return e == made[1] or created(e) end
+
+				local ok, err = pcall(function()
+					local all = NP.CollectSpec({bspSeeds = true}).propSource()
+					local own = #NB.MapPropBoxes({})
+					expect(#all).to.equal(own + 1)
+					local a, b = made[1]:WorldSpaceAABB()
+					for k = 1, 3 do expect(math.abs(all[own + 1][k] - a[k]) < 3 and math.abs(all[own + 1][k + 3] - b[k]) < 3).to.beTrue() end
+
+					for _, name in ipairs({"map", "trace"}) do
+						local seeds = NG.BuildSeeds(NG.World({provider = name, entities = 2}), {propSource = source({all[own + 1]})}, {cell = 13})
+						expect(name .. tostring(#seeds > 0)).to.equal(name .. "true")
+						for _, s in ipairs(seeds) do expect(s[3] >= a.z - 1 and s[3] <= b.z + 1).to.beTrue() end
+					end
+				end)
+
+				NO.IsFloor, NO.IsFixed, FindMetaTable("Entity").CreatedByMap = was, fixed, created
+				for _, e in ipairs(made) do e:Remove() end
+				if not ok then error(err, 0) end
+			end
+		},
+		{
 			name = "THE LOADED MAP: its props are read, and both providers give the same seeds",
 			func = function()
 				local boxes, st = NB.MapPropBoxes({})

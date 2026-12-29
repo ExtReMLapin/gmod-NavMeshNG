@@ -22,6 +22,7 @@
 --   B.ObstacleKind(ent) -> kind | nil      "locked", "breakable", "glass", "fixed" for a door, a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
 --   B.ObstacleStart() / ObstacleDone() / ObstacleCount()    the entity-link pass of the soldier (it prices the links on HIS paths: nothing in this addon asks for it)
 --   B.PropFixed(ent) -> bool               a solid prop the map made and nobody moves: the same rule
+--   B.PropFloor(ent) -> bool               such a prop that is walked on: a prop_dynamic nothing can move, take away or break
 --   B.MarkBad(id, why) / B.UnmarkBad(id, why) / B.ClassifyBad(area) -> "nohull" | ...    the soldier's set of bad areas
 --   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead()): the soldier's, or an empty one
 --   B.SetJumpEdges(edges, n) -> bool       the climb links the soldier's follower jumps at
@@ -211,6 +212,10 @@ end
 
 function B.PropFixed(ent)
 	return NavMeshNG.Require("NavObstacle").IsFixed(ent)
+end
+
+function B.PropFloor(ent)
+	return NavMeshNG.Require("NavObstacle").IsFloor(ent)
 end
 
 function B.MarkBad(id, why)
