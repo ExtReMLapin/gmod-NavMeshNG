@@ -487,7 +487,7 @@ return ({
 				stub(NG, "TraceWorld", function() return room(520) end) -- no opts.world: the product path
 				stub(navmesh, "GetAllNavAreas", function() return list end)
 				stub(navmesh, "GetNavAreaCount", function() return #list end)
-				local function opts() return {replace = true, spec = {spawns = {{260, 260, 0}}}, cell = 26, links = false, attributes = false, keepDiag = false} end
+				local function opts() return {replace = true, spec = {spawns = {{260, 260, 0}}}, provider = "trace", cell = 26, links = false, attributes = false, keepDiag = false} end
 				setCvar("navmeshng_navgen_hidespots", 1)
 				setCvar("navmeshng_navgen_hiding_spots", 1)
 				expect(NP.Generate(opts())).to.exist()
