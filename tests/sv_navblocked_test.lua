@@ -200,7 +200,7 @@ return ({
 			end
 		},
 		{
-			name = "what is a wall for the red marks: a door never is, nor what is fixed to one (gm_late: the window of a door made its floor red for ever); a window in a wall is",
+			name = "what is a wall for the red marks: a door never is, a sliding gate (func_movelinear: d1_canals_11, ep1_c17_01) neither, nor what is fixed to one (gm_late: the window of a door made its floor red for ever); a window in a wall is, and a train that stands there (d1_trainstation_06)",
 			func = function()
 				local function ent(class, parent)
 					local e = {IsValid = function() return true end}
@@ -211,7 +211,7 @@ return ({
 					return e
 				end
 
-				for _, door in ipairs({"prop_door_rotating", "func_door", "func_door_rotating"}) do
+				for _, door in ipairs({"prop_door_rotating", "func_door", "func_door_rotating", "func_movelinear", "momentary_door"}) do
 					expect(NB.IsWall(ent(door))).to.beFalse()
 					expect(NB.IsWall(ent("func_reflective_glass", ent(door)))).to.beFalse()
 					expect(NB.IsWall(ent("func_brush", ent("func_brush", ent(door))))).to.beFalse()
@@ -219,6 +219,7 @@ return ({
 
 				expect(NB.IsWall(ent("func_reflective_glass"))).to.beTrue()
 				expect(NB.IsWall(ent("func_brush", ent("func_brush")))).to.beTrue()
+				expect(NB.IsWall(ent("func_tracktrain"))).to.beTrue()
 				expect(NB.IsWall(game.GetWorld())).to.beTrue()
 			end
 		},
@@ -324,6 +325,28 @@ return ({
 					expect(table.concat(freed, " ")).to.equal("true false false false false")
 				end)
 				NB.State.Doors, NB.State.AreasIn, NavMeshNG.SafeTimer = wasDoors, wasAreas, timerWas
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "BUG: a sliding gate (func_movelinear) in a mesh the game read: the game takes the gate itself for a wall, not only what it carries; the red it left under both is taken off, what is in a wall stays",
+			func = function()
+				local function area(id) local a = fakeArea(id, {blocked = true}) a.MarkAsUnblocked = function(s) s.freed = true end return a end
+				local under, beside, wall = area(1), area(2), area(3)
+				local function ent(class, x, children)
+					return {IsValid = function() return true end, GetClass = function() return class end, GetChildren = function() return children or {} end, WorldSpaceAABB = function() return Vector(x, 0, 0), Vector(x + 10, 10, 10) end}
+				end
+				local wasDoors, wasAreas = NB.State.Doors, NB.State.AreasIn
+				local ok, err = pcall(function()
+					NB.State.Doors = function(class) return class == "func_movelinear" and {ent(class, 0, {ent("func_brush", 1000)})} or {} end
+					NB.State.AreasIn = function(lo) return lo.x < 500 and {under, wall} or {beside} end
+					NB.State.Test = function(a) return a == wall end
+					NB.Loaded()
+					expect(under.freed).to.beTrue()
+					expect(beside.freed).to.beTrue()
+					expect(wall.freed).to.beNil()
+				end)
+				NB.State.Doors, NB.State.AreasIn = wasDoors, wasAreas
 				expect(ok and "" or tostring(err)).to.equal("")
 			end
 		},

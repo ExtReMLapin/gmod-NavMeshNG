@@ -7,7 +7,7 @@
 -- takes the window fixed to a door for a wall: the floor of an open door stays red (gm_late; owner, 2026-12-29). So it is only used when this test is off.
 -- WHAT. The same test in Lua, a few hundred areas a frame (the budget `navmeshng_navprep_ms_per_frame`, a timer that exists only while it runs): the hull the engine uses
 -- (half width MIN(size / 2 - 5, 16) on each axis, NB.BOTTOM to NB.TOP u over the centre, calibrated on the engine's marks) is traced in place against the world and the solid entities
--- except breakables, doors (what the engine ignores) and what is fixed to a door; an area it does not fit in gets `MarkAsBlocked()`, and the attribute bit NAV_MESH_NAV_BLOCKER that call also sets (the engine's own
+-- except breakables, doors (what the engine ignores), sliding gates and what is fixed to a door or a gate; an area it does not fit in gets `MarkAsBlocked()`, and the attribute bit NAV_MESH_NAV_BLOCKER that call also sets (the engine's own
 -- marks never carry it: FIX-4 of sv_jobutil.lua) is taken off again unless the area had it. Marks only: nothing is written to maps/.
 --
 --   NB.Wanted() -> bool                       navmeshng_navgen_blocked_slice
@@ -28,7 +28,7 @@
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_navgen_blocked_slice", "1", "NM-13: the engine's 'blocked' marks (an area whose centre is inside solid) of a navmesh the addon made itself are found over several frames by the same hull test as the engine's (a few hundred areas a frame, navmeshng_navprep_ms_per_frame), which knows that the window of a door is the door; as a map loads, the marks its doors got wrong in the mesh the game read are put right. 0 = the engine's own command nav_update_blocked, up to 10 000 areas (it does them in one frame: 6.6 s for 39 561), nothing above: the floor of a door with a window stays blocked")
+NavMeshNG.AddCvar("navmeshng_navgen_blocked_slice", "1", "NM-13: the engine's 'blocked' marks (an area whose centre is inside solid) of a navmesh the addon made itself are found over several frames by the same hull test as the engine's (a few hundred areas a frame, navmeshng_navprep_ms_per_frame), which knows that the window of a door is the door, and a sliding gate too; as a map loads, the marks its doors got wrong in the mesh the game read are put right. 0 = the engine's own command nav_update_blocked, up to 10 000 areas (it does them in one frame: 6.6 s for 39 561), nothing above: the floor of a door with a window stays blocked")
 
 NavMeshNG.AddCvar("navmeshng_navgen_func_nav", "1", "NM-14: after our generator (or a snapshot / cache reader) laid a new mesh down, the map's func_nav_avoid, func_nav_prefer and func_nav_blocker brushes mark its areas again (the engine only marks when a brush spawns or gets an input: measured on gm_lakeview, a brush that existed before the replacement left 0 marks on the 13 610 new areas). The engine's own code does it: Enable (avoid, prefer) or BlockNav (blocker) is fired once per brush that did not start disabled. The engine takes every other mark (crouch, stairs, avoid...) off the areas of a func_nav_avoid or func_nav_prefer each time one of them is made or switched: they are put back at once. 0 = the new mesh keeps no func_nav_* mark, and nothing is put back")
 
@@ -46,6 +46,9 @@ NB.State = {}
 
 local MASK = MASK_NPCSOLID_BRUSHONLY
 local IGNORED = {func_door = true, func_door_rotating = true, prop_door_rotating = true, func_breakable = true, func_breakable_surf = true, func_physbox = true}
+-- a gate, a garage door (d1_canals_11, ep1_c17_01): what opens is never a wall, but the engine's test does not know them for doors. A func_tracktrain is a wall while it stands there: nearly all are real
+-- trains and lifts (d1_trainstation_06: 69 areas in the cars), and the game takes the red off by itself a few seconds after one has left
+local GATES = {func_movelinear = true, momentary_door = true} -- the same entity under two names
 local running
 
 function NB.Wanted()
@@ -71,7 +74,7 @@ function NB.IsWall(ent)
 	if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() then return false end
 
 	while IsValid(ent) do
-		if IGNORED[ent:GetClass()] then return false end
+		if IGNORED[ent:GetClass()] or GATES[ent:GetClass()] then return false end
 
 		ent = ent:GetParent()
 	end
@@ -366,19 +369,18 @@ end
 local GIVEN = bit.bor(NB.NAV_BLOCKER, 268435456, 0x80000000) -- the marks somebody asked for: MarkAsBlocked, a locked prop_door_rotating, a func_nav_blocker
 local ROUND, OVER = Vector(NB.HALF_WIDTH, NB.HALF_WIDTH, 0), Vector(0, 0, NB.TOP)
 
+-- a door or a gate, and what it carries
 local function freeUnder(ent)
-	for _, child in ipairs(ent:GetChildren()) do
-		if IsValid(child) then
-			if not IGNORED[child:GetClass()] then
-				local lo, hi = child:WorldSpaceAABB()
+	if not IGNORED[ent:GetClass()] then
+		local lo, hi = ent:WorldSpaceAABB()
 
-				for _, area in ipairs(NB.State.AreasIn(lo - ROUND - OVER, hi + ROUND)) do
-					if area:IsBlocked() and bit.band(area:GetAttributes(), GIVEN) == 0 and not NB.State.Test(area) then area:MarkAsUnblocked() end
-				end
-			end
-
-			freeUnder(child)
+		for _, area in ipairs(NB.State.AreasIn(lo - ROUND - OVER, hi + ROUND)) do
+			if area:IsBlocked() and bit.band(area:GetAttributes(), GIVEN) == 0 and not NB.State.Test(area) then area:MarkAsUnblocked() end
 		end
+	end
+
+	for _, child in ipairs(ent:GetChildren()) do
+		if IsValid(child) then freeUnder(child) end
 	end
 end
 
@@ -421,10 +423,10 @@ end
 hook.Add("AcceptInput", DOORS_ID, function(ent) if IsValid(ent) then atDoor(ent) end end)
 hook.Add("EntityRemoved", DOORS_ID, function(ent) if IsValid(ent) then atDoor(ent, true) end end)
 
--- A mesh the game read itself as the map loaded has the marks of the game's own test, false under the window of a door, and none of a locked prop_door_rotating (gm_late, rp_downtown_v2, without
+-- A mesh the game read itself as the map loaded has the marks of the game's own test, false under the window of a door and under a gate, and none of a locked prop_door_rotating (gm_late, rp_downtown_v2, without
 -- this addon too). Only the doors are looked at
 function NB.Loaded()
-	for _, class in ipairs({"prop_door_rotating", "func_door", "func_door_rotating"}) do
+	for _, class in ipairs({"prop_door_rotating", "func_door", "func_door_rotating", "func_movelinear", "momentary_door"}) do
 		for _, door in ipairs(NB.State.Doors(class)) do
 			if IsValid(door) then freeUnder(door) end
 		end
