@@ -4,14 +4,16 @@
 -- generator's own tests (W.floor, W.fits, the flood) decide what is walkable, exactly as for any other seed.
 -- The idea came to the owner from a Discord user ("how Nak creates an outside floor mesh with NikNaks"). NikNaks (Nak2/NikNaks, BSD-3 with a clause that forbids
 -- redistribution on the Workshop) was NOT copied, nor read for code: this is written from the public format (Valve Developer Community, "Source BSP File Format"):
--- the header (ident "VBSP", version, 64 lumps of {offset, length, version, fourCC}), the lumps PLANES 1, TEXDATA 2, VERTEXES 3, TEXINFO 6, FACES 7, EDGES 12, SURFEDGES 13,
+-- the header (ident "VBSP", version, 64 lumps of {offset, length, version, fourCC}; Left 4 Dead 2 and Contagion: {version, offset, length, fourCC}, NB.Header), the lumps PLANES 1, TEXDATA 2, VERTEXES 3, TEXINFO 6, FACES 7, EDGES 12, SURFEDGES 13,
 -- MODELS 14, DISPINFO 26, DISP_VERTS 33, and the LZMA lump header ("LZMA", actual size, compressed size, 5 property bytes).
 -- Pure over a byte string (the tests build a small BSP in memory); the file is read once, lump by lump; the parse hands the frame back through opt.yield.
 --   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
 --   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
 --   NavMeshNG.NavBsp.GroundNodes(read) / MapNodes(opt) -> {{x, y, z}, ...} | nil, why      the NPC nodes that the mapper put on the ground (lump ENTITIES 0)
---   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
+--   NavMeshNG.NavBsp.Header(read) -> the header, its lumps in the usual order | nil, why
+--   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19), and those of the
+--                                                                                           func_simpleladder of Left 4 Dead, with nx, ny = the side it is climbed from
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.PropBoxes(read, opt) / MapPropBoxes(opt)     the boxes of the static props with room for an area on top (seeds: NG.PropSeeds); ModelBox(model)
 --   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
@@ -95,13 +97,32 @@ local function lumpOf(read, header, n)
 	return NB.Lzma(s)
 end
 
+-- The header, its lumps as {offset, length, version, fourCC}. Those of Left 4 Dead 2 and Contagion are {version, offset, length, fourCC}: the game knows them, as here, by the third number of the first lump (the
+-- entities), over 1000 (their length; in the usual order a version, 0) and moves the three numbers (engine.dll, "Applying lump data fix for L4D2 maps"). The version of the file does not tell: other games have 21 too
 local function headerOf(read)
-	local header = read(0, 8 + 64 * 16 + 4)
+	local size = 8 + 64 * 16 + 4
+	local header = read(0, size)
 
-	if not header or #header < 8 + 64 * 16 or sub(header, 1, 4) ~= "VBSP" then return nil, "not a Source BSP (no VBSP header)" end
+	if not header or #header < size or sub(header, 1, 4) ~= "VBSP" then return nil, "not a Source BSP (no VBSP header)" end
+
+	if i32(header, 17) > 1000 then
+		local lumps = {sub(header, 1, 8)}
+
+		for o = 9, size - 4, 16 do lumps[#lumps + 1] = sub(header, o + 4, o + 11) .. sub(header, o, o + 3) .. sub(header, o + 12, o + 15) end
+
+		header = table.concat(lumps) .. sub(header, size - 3)
+	end
+
+	for o = 9, size - 4, 16 do
+		local ofs, len = i32(header, o), i32(header, o + 4)
+
+		if len < 0 or len > 0 and ofs < size then return nil, "the list of the lumps of this BSP is in no known order" end
+	end
 
 	return header
 end
+
+NB.Header = headerOf
 
 -- one lump of the file, or nil
 function NB.Lump(read, n)
@@ -407,8 +428,34 @@ local function modelBrushes(read, header, world)
 	return set
 end
 
+-- The func_simpleladder of the map (Left 4 Dead: what its compiler makes of a func_ladder; the game takes it for a func_brush): {[model] = {x, y, z, nx, ny}}, its place and the side it is climbed from (nil: not told).
+-- Not one that hangs on something: it moves
+local function simpleLadders(read, header)
+	local found = {}
+
+	for block in string.gmatch(lumpOf(read, header, 0) or "", "{%s*\n(.-)\n}") do
+		if string.find(string.lower(block), "func_simpleladder", 1, true) then
+			local keys = {}
+			for k, v in string.gmatch(block, '"([^"\n]*)" "([^"\n]*)"') do keys[string.lower(k)] = v end
+
+			local model = tonumber(string.match(keys.model or "", "^%*(%d+)$"))
+
+			if model and string.lower(keys.classname or "") == "func_simpleladder" and (keys.parentname or "") == "" then
+				local x, y, z = string.match(keys.origin or "", "(%S+)%s+(%S+)%s+(%S+)")
+				local nx, ny = tonumber(keys["normal.x"]) or 0, tonumber(keys["normal.y"]) or 0
+				local alongX = math.abs(nx) > math.abs(ny)
+				local n = alongX and nx or ny
+				local side = math.abs(n) >= 0.5 and (n > 0 and 1 or -1) or nil
+				found[model] = {tonumber(x) or 0, tonumber(y) or 0, tonumber(z) or 0, side and (alongX and side or 0), side and (alongX and 0 or side)}
+			end
+		end
+	end
+
+	return found
+end
+
 -- The ladder brushes: func_ladder and the invisible-ladder texture leave no entity in a compiled map, only a brush with CONTENTS_LADDER. The box comes from the axial planes, which the compiler gives every
--- brush (its own, or bevels). Not those of a brush entity (a grate of a lift, a func_illusionary, a func_physbox): they are stored around its origin, and most of them move or stop nobody.
+-- brush (its own, or bevels). Not those of a brush entity (a grate of a lift, a func_illusionary, a func_physbox): they are stored around its origin, and most of them move or stop nobody. But for a func_simpleladder
 function NB.LadderBoxes(read, opt)
 	local header, why = headerOf(read)
 
@@ -423,12 +470,19 @@ function NB.LadderBoxes(read, opt)
 
 	if not owned then return nil, whyNot end
 
-	local boxes = {}
+	local boxes, simple = {}, nil
 
 	for k = 0, floor(#brushes / 12) - 1 do
 		local o = k * 12 + 1
+		local ladder, owner = band(i32(brushes, o + 8), CONTENTS_LADDER) ~= 0, owned[k]
 
-		if band(i32(brushes, o + 8), CONTENTS_LADDER) ~= 0 and not owned[k] then
+		if ladder and owner then
+			simple = simple or simpleLadders(read, header)
+			owner = simple[owner]
+			ladder = owner ~= nil
+		end
+
+		if ladder then
 			local first, count = i32(brushes, o), i32(brushes, o + 4)
 			local b = {}
 
@@ -442,7 +496,14 @@ function NB.LadderBoxes(read, opt)
 				end
 			end
 
-			if b[1] and b[2] and b[3] and b[4] and b[5] and b[6] then boxes[#boxes + 1] = b end
+			if b[1] and b[2] and b[3] and b[4] and b[5] and b[6] then
+				if owner then
+					for i = 1, 6 do b[i] = b[i] + owner[(i - 1) % 3 + 1] end
+					b.nx, b.ny = owner[4], owner[5]
+				end
+
+				boxes[#boxes + 1] = b
+			end
 		end
 
 		if yield and k % 2048 == 0 then yield() end
@@ -588,10 +649,10 @@ function NB.StaticProps(read, opt)
 
 	local s, version = "", 0
 
-	for k = 0, i32(dir, 1) - 1 do
+	for k = 0, math.min(i32(dir, 1), floor((#dir - 4) / 16)) - 1 do
 		local o = k * 16 + 5
 
-		if o + 15 <= #dir and i32(dir, o) == 1936749168 and i32(dir, o + 12) > 0 then
+		if i32(dir, o) == 1936749168 and i32(dir, o + 12) > 0 then
 			local at, size = i32(dir, o + 8), i32(dir, o + 12)
 			version = u16(dir, o + 6)
 
@@ -760,7 +821,11 @@ function NB.WithMap(fn, opt)
 
 	if not f then return nil, "maps/" .. game.GetMap() .. ".bsp could not be opened" end
 
+	local size = f:Size()
+
 	local res, why = fn(function(ofs, len)
+		if ofs < 0 or ofs + len > size then return nil end -- a length of 2 GB would be asked of the memory first
+
 		f:Seek(ofs)
 
 		return f:Read(len)

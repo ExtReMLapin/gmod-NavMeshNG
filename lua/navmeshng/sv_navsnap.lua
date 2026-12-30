@@ -32,7 +32,7 @@ NavMeshNG.NavSnap = NS
 NS.CHUNK = 1048576 -- bytes of a BSP read at a time by the hash
 NS.GEOMETRY = {1, 3, 5, 12, 13, 14, 17, 18, 19, 26, 33}
 
-local byte, sub, concat = string.byte, string.sub, table.concat
+local byte, concat = string.byte, table.concat
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The identity of the map
@@ -49,11 +49,9 @@ end
 -- read(offset, length) -> string | nil. opt.yield called after each chunk; opt.size = the file's size (a lump past it is refused, never read)
 function NS.HashFrom(read, opt)
 	opt = opt or {}
-	local header = read(0, 8 + 64 * 16 + 4)
+	local header, why = NavMeshNG.Require("NavBsp").Header(read)
 
-	if not header or #header < 8 + 64 * 16 + 4 or sub(header, 1, 4) ~= "VBSP" then
-		return nil, "not a Source BSP (no VBSP header)"
-	end
+	if not header then return nil, why end
 
 	local parts = {"gns1", "v" .. i32(header, 5), "rev" .. i32(header, 8 + 64 * 16 + 1)}
 

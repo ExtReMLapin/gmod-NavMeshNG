@@ -1,6 +1,6 @@
 -- THE LADDERS OF THE MAP (2026-12-22, ported from the soldier addon's ladder pass and extended to the brush ladders): this addon makes the engine's nav ladders (CNavLadder) itself, with no other addon.
 -- Two kinds of ladder exist in a map: the entity func_useableladder (its line, and info_ladder_dismount where the player steps off), and the brush whose contents hold CONTENTS_LADDER (func_ladder and
--- the "invisible ladder" texture: vbsp leaves a brush, no entity; sv_navbsp.lua reads it from the .bsp).
+-- the "invisible ladder" texture: vbsp leaves a brush, no entity; sv_navbsp.lua reads it from the .bsp). The func_simpleladder of Left 4 Dead is of the second kind, and tells the side it is climbed from.
 -- A ladder is used twice in a build: BEFORE the areas, its two ends (the foot, the landing at the top) are seeds and a link of the generator (NG.LadderLinks), so a roof only a ladder reaches is meshed and
 -- kept; AFTER, the nav ladder is created and joined both ways to the area at each end. A ladder with no area at one end is not made: no path could use it.
 -- One with the spawnflag 1 is no ladder: nobody ever gets on it, it only tells the map that somebody touched it (the seat of the crane, d2_coast_04). One the map has turned off (StartDisabled) is a ladder like the others,
@@ -247,9 +247,14 @@ end
 function NL.MergeBoxes(boxes)
 	local list = {}
 
-	for i, b in ipairs(boxes) do list[i] = {unpack(b)} end
+	for i, b in ipairs(boxes) do
+		list[i] = {unpack(b)}
+		list[i].nx, list[i].ny = b.nx, b.ny
+	end
 
 	local function touch(a, b)
+		if a.nx ~= b.nx or a.ny ~= b.ny then return false end
+
 		for k = 1, 3 do
 			if a[k] > b[k + 3] + 4 or b[k] > a[k + 3] + 4 then return false end
 		end
@@ -280,14 +285,17 @@ function NL.MergeBoxes(boxes)
 	return list
 end
 
--- pure: the sides of a ladder brush a climber may be on, the widest faces first (the ends of a flat brush are no side)
+-- pure: the sides of a ladder brush a climber may be on, the widest faces first (the ends of a flat brush are no side); only the one that is told (b.nx, b.ny), if any
 function NL.FromBox(b)
 	local cx, cy = (b[1] + b[4]) / 2, (b[2] + b[5]) / 2
 	local wx, wy = b[4] - b[1], b[5] - b[2]
 	local list = {}
 
 	local function add(nx, ny, x, y, width)
-		if width * 2 >= max(wx, wy) then
+		local side = width * 2 >= max(wx, wy)
+		if b.nx then side = nx == b.nx and ny == b.ny end
+
+		if side then
 			list[#list + 1] = {kind = "brush", x = x, y = y, sx = x + nx * NL.STAND, sy = y + ny * NL.STAND, nx = nx, ny = ny, z0 = b[3], z1 = b[6], width = max(width, 16), strict = true}
 		end
 	end
@@ -789,6 +797,8 @@ function NL.Find(W, opt)
 
 	for _, b in ipairs(boxes) do
 		local found, why = pathsOf(W, NL.FromBox(b))
+		if b.nx and not found[1] then found, why = pathsOf(W, NL.FromBox({unpack(b)})) end -- the game itself lets one climb on every side
+
 		local before, new = #list, false
 
 		for _, l in ipairs(found) do

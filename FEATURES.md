@@ -46,6 +46,8 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
 | **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
 | fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |
+| ladders of the Left 4 Dead maps (`func_simpleladder`) | a nav ladder like the others, on the side the map tells | no such map here: `gm_construct` with its ladder changed into one |
+| maps of Left 4 Dead 2 and Contagion, whose file has its header in another order | read like the others (the server froze for minutes before); a header in no known order is refused: the engine's traces are used and the console says so | no such map here: the file of `gm_construct` read in that order |
 | folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
 | a floor left under the terrain (the concrete of a canal under its earth) | no mesh: a terrain has one side, what is under its back is the inside of the scenery. A tunnel with a roof of its own keeps its mesh | `d2_coast_12`: 16 448 areas before, 11 666 now |
 | railings along a drop, whose bar is over the knee | no "cliff" mark: the whole body is pushed over the edge, and it must fall | `gm_late` |
