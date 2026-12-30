@@ -136,14 +136,14 @@ return ({
 			name = "each mesh has its own data: what comes for one does not touch the others, and an error in between puts the live one back",
 			func = function()
 				local live = V.S
-				V.In("before", function() V.S.n = 7 end)
+				V.In("a test", function() V.S.n = 7 end) -- made-up names: the copies of somebody who compares stay whole
 				expect(V.S == live).to.beTrue()
-				expect(V.In("before", function() return V.S.n end)).to.equal(7)
-				expect(V.In("after", function() return V.S.n end)).to.equal(0)
-				expect(pcall(V.In, "before", error, "x")).to.beFalse()
+				expect(V.In("a test", function() return V.S.n end)).to.equal(7)
+				expect(V.In("another", function() return V.S.n end)).to.equal(0)
+				expect(pcall(V.In, "a test", error, "x")).to.beFalse()
 				expect(V.S == live).to.beTrue()
-				saved.forget("before")
-				expect(V.In("before", function() return V.S.n end)).to.equal(0)
+				saved.forget("a test")
+				expect(V.In("a test", function() return V.S.n end)).to.equal(0)
 			end
 		}
 	} or {}
