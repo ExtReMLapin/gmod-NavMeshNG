@@ -272,6 +272,7 @@ return ({
 
 				sweep({"navmeshng_fallback_generate_cell"}, function(_, v)
 					local cells, ended = {}, 0
+					stub(NavMeshNG, "SliceSeconds", function() return 10 end) -- the marks are put back in one step, also when the memory is collected meanwhile (33 to 36 ms, for a slice of 30)
 					stub(NavMeshNG, "SafeTimer", function(_, _, _, fn) fn() end)
 					stub(NP, "Start", function(o, done)
 						cells[#cells + 1] = o.cell

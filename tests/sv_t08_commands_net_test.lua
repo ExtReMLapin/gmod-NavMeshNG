@@ -170,6 +170,49 @@ return ({
 			end
 		},
 		{
+			name = "the switch going to 0 leaves the send that a super admin asked for himself (navmeshng_view_mesh), also when the switch had started it and his box was ticked meanwhile",
+			func = function()
+				stub(NavMeshNG, "SafeTimer", F.SafeTimer)
+				switch("0")
+
+				local function sendOf(ply) return "navmeshng_navshow_send_" .. ply:UserID() end
+				local mine, guest, late = fakePlayer("super", 987018), fakePlayer("guest", 987019), fakePlayer("super", 987020)
+				local box = {[mine] = 0, [guest] = 1, [late] = 0} -- a guest can tick it too: it gives him nothing
+
+				for ply in pairs(box) do
+					ply.GetInfoNum = function(_, name) return name == "navmeshng_view_mesh" and box[ply] or 0 end
+					undo[#undo + 1] = function() timer.Remove(sendOf(ply)) end
+				end
+
+				net.Receivers["navmeshng_navshow_me"](0, mine) -- the engine tells his box a little later
+				cheats(true)
+				switch("1")
+				NS.Send(guest)
+				NS.Send(late)
+				box[late] = 1
+				switch("0")
+				NS.OnSwitch("0")
+				expect(timer.Exists(sendOf(guest))).to.beFalse()
+				expect(NS.Sending(guest)).to.beFalse()
+
+				for _, ply in ipairs({mine, late}) do
+					expect(timer.Exists(sendOf(ply))).to.beTrue()
+					expect(NS.Sending(ply)).to.beTrue()
+				end
+
+				-- he asks while the switch sends to him: the same send becomes his
+				local again = fakePlayer("super", 987021)
+				undo[#undo + 1] = function() timer.Remove(sendOf(again)) end
+				again.GetInfoNum = function() return 0 end
+				switch("1")
+				NS.Send(again)
+				net.Receivers["navmeshng_navshow_me"](0, again)
+				switch("0")
+				NS.OnSwitch("0")
+				expect(timer.Exists(sendOf(again))).to.beTrue()
+			end
+		},
+		{
 			name = "the switch going on sends to the allowed humans only: with sv_cheats 0 the guests are left out",
 			func = function()
 				cheats(false)

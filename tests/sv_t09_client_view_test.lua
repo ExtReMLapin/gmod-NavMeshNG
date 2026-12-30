@@ -124,7 +124,7 @@ local function newClient(opts)
 		GetTable = function() return C.hooks end
 	}
 	env.cvars = {AddChangeCallback = function(name, fn) C.changed[name] = fn end, RemoveChangeCallback = function() end}
-	env.timer = {Create = function(n, _, _, fn) C.timers[n] = fn end, Simple = function() end, Remove = function(n) C.timers[n] = nil end}
+	env.timer = {Create = function(n, _, _, fn) C.timers[n] = fn end, Simple = function() end, Remove = function(n) C.timers[n] = nil end, Exists = function(n) return C.timers[n] ~= nil end}
 	env.ErrorNoHalt = function(...) C.errors[#C.errors + 1] = table.concat({...}, "") end
 	env.print = function() end
 	env.RealTime = function() return C.now end
@@ -1190,6 +1190,42 @@ return ({
 				expect(N.Rooms.Info().key).to.equal(map.key)
 				C.deliver(record(function() RS.Send(player1(), nil) end))
 				expect(N.Rooms.Ready()).to.beFalse()
+				noErrors(C)
+			end
+		},
+		{
+			name = "n. a line of the panel of the tool \"Buildings and rooms\" clicked without the tool in the hands: drawn for 30 s, then let go; in the hands it stays, and 30 s more once it is put away",
+			func = function()
+				local LINGER = "navmeshng_rooms_linger"
+				local C = newClient({super = true})
+				local T, V = C.env.NavMeshNG.RoomTool, C.env.NavMeshNG.RoomsView
+				local hands = false
+				T.Selected = function() return hands end
+				T.Select(1, 0, "buildings")
+				expect(V.focus.building).to.equal(1)
+				expect(V.Drawing()).to.beTrue()
+				expect(C.timers[LINGER]).to.exist()
+				T.Select(2, 0, "buildings") -- the last click counts
+				expect(V.focus.building).to.equal(2)
+				C.timers[LINGER]()
+				expect(V.focus).to.beNil()
+				expect(V.Drawing()).to.beFalse()
+				expect(C.timers.navmeshng_rooms).to.beNil() -- the server is not asked any more
+				expect(C.hooks.HUDPaint.navmeshng_rooms).to.beNil()
+				-- the tool is taken while such a click is drawn: nothing ends it any more
+				T.Select(1, 0, "buildings")
+				hands = true
+				T.Activate()
+				expect(C.timers[LINGER]).to.beNil()
+				T.Select(2, 0, "buildings")
+				expect(C.timers[LINGER]).to.beNil()
+				expect(V.Drawing()).to.beTrue()
+				hands = false
+				C.timers.navmeshng_roomtool()
+				expect(V.focus).to.beNil()
+				expect(V.Drawing()).to.beTrue()
+				C.timers[LINGER]()
+				expect(V.Drawing()).to.beFalse()
 				noErrors(C)
 			end
 		},

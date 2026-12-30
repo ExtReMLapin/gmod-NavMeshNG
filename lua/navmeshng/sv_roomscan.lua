@@ -13,7 +13,7 @@
 --
 -- Traps of the engine: terrain stops a line from above only (every wall is asked both ways, and a cell whose ceiling line went through the floor above is the hollow under terrain: left out); a line that starts in
 -- a solid tells where it ends for a brush (FractionLeftSolid) and not for a prop or terrain; the outside of the map is hit like a floor (util.IsInWorld).
--- No entity is changed. The lines meet the world, its static props and the entities of a WHITELIST: what the map made and nobody moves (NavMeshNG.NavObstacle, the rule of the generator). Doors, what they carry, breakables,
+-- No entity is changed. The lines meet the world, its static props and the entities of a WHITELIST: what the map made and nobody moves (NavMeshNG.NavObstacle, the rule of the generator). Doors, what they carry, what breaks,
 -- players, NPCs, weapons, items, ragdolls, movers and loose props are not in it, whenever they spawn. The engine reads the list again at each line (56 entities: 10 us a line, 2: 3 us), hence one short list per block of the map.
 -- The mesh also goes where nobody does: the hollows between the walls and under the terrain. What no spawn, door or object leads to is scanned only when the map painted its floor and its ceiling (S.Lived).
 -- A line falls between two steps of an open flight: where the mesh has a floor that the line missed, the floor is asked on both sides of the gap (GAP).
@@ -693,11 +693,25 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The entities
 
+-- nobody breaks it, nor what carries it: the engine takes away with a thing what is attached to it
+local function lasts(ent)
+	while IsValid(ent) do
+		if NavMeshNG.Bridge.Breaks(ent) then return false end
+
+		ent = ent:GetParent()
+	end
+
+	return true
+end
+
 -- what the lines meet besides the map itself
 S.Solid = S.Solid or function(ent)
-	local B = NavMeshNG.Bridge
+	if not ent:IsSolid() then return false end
 
-	return ent:IsSolid() and (B.ObstacleKind(ent) == "fixed" or B.PropFixed(ent))
+	local B = NavMeshNG.Bridge
+	local kind = B.ObstacleKind(ent)
+
+	return kind == "fixed" or kind == "breakable" and ent:CreatedByMap() and lasts(ent) or B.PropFixed(ent)
 end
 
 local DOOR = {func_door = true, func_door_rotating = true, prop_door_rotating = true}
@@ -730,15 +744,28 @@ local function onDoor(ent)
 	return false
 end
 
-local function paneOf(ent, class)
+-- a pane of glass: "breakable", or "solid" when no shot breaks it; nil: no glass
+function S.Glass(ent)
+	local class = ent:GetClass()
+
+	if class == "func_breakable_surf" then return "breakable" end
+	if class ~= "func_breakable" then return nil end
+
 	local material = ent:GetInternalVariable("m_Material")
 
-	if class ~= "func_breakable_surf" and material ~= GLASS and material ~= HARD_GLASS or not ent:IsSolid() or onDoor(ent) then return nil end
+	if material == GLASS and ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0 then return "breakable" end
+
+	return (material == GLASS or material == HARD_GLASS) and "solid" or nil
+end
+
+local function paneOf(ent)
+	local kind = S.Glass(ent)
+
+	if not kind or not ent:IsSolid() or onDoor(ent) then return nil end
 
 	local lo, hi = ent:WorldSpaceAABB()
-	local hard = class ~= "func_breakable_surf" and (material == HARD_GLASS or ent:Health() <= 0 or ent:GetInternalVariable("m_takedamage") == 0)
 
-	return {lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, kind = hard and "solid" or "breakable", id = ent:MapCreationID()}
+	return {lo.x, lo.y, lo.z, hi.x, hi.y, hi.z, kind = kind, id = ent:MapCreationID()}
 end
 
 -- the usable ladders of the map (their ends are given from the entity), then the ladders of the mesh that are none of those (ladder brushes)
@@ -812,9 +839,9 @@ local function readEntities(raw)
 
 	for _, e in ipairs(S.Entities()) do
 		if IsValid(e) then
-			local class = e:GetClass()
+			local pane = paneOf(e)
 
-			if DOOR[class] then
+			if DOOR[e:GetClass()] then
 				local rec = record(e)
 				raw.byId[e:EntIndex()] = rec
 				raw.doors[#raw.doors + 1] = rec
@@ -825,13 +852,9 @@ local function readEntities(raw)
 					raw.byId[p:EntIndex()] = record(p)
 					p = p:GetParent()
 				end
-			elseif class == "func_breakable" or class == "func_breakable_surf" then
-				local pane = paneOf(e, class)
-
-				if pane then
-					raw.panes[#raw.panes + 1] = pane
-					if pane.kind == "solid" then hard[#hard + 1] = e end
-				end
+			elseif pane then
+				raw.panes[#raw.panes + 1] = pane
+				if pane.kind == "solid" then hard[#hard + 1] = e end
 			elseif S.Solid(e) then
 				solid[#solid + 1] = e
 				hard[#hard + 1] = e

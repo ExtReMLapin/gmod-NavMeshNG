@@ -66,7 +66,7 @@ end
 function T.Select(building, room, list)
 	T.sel = {building = building, room = room, list = list or T.sel.list}
 	labelsAt = 0
-	NavMeshNG.RoomsView.Focus(T.sel)
+	NavMeshNG.RoomsView.Focus(T.sel, not T.Selected()) -- a line of the panel can be clicked without the tool in the hands
 end
 
 local NEXT, OPEN, NO = "ui/buttonrollover.wav", "ui/buttonclick.wav", "common/wpn_denyselect.wav"

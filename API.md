@@ -194,8 +194,8 @@ end)
 - A `func_breakable_surf` stays in the level once broken: it counts as gone from its first broken piece, although `Entity` still gives it.
 - Only the middle of an opening counts: the panes beside it are not followed, and in a hole no player fits through, the panes above and below neither.
 - What somebody builds or puts in an opening is not seen. The drawing of the super admins keeps the state of the computation.
-- A computation takes the level as it is: a pane or a door that is gone at that moment is not in its result. That result is used but not written to the file, and the map cleanup that brings them back starts a new computation by itself: wait for `NavMeshNG_RoomsReady`.
-- A pane or a door that goes in the first 3 s of the map or after a cleanup is taken for the map's own doing: it does not count as gone for the line above.
+- A computation takes the level as it is: a pane, a door or a wall (a `func_brush`, a fixed prop) that is gone at that moment is not in its result. That result is used but not written to the file, and the map cleanup that brings them back starts a new computation by itself: wait for `NavMeshNG_RoomsReady`.
+- A pane, a door or a wall that goes in the first 3 s of the map or after a cleanup is taken for the map's own doing: it does not count as gone for the line above.
 
 ### Building
 

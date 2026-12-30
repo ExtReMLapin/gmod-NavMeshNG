@@ -661,19 +661,39 @@ end))
 -- One super admin asks for the mesh for itself (the box of the Q menu, cl_navmenu.lua): it needs neither the server's switch nor sv_cheats.
 util.AddNetworkString("navmeshng_navshow_me")
 
-net.Receive("navmeshng_navshow_me", NavMeshNG.Fault.Entry("navshow own request", function(_, ply)
-	if not IsValid(ply) or not (ply:IsSuperAdmin() or ply:IsListenServerHost()) or NS.Sending(ply) then return end
+local function mayAskOwn(ply)
+	return ply:IsSuperAdmin() or ply:IsListenServerHost()
+end
 
-	NS.Send(ply)
+net.Receive("navmeshng_navshow_me", NavMeshNG.Fault.Entry("navshow own request", function(_, ply)
+	if not IsValid(ply) or not mayAskOwn(ply) then return end
+	if not NS.Sending(ply) then NS.Send(ply) end
+	if NS.holders[ply] then NS.holders[ply].asked = CurTime() end
 end))
 
+-- does he draw it by his own box (the engine tells the server a little later than the request); anybody can tick it, it counts for those who may ask
+local function drawsOwn(ply, q)
+	if not mayAskOwn(ply) then return false end
+
+	return q.asked ~= nil and CurTime() - q.asked < 5 or ply.GetInfoNum ~= nil and ply:GetInfoNum("navmeshng_view_mesh", 0) > 0
+end
+
 -- The switch going on: the server sends by itself to every human it may send to (the client's own change callback does not fire for the host of a listen server, where the convar is one object).
--- Returns how many sends started. 0 (off) sends nothing and stops the sends in progress.
+-- Returns how many sends started. 0 (off) sends nothing and stops the sends in progress, but those a super admin asked for himself.
 function NS.OnSwitch(value)
 	if (tonumber(value) or 0) <= 0 then
-		for name in pairs(sending) do timer.Remove(name) end
+		local own = {}
 
-		sending = {}
+		for ply, q in pairs(NS.holders) do
+			if IsValid(ply) and drawsOwn(ply, q) then own[timerName(ply)] = true end
+		end
+
+		for name in pairs(sending) do
+			if not own[name] then
+				timer.Remove(name)
+				sending[name] = nil
+			end
+		end
 
 		return 0
 	end

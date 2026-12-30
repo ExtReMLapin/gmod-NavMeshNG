@@ -10,7 +10,7 @@
 --   NavMeshNG.RoomsServer.Start({force, sync, done}) / Drop() / Busy()
 -- S.RULE, the version of the rooms in sv_navparts.lua, goes up when a rule of the scan, of the finder or of the records changes: the files made with another one are computed again.
 -- The clients get nothing, but a super admin who draws the rooms (cl_rooms.lua) gets the file, and again each time it changes.
--- Rooms computed while a pane or a door of the map is gone are used but not written, and computed again after the map cleanup that gives it back.
+-- Rooms computed while a pane, a door or a wall (RoomScan.Solid) of the map is gone are used but not written, and computed again after the map cleanup that gives it back.
 -- Test seams: S.Scan, S.Find, S.Shoot, S.MapSize, S.Areas, S.Read, S.Write, S.Forget, S.Send, S.SendLadders, S.NavLadders, S.Progress, S.Later, S.Panes.
 
 NavMeshNG = NavMeshNG or {}
@@ -154,7 +154,6 @@ end)
 -- A func_breakable_surf stays as an entity once it is broken: an output is added to those that hold an opening, so that they tell (the input goes to the entity itself and does nothing there).
 
 local BROKEN = "navmeshng_broken"
-local GLASS, HARD_GLASS = 0, 7 -- m_Material of a func_breakable
 local SILL, WIDE = 18, 32 -- what a player steps over, and his width
 S.following = nil -- {map, holds = {[entity] = {opening, ...}}, pending = {[id of an opening] = true}, was = {[id] = the fields before the change}, damaged}
 local told = setmetatable({}, {__mode = "k"}) -- the surfaces that have the output
@@ -167,12 +166,7 @@ end
 
 -- e is a pane of glass of the map
 local function glass(e)
-	if e:MapCreationID() < 0 then return false end
-	if surface(e) then return true end
-
-	local material = e:GetClass() == "func_breakable" and e:GetInternalVariable("m_Material")
-
-	return material == GLASS or material == HARD_GLASS
+	return e:MapCreationID() >= 0 and NavMeshNG.RoomScan.Glass(e) ~= nil
 end
 
 -- the panes that still stand in the middle of an opening, or (body) where a player who goes through the middle would be, {id, kind}
@@ -183,10 +177,7 @@ S.Panes = function(o, body)
 	if body then lo.z, hi.z = o.bottom + 1, o.bottom + NavMeshNG.RoomMap.MAN - 1 end
 
 	for _, e in ipairs(ents.FindInBox(lo, hi)) do
-		if glass(e) and e:IsSolid() then
-			local breaks = surface(e) or e:GetInternalVariable("m_Material") == GLASS and e:Health() > 0 and e:GetInternalVariable("m_takedamage") ~= 0
-			out[#out + 1] = {id = e:MapCreationID(), kind = breaks and "breakable" or "solid"}
-		end
+		if glass(e) and e:IsSolid() then out[#out + 1] = {id = e:MapCreationID(), kind = NavMeshNG.RoomScan.Glass(e)} end
 	end
 
 	return out
@@ -319,7 +310,7 @@ function S.Gone(ent)
 	later()
 end
 
--- the rooms in force are these ones (nil = none); damaged = computed while a pane or a door was gone
+-- the rooms in force are these ones (nil = none); damaged = computed while a pane, a door or a wall was gone
 local function follow(map, damaged)
 	S.following = map and {map = map, damaged = damaged, holds = {}, pending = {}, was = {}}
 	hook.Remove("AcceptInput", ID)
@@ -338,10 +329,12 @@ local function follow(map, damaged)
 	end
 end
 
--- The panes and the doors of the map that are gone, whether an opening knows them or not: a computation that starts now does not see them. What the map removes itself as it starts, or right after a
--- cleanup, is not counted: it is never there.
+-- The panes, the doors and the walls of the map that are gone, whether an opening knows them or not: a computation that starts now does not see them. What the map removes itself as it starts, or right
+-- after a cleanup, is not counted: it is never there. What it takes away later (a wall that a scene blows up) is: the file waits for the next cleanup or the next start of the map.
 S.missing = S.missing or {} -- [MapCreationID] = true
+S.walls = S.walls or {} -- [MapCreationID] = true: noted once the map is in place, an entity that goes is not solid any more (measured 2026-12-30)
 S.quiet = S.quiet or 0 -- CurTime from which the entities of the last cleanup are in place
+S.cleanup = S.cleanup or -1 -- CurTime of the last cleanup, all in one tick: a point_template takes back at once the door it keeps
 
 local DOOR = {func_door = true, func_door_rotating = true, prop_door_rotating = true}
 
@@ -355,12 +348,25 @@ function S.Damaged()
 	return false
 end
 
+-- the walls of the map that stand now, as the scan takes them
+function S.NoteWalls()
+	S.walls = {}
+
+	for _, e in ipairs(ents.GetAll()) do
+		if e:MapCreationID() >= 0 and NavMeshNG.RoomScan.Solid(e) then S.walls[e:MapCreationID()] = true end
+	end
+end
+
+NavMeshNG.MapReady.Add("NavMeshNG rooms", function() timer.Simple(S.SETTLE, S.NoteWalls) end)
+
 hook.Add("EntityRemoved", ID, function(ent)
 	S.Gone(ent)
+	local id = ent:MapCreationID()
 
-	if CurTime() >= max(S.quiet, S.SETTLE) and ent:MapCreationID() >= 0 and (DOOR[ent:GetClass()] or glass(ent)) then S.missing[ent:MapCreationID()] = true end
+	if CurTime() >= max(S.quiet, S.SETTLE) and CurTime() ~= S.cleanup and id >= 0 and (S.walls[id] or DOOR[ent:GetClass()] or glass(ent)) then S.missing[id] = true end
 end)
 
+hook.Add("PreCleanupMap", ID, function() S.cleanup = CurTime() end)
 hook.Add("ShutDown", ID, function() S.closing = true end)
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------
@@ -453,7 +459,7 @@ local function work(j, yield)
 	if not bytes then error(why, 0) end
 
 	if damaged then
-		MsgN("[NavMeshNG] rooms: a pane or a door of the map is gone, the rooms are not written; they are computed again after a map cleanup")
+		MsgN("[NavMeshNG] rooms: a pane, a door or a wall of the map is gone, the rooms are not written; they are computed again after a map cleanup")
 	elseif not S.Write(path, bytes) then
 		MsgN("[NavMeshNG] rooms: data/" .. path .. " could not be written")
 	end

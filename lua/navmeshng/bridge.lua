@@ -20,6 +20,7 @@
 --   B.LadderLanding(id, pos)               tells the soldier where the feet land at the top of nav ladder `id` (his climb reads it; one he did not make has no entry)
 --   B.ObstacleKind(ent) -> kind | nil      "breakable", "glass", "fixed" for a pane, a func_wall...: this addon's own rule, with the soldier too (the mesh is saved: the same for both)
 --   B.PropFixed(ent) -> bool               a solid prop the map made and nobody moves: the same rule
+--   B.Breaks(ent) -> bool                  a player can break it, or an output of the map takes it away: the same rule
 --   B.PropFloor(ent) -> bool               such a prop that is walked on: a prop_dynamic nothing can move, take away or break, or a plank
 --   B.MarkBad(id, why) / B.UnmarkBad(id, why)    the soldier's set of bad areas
 --   B.Fallback() -> table                  the node-graph mesh state (builtFor, lastBuild, PieceSizes(), NavUnreadable(), RetryRead()): the soldier's, or an empty one
@@ -182,6 +183,10 @@ end
 
 function B.PropFixed(ent)
 	return NavMeshNG.Require("NavObstacle").IsFixed(ent)
+end
+
+function B.Breaks(ent)
+	return NavMeshNG.Require("NavObstacle").Breaks(ent)
 end
 
 function B.PropFloor(ent)
