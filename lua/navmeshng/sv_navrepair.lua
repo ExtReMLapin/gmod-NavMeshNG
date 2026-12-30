@@ -35,7 +35,7 @@ NR.STEP = 18 -- u: a soldier steps up this much
 NR.FLAT = 2 -- u: a height change this small is a flat edge
 NavMeshNG.AddCvar("navmeshng_navrepair_keep_cuts", "1", "NM-19 (fperf3, a bug fix): 1 = the runtime repair of the map's navmesh does not link again a pair of areas that the sliver pass (navmeshng_navsliver, navmeshng_navsteep) cut on purpose: both look at the same touching pairs, and a repair run after the pass (navmeshng_navrepair_now, a second look) gave 3 pairs = 6 links back on rp_downtown_v4c_v2. 0 = the old behaviour (they are linked again)")
 
-NR.DELAY = 8 -- s after InitPostEntity (the check of sv_navcheck.lua starts at 5 s)
+NR.DELAY = 8 -- s after the mesh was loaded (the check of sv_navcheck.lua starts at 5 s)
 NR.HALF = 13 -- the body's half width
 NR.FLOOR_UP, NR.FLOOR_DOWN = 20, 64 -- u: the floor under a point inside an area is looked for from this far above to this far under its height (as sv_navcheck.lua's probe)
 NR.FAR = 48 -- u: the floor must be within this of the area's height (the check of sv_navcheck.lua calls an area "far" from the floor beyond it: the mesh lies there)
@@ -205,11 +205,7 @@ NR.State.Source = function()
 	return NP and NP.MeshOrigin and (NP.MeshOrigin()) or "engine"
 end
 
-NR.State.Busy = function()
-	local NP, NBT = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	return NP and NP.Busy and NP.Busy() or NBT and NBT.Working() or false -- the boot flow is about to replace, save or reload the mesh
-end
+NR.State.Busy = NavMeshNG.MeshBusy
 
 -- NM-19 (fperf3): the links the sliver pass took away (sv_navsliver.lua), by area id
 NR.State.Cut = function(idFrom, idTo)
@@ -595,33 +591,24 @@ function NR.Start()
 	return sliced.Start(gates, function(yield) return execute({yield = yield}) end, NR.Tick)
 end
 
--- the delayed start is dropped when the state was reset in between (a test, a new map's InitPostEntity)
-local epoch = 0
+local START = HOOK .. " start"
 
 function NR.Reset()
 	sliced.Stop()
+	timer.Remove(START)
 
-	epoch = epoch + 1
 	links, count, done, result, orphans = {}, 0, nil, nil, {}
 	bridges, bridged = {}, {}
 end
 
--- the mesh was replaced (a restore, a generation): the links and the bridges recorded are about areas that are gone, and their ids name other areas now. The start planned after the map load stays planned.
+-- the mesh was replaced (a restore, a generation): the links and the bridges recorded are about areas that are gone, and their ids name other areas now. The start that is planned stays planned.
 NavMeshNG.Bridge.OnChanged("navrepair", function()
 	if sliced.run then sliced.Finish(nil) end
 
 	links, count, done, result, bridges, bridged = {}, 0, nil, nil, {}, {}
 end)
 
-NavMeshNG.MapReady.Add("NavMeshNG navrepair", function()
-	NR.Reset()
-
-	local mine = epoch
-
-	timer.Simple(NR.DELAY, function()
-		if mine == epoch and NR.Enabled() then NR.Start() end
-	end)
-end)
+NavMeshNG.OnMeshLoaded(START, NR.DELAY, function() NR.Start() end)
 
 concommand.Add("navmeshng_navrepair_now", function(ply)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end

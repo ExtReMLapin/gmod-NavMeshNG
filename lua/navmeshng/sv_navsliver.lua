@@ -51,7 +51,7 @@ NSL.LINTEL, NSL.JAMB = 104, 32 -- u: a narrow area with something this near over
 NSL.HOPS = 6 -- the way round that lets an isolated area go
 NSL.SIDE = 14 -- u: the perch test looks for floor this far outside the long edges
 NSL.INTO = 12 -- u: the steep test stands the body this far inside each area
-NSL.DELAY = 11 -- s after InitPostEntity (the repair of sv_navrepair.lua starts at 8 s)
+NSL.DELAY = 11 -- s after the mesh was loaded (the repair of sv_navrepair.lua starts at 8 s)
 NSL.BAKED_GEN = 16 -- issue 1: the meshes of this generator version on hold the pass already (NSL.Bake): a load does not run it again
 NSL.State = {}
 -- fnavred (2026-12-04): the marks are keyed by area id, and a generated mesh that replaces the loaded one numbers its areas again (navgen_gate_job: 15 ids of the map's own slivers
@@ -440,11 +440,7 @@ NSL.State.Baked = function()
 	return source == "generator" and (gen or 0) >= NSL.BAKED_GEN
 end
 
-NSL.State.Busy = function()
-	local NP, NBT = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	return NP and NP.Busy and NP.Busy() or NBT and NBT.Working() or false -- the boot flow is about to replace, save or reload the mesh
-end
+NSL.State.Busy = NavMeshNG.MeshBusy
 
 NSL.State.Repairing = function()
 	local NR = NavMeshNG.NavRepair
@@ -809,7 +805,7 @@ function NSL.Start(opt)
 	return sliced.Start(gates, function(yield) return execute({yield = yield, marksOnly = marksOnly}) end, NSL.Tick)
 end
 
--- the pass at map load. A baked mesh is left as saved; only the "dearer" marks, which no .nav holds, are computed again, for the soldier addon that reads them
+-- the pass of a loaded mesh. A baked mesh is left as saved; only the "dearer" marks, which no .nav holds, are computed again, for the soldier addon that reads them
 function NSL.LoadPass()
 	if not NSL.State.Baked() then return NSL.Start() end
 
@@ -818,43 +814,33 @@ function NSL.LoadPass()
 	return false, "baked"
 end
 
-local epoch = 0
+local START = HOOK .. " start"
 
 function NSL.Reset()
 	sliced.Stop()
+	timer.Remove(START)
 
-	epoch = epoch + 1
 	links, marks, count, done, result, marksSig = {}, {}, 0, nil, nil, nil
 end
 
 -- the mesh was replaced (a restore, a generation): the cuts recorded are about areas that are gone, and their ids name other areas now. The marks know their mesh (marksSig): the same one loaded again
--- has them back. The start planned after the map load stays planned.
+-- has them back. The start that is planned stays planned.
 NavMeshNG.Bridge.OnChanged("navsliver", function()
 	if sliced.run then sliced.Finish(nil) end
 
 	links, count, done, result = {}, 0, nil, nil
 end)
 
-NavMeshNG.MapReady.Add("NavMeshNG navsliver", function()
-	NSL.Reset()
+-- the repair of sv_navrepair.lua may still be at work: looked at again in two seconds. A generation is not waited for: MeshReady comes after it
+local function attempt(tries)
+	local ok, why = NSL.LoadPass()
 
-	local mine = epoch
-	local tries = 0
-
-	local function attempt()
-		if mine ~= epoch or not NSL.Enabled() then return end
-
-		local ok, why = NSL.LoadPass()
-
-		-- the repair of sv_navrepair.lua (or a generation) is still at work: look again in two seconds
-		if not ok and (why == "the repair runs" or why == "a generation runs") and tries < TICKS_WAIT then
-			tries = tries + 1
-			timer.Simple(2, attempt)
-		end
+	if not ok and why == "the repair runs" and tries < TICKS_WAIT then
+		NavMeshNG.SafeTimer(START, 2, 1, function() attempt(tries + 1) end)
 	end
+end
 
-	timer.Simple(NSL.DELAY, attempt)
-end)
+NavMeshNG.OnMeshLoaded(START, NSL.DELAY, function() attempt(0) end)
 
 concommand.Add("navmeshng_navsliver_now", function(ply)
 	if IsValid(ply) and not ply:IsSuperAdmin() then return end

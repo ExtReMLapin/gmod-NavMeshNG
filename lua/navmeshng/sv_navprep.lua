@@ -1004,6 +1004,13 @@ end
 -- NAVGUI-1: NP.Cancel(byPerson) -> true | false, reason. The coroutine is simply never resumed again: the engine's mesh was not touched yet (phases before "areas").
 -- byPerson: it holds (NP.GivenUp), from before the end is told, where another addon may ask for a mesh at once
 function NP.Cancel(byPerson)
+	-- the marks of the old mesh are still being read (sv_navboot.lua): it will not begin
+	if byPerson and NP.starting and not running then
+		NP.givenUp = game.GetMap()
+
+		return true
+	end
+
 	if not running then
 		return false, "no generation is running"
 	end
@@ -1647,6 +1654,8 @@ function NP.CacheSig(opt)
 			.. (NavMeshNG.Cvar("navmeshng_navwater") == 1 and "" or "m") -- "m": the water that moves counted as the water of the map
 			.. (NavMeshNG.Cvar("navmeshng_navhurt") == 1 and "" or "h") -- "h": no area of its own for a damage zone
 			.. (NavMeshNG.Cvar("navmeshng_navbreak") == 1 and "" or "k") -- "k": what one can break is a wall
+			.. (NavMeshNG.Cvar("navmeshng_navtrain") == 1 and "" or "v") -- "v": the way of a train that kills is a floor like any other
+			.. (NavMeshNG.Cvar("navmeshng_navgate") == 1 and "" or "g") -- "g": the top of a trapdoor too
 			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),
@@ -1918,7 +1927,7 @@ function NP.RunCommand(ply, args)
 		return "reported"
 	end
 
-	if NP.Busy() then
+	if NavMeshNG.MeshBusy() then
 		say(ply, "a generation is already running: wait for its end", true)
 
 		return "busy"

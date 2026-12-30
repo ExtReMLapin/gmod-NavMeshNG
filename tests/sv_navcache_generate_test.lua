@@ -86,6 +86,7 @@ return ({
 					{"navmeshng_navgen_shift_hold", 0}, {"navmeshng_navgen_relink", 0}, {"navmeshng_navgen_prune_local", 0}, {"navmeshng_navgen_ledge_walk", 0}, {"navmeshng_navgen_drop_slivers", 0},
 					{"navmeshng_navgen_stair_exempt", 0}, {"navmeshng_navgen_entities", 0}, {"navmeshng_navgen_bsp_seeds", 0}, {"navmeshng_navgen_edge_reach", 0}, {"navmeshng_navgen_nudge", 0},
 					{"navmeshng_navgen_step_sweep", 0}, {"navmeshng_navgen_stairs_flights", 0}, {"navmeshng_navwater", 0},
+					{"navmeshng_navhurt", 0}, {"navmeshng_navbreak", 0}, {"navmeshng_navtrain", 0}, {"navmeshng_navgate", 0},
 				}
 
 				for _, o in ipairs(options) do

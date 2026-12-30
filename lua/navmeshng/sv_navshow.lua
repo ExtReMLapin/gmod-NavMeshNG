@@ -598,9 +598,7 @@ function NS.Watch()
 		return
 	end
 
-	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	if not NS.mesh or NP and NP.Busy() or NB and NB.Working() then return end -- the mesh to come says so itself (NavMeshNG_MeshReady)
+	if not NS.mesh or NavMeshNG.MeshBusy() then return end -- the mesh to come says so itself (NavMeshNG_MeshReady)
 
 	local snap, till, n = NS.mesh, SysTime() + NS.LOOK_SECONDS, 0
 

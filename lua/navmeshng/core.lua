@@ -511,9 +511,12 @@ end
 --   NavMeshNG_GenerationFinished(res, why)   res = the generator's result, or nil and why
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
 --   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
---                                            (the repair and narrow-area passes may still change links some seconds after a load)
+--                                            ("loaded": the repair and narrow-area passes may still change links some seconds later, OnMeshLoaded)
 --   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (water that moves, a danger switched on or off, a door locked, unlocked or destroyed)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
+--   NavMeshNG.MeshBusy() -> bool             is the mesh being made: a generation runs, or the boot flow is about to replace, save or reload it. MeshReady comes after it when there is a mesh
+--   NavMeshNG.OnMeshLoaded(id, delay, fn)    the passes of a mesh read from a file (sv_navcheck.lua, then sv_navrepair.lua, then sv_navsliver.lua): fn runs `delay` s after its MeshReady, whatever brought it (the start of
+--                                            the map, navmesh.Load, a generation that failed or was stopped). A mesh made here or restored gets none, and any new MeshReady drops the start that is planned. id = the timer
 
 if SERVER then
 	local ready
@@ -556,6 +559,22 @@ if SERVER then
 
 	function G.ReadyInfo()
 		return ready
+	end
+
+	function G.MeshBusy()
+		local NP, NB = G.NavPrep, G.NavBoot
+
+		return NP and NP.Busy() or NB and NB.Working() or false
+	end
+
+	local FROM_FILE = {loaded = true, cache = true}
+
+	function G.OnMeshLoaded(id, delay, fn)
+		hook.Add("NavMeshNG_MeshReady", id, function(info)
+			timer.Remove(id)
+
+			if info and FROM_FILE[info.source] then G.SafeTimer(id, delay, 1, fn) end
+		end)
 	end
 end
 
