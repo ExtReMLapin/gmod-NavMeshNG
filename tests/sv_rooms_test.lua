@@ -153,6 +153,8 @@ return ({
 		stub(S, "Later", function(fn) later[#later + 1] = fn end)
 		stub(S, "Panes", function(_, body) return body and low or panes end)
 		stub(S, "missing", {})
+		stub(S, "walls", {})
+		stub(S, "cleanup", -1)
 		stub(S, "quiet", 0)
 		stub(_G, "CurTime", function() return now end)
 		stub(ents, "FindByClass", function(class) return class == "func_breakable_surf" and surfaces or {} end)
@@ -967,6 +969,65 @@ return ({
 					return world
 				end)
 				expect(written(function() end)).to.beFalse()
+			end
+		},
+		{
+			name = "what the map makes and takes back inside a cleanup is not counted (d1_canals_05: a door kept by a point_template, gone before the cleanup ends): the next rooms are written",
+			func = function()
+				event("PreCleanupMap")
+				remove(77)
+				event("PostCleanupMap")
+				expect(S.Damaged()).to.beFalse()
+				now = now + 4
+				S.Start({sync = true})
+				expect(table.Count(files)).to.equal(1)
+				alive[77] = entity(77)
+				remove(77) -- and later it counts as before
+				expect(S.Damaged()).to.beTrue()
+			end
+		},
+		{
+			name = "a wall of the map (a func_brush, a fixed prop) removed while one plays counts too: the rooms are used, not written; what was no wall at the start of the map, or goes with it, does not",
+			func = function()
+				-- once it goes the engine says of it that it is not solid: who asks then has no answer
+				local brush, crate, late = entity(90, "func_brush"), entity(91, "prop_physics"), entity(92, "prop_dynamic")
+				alive[90], alive[91], alive[92] = brush, crate, late
+				brush.fixed = true
+				stub(NavMeshNG.RoomScan, "Solid", function(e) return e.fixed == true end)
+				stub(ents, "GetAll", function() return {brush, crate, entity(-1, "func_brush")} end)
+				S.NoteWalls()
+				expect(table.concat(table.GetKeys(S.walls), " ")).to.equal("90")
+
+				local function gone(id)
+					alive[id].fixed = false
+					remove(id)
+				end
+
+				gone(91)
+				gone(92)
+				expect(S.Damaged()).to.beFalse()
+				gone(90)
+				expect(S.Damaged()).to.beTrue()
+				S.Start({sync = true})
+				expect(R.Ready()).to.beTrue()
+				expect(table.Count(files)).to.equal(0)
+				-- the cleanup gives it back
+				alive[90] = entity(90, "func_brush")
+				event("PostCleanupMap")
+				expect(S.Damaged()).to.beFalse()
+				now = now + 4
+				tick(5)
+				expect(table.Count(files)).to.equal(1)
+				-- the map takes it away itself, right after a cleanup or as it starts
+				event("PostCleanupMap")
+				now = now + 1
+				remove(90)
+				expect(S.Damaged()).to.beFalse()
+				S.quiet, now = 0, 2
+				alive[90] = entity(90, "func_brush")
+				remove(90)
+				expect(S.Damaged()).to.beFalse()
+				expect(NavMeshNG.MapReady.Ids["NavMeshNG rooms"]).to.beTrue() -- noted once the map is in place
 			end
 		},
 		{

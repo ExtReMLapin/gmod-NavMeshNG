@@ -475,6 +475,54 @@ return ({
 			end
 		},
 		{
+			name = "one rule for the glass: which entity is a pane, and does a shot break it",
+			func = function()
+				local function glass(class, material, health, takedamage) return tostring(S.Glass(entity(class, {health = health or 5, vars = {m_Material = material, m_takedamage = takedamage or 2}}))) end
+				expect(glass("func_breakable", 0)).to.equal("breakable")
+				expect(glass("func_breakable", 0, 0)).to.equal("solid")
+				expect(glass("func_breakable", 0, 5, 0)).to.equal("solid")
+				expect(glass("func_breakable", 7)).to.equal("solid")
+				expect(glass("func_breakable", 1)).to.equal("nil")
+				expect(glass("func_breakable_surf", nil, 0)).to.equal("breakable")
+				expect(glass("func_brush", 0)).to.equal("nil")
+			end
+		},
+		{
+			name = "a func_breakable that is no glass: a wall when nobody can break it (the rule of the generator), none when a shot or an output of the map does, nor when a script made it",
+			func = function()
+				S.Solid = saved.Solid
+				ground(1024, 1024, 512)
+				house(256, 256, 768, 512, 128)
+				local wall = box(496, 256, 0, 504, 512, 128)
+				wall[5] = 336
+				box(496, 400, 0, 504, 512, 128)
+				local e = entity("func_breakable", {lo = Vector(499, 336, 0), hi = Vector(501, 400, 128), health = 0, vars = {m_Material = 1, m_takedamage = 2}})
+				e.name = ""
+				e.GetName = function() return e.name end
+				e.IsMarkedForDeletion = function() return false end
+				box(499, 336, 0, 501, 400, 128, {ent = e})
+				area(270, 270, 330, 330, 0)
+
+				-- does the scan go through it, does a bullet
+				local function through()
+					local W = run()
+					expect(#W.panes).to.equal(0)
+
+					return tostring(cell(W, 700, 300) ~= nil) .. " " .. tostring(S.Shoot(500, 336, 500, 400, 0, 128))
+				end
+
+				expect(through()).to.equal("false false")
+				e.health, e.vars.m_takedamage = 5, 0
+				expect(through()).to.equal("false false")
+				e.name = "the_map_breaks_it"
+				expect(through()).to.equal("true true")
+				e.name, e.vars.m_takedamage = "", 2
+				expect(through()).to.equal("true true")
+				e.health, e.spawned = 0, true
+				expect(through()).to.equal("true true")
+			end
+		},
+		{
 			name = "a hole in the floor over an empty slab as large as the map: the scan stays near the mesh and the slab is no place",
 			func = function()
 				level.size = {4096, 4096, 1200}
