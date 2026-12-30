@@ -207,8 +207,8 @@ end)
 local job
 
 -- the bar at the top of the screen, the generator's
-function S.Progress(j, done, total, finished)
-	NavMeshNG.NavAfter.Bar(j, "zones", done, total, finished, true)
+function S.Progress(j, done, total, finished, ok)
+	NavMeshNG.NavAfter.Bar(j, "zones", done, total, finished, ok ~= false)
 end
 
 local function publish(bytes, map, source)
@@ -282,7 +282,10 @@ local function stop()
 	job = nil
 	NavMeshNG.StopTick(ID)
 
-	if j.started then NavMeshNG.Emit("NavMeshNG_ZonesFinished", false, "cancelled") end
+	if not j.started then return end
+
+	S.Progress(j, 0, 1, true, false)
+	NavMeshNG.Emit("NavMeshNG_ZonesFinished", false, "cancelled")
 end
 
 function S.Busy()

@@ -270,6 +270,61 @@ return ({
 			end
 		},
 		{
+			name = "a computation that stops before its end (an error, a mesh that is gone, a rebuild with the switch off) ends its bar as not done",
+			func = function()
+				local real = {every = NavMeshNG.EveryTick, stop = NavMeshNG.StopTick, slice = NavMeshNG.SliceSeconds, cvar = NavMeshNG.Cvar, halt = ErrorNoHalt, bar = NavMeshNG.NavAfter.Bar}
+				local tick, bars, off, broken = nil, {}, false, false
+				NavMeshNG.EveryTick = function(_, fn) tick = fn end
+				NavMeshNG.StopTick = function() tick = nil end
+				NavMeshNG.SliceSeconds = function() return -1 end -- the frame is handed back at each step
+				NavMeshNG.Cvar = function(name) if off and name == "navmeshng_zones" then return 0 end return real.cvar(name) end
+				NavMeshNG.NavAfter.Bar = function(_, phase, done, total, finished, ok) bars[#bars + 1] = phase .. " " .. tostring(finished == true) .. " " .. tostring(ok) end
+				ErrorNoHalt = function() end
+				S.Progress = saved.progress
+
+				S.Trace = function(p)
+					if broken then error("made up", 0) end
+
+					return trace(p)
+				end
+
+				local ok, err = pcall(function()
+					for _, how in ipairs({"drop", "off", "error"}) do
+						bars, seen, off, broken = {}, {}, false, false
+						S.Start({force = true})
+						for _ = 1, 4 do tick() end
+						expect(names()).to.equal("ZonesStarted")
+
+						if how == "drop" then
+							S.Drop()
+						elseif how == "off" then
+							off = true
+							S.Start({force = true})
+						else
+							broken = true
+							for _ = 1, 20 do if tick then tick() end end
+						end
+
+						expect(how .. ": " .. names()).to.equal(how .. ": ZonesStarted ZonesFinished")
+						expect(seen[2].a).to.beFalse()
+						expect(how .. ": " .. tostring(bars[#bars])).to.equal(how .. ": zones true false")
+						expect(S.Busy()).to.beFalse()
+					end
+
+					-- one that reaches its end says so, and once it is over there is nothing left to end
+					off, broken = false, false
+					S.Start({sync = true, force = true})
+					expect(bars[#bars]).to.equal("zones true true")
+					local n = #bars
+					S.Drop()
+					expect(#bars).to.equal(n)
+				end)
+				NavMeshNG.EveryTick, NavMeshNG.StopTick, NavMeshNG.SliceSeconds, NavMeshNG.Cvar, ErrorNoHalt, NavMeshNG.NavAfter.Bar = real.every, real.stop, real.slice, real.cvar, real.halt, real.bar
+
+				if not ok then error(err, 0) end
+			end
+		},
+		{
 			name = "no area, or the switch off: nothing is made",
 			func = function()
 				world.areas = {}
