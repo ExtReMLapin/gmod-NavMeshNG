@@ -86,6 +86,29 @@ return ({
 			end
 		},
 		{
+			name = "BUG (the game stopped, 'overflow'): the panel and the screen of the tool gun drawn in turn, whose heights differ, make no font again",
+			func = function()
+				local real = {ScrH = ScrH, font = surface.CreateFont, rect = surface.DrawRect, line = surface.DrawLine, text = draw.SimpleText, box = draw.RoundedBox, activate = T.Activate}
+				local made = 0
+				surface.CreateFont = function(...) made = made + 1 return real.font(...) end
+				surface.DrawRect, surface.DrawLine, draw.SimpleText, draw.RoundedBox, T.Activate = function() end, function() end, function() end, function() end, function() end
+
+				local ok, err = pcall(function()
+					for i = 1, 5 do
+						ScrH = real.ScrH
+						T.DrawHUD()
+						if i == 1 then made = 0 end
+						ScrH = function() return 256 end
+						T.DrawScreen(256, 256)
+					end
+				end)
+
+				ScrH, surface.CreateFont, surface.DrawRect, surface.DrawLine, draw.SimpleText, draw.RoundedBox, T.Activate = real.ScrH, real.font, real.rect, real.line, real.text, real.box, real.activate
+				expect(ok and "" or tostring(err)).to.equal("")
+				expect(made).to.equal(0)
+			end
+		},
+		{
 			name = "a long message is cut into lines, a long word alone keeps its line",
 			func = function()
 				expect(table.concat(T.Wrap("one two three", 7, string.len), "|")).to.equal("one two|three")

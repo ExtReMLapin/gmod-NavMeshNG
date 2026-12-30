@@ -22,6 +22,7 @@ T.COLORS = {before = Color(255, 160, 50), after = Color(80, 170, 255)}
 
 local said, saidAt = "", -100
 local fonts -- the scale they were made for
+surface.CreateFont("NavMeshNGCompareTool", {font = "Roboto Bk", size = 52, weight = 900})
 
 local function view() return NavMeshNG.NavShowView end
 
@@ -65,7 +66,8 @@ function T.Hint()
 	if T.state.before and not T.state.after then return "Press R to make ours and compare." end
 end
 
--- everything grows with the screen: made for 1080 lines
+-- everything grows with the screen: made for 1080 lines. For the panel only: while the screen of the tool gun is drawn ScrH() is its height (256), and a font made again at each frame fills the game until it stops
+-- ("overflow", 2026-12-30)
 local function makeFonts()
 	local k = math.max(ScrH() / 1080, 0.7)
 
@@ -73,7 +75,6 @@ local function makeFonts()
 		fonts = k
 		surface.CreateFont("NavMeshNGCompareTitle", {font = "Roboto Bk", size = math.Round(76 * k), weight = 900})
 		surface.CreateFont("NavMeshNGCompareText", {font = "Roboto", size = math.Round(20 * k), weight = 500})
-		surface.CreateFont("NavMeshNGCompareTool", {font = "Roboto Bk", size = 52, weight = 900})
 	end
 
 	return k
@@ -155,7 +156,6 @@ function T.DrawHUD()
 end
 
 function T.DrawScreen(w, h)
-	makeFonts()
 	surface.SetDrawColor(18, 22, 28, 255)
 	surface.DrawRect(0, 0, w, h)
 	draw.SimpleText(string.upper(T.shown), "NavMeshNGCompareTool", w / 2, h / 2 - 30, T.COLORS[T.shown], TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
