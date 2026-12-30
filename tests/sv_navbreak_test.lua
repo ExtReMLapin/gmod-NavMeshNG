@@ -654,6 +654,13 @@ return ({
 				after()
 				expect(ways(list)).to.equal("")
 				expect(list[2]:IsBlocked()).to.beTrue()
+
+				-- closed before, open after: told too
+				hook.GetTable().PostCleanupMap[ID]()
+				stand[7], told = false, {}
+				after()
+				expect(list[2]:IsBlocked()).to.beFalse()
+				expect(table.HasValue(told, list[2])).to.beTrue()
 			end
 		},
 		{

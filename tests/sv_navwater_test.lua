@@ -454,9 +454,10 @@ return ({
 				NW.Watch()
 				local look = cleaned()
 				expect(links(list)).notTo.equal(before)
-				wet = {}
+				wet, told = {}, {}
 				look()
 				expect(links(list)).to.equal(before)
+				for i = 1, 4 do expect(table.HasValue(told, list[i])).to.beTrue() end -- the way is open again: who waited has to know
 			end
 		},
 		{

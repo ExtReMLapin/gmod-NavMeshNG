@@ -2,9 +2,11 @@
 -- way of the trains, what one can break, the doors and the hatches, the ladders that are off. Each of them says what it follows, in which state it is, and what is closed meanwhile; how they hear of the game is here.
 --   L.State(id) -> {Busy, Later, Changed}     is the mesh being made; one look later (one at a time: the last one asked); tells who draws the mesh and the other addons
 --   L.Listen(id, on, fn, more)                fn(ent) before an entity obeys an input or is removed, by the map, a script or the tool gun; more = {[hook] = which argument is the entity}. Nobody can take one and forget the other
---   L.Follow(id, {start, started, created, cvar})    a mesh is ready, a moment after the map is cleaned up, the switch is turned; a generation begins (each end of it announces the mesh that is there); an entity is made
+--   L.Follow(id, {start, started, created, cvar, held, state})    a mesh is ready, a moment after the map is cleaned up, the switch is turned; a generation begins (each end of it announces the mesh that is there); an entity is
+--                                             made. held() = the areas it holds closed or marked: what they were before a cleanup or the switch is told once it has started again (CONTRACT.md: a way that opens is always told)
 --   L.Note(area) -> note / L.Find(note) -> area | nil    an area by its number and its place: after another mesh (navmesh.Load, a backup) the number is another area's. What is kept from one look to the next is a note
 --   L.Notes(areas) -> {[id] = note}           of {[id] = area}
+--   L.Found(notes) -> {area, ...}             of such a table, those that are still there
 --   L.Aside(off, on, fn, ...) -> fn's answer  runs fn with something taken off, and puts it back also when fn raises: a save sees the whole mesh
 --   L.IsOne(ids, ent) -> bool                 is it a thing of the map that is in the list
 --   L.Breaks(id, fn | nil) / L.TellBreak(ent)    fn(ent) when a pane (func_breakable_surf) that was asked to tell breaks. A bullet that breaks one makes no hook of the game run, and the entity stays (gm_fugu_lawson)
@@ -34,7 +36,13 @@ function L.Listen(id, on, fn, more)
 end
 
 function L.Follow(id, on)
-	local function again() if NavMeshNG.ReadyInfo() then on.start() end end -- none is ready: the one to come says so
+	local function again()
+		if not NavMeshNG.ReadyInfo() then return end -- the one to come says so
+
+		local was = on.held and on.held() or {}
+		on.start()
+		if #was > 0 then on.state.Changed(was) end
+	end
 
 	hook.Add("NavMeshNG_MeshReady", id, function() on.start() end)
 	hook.Add("NavMeshNG_GenerationStarted", id, function() on.started() end)
@@ -63,6 +71,14 @@ function L.Notes(areas)
 	for id, a in pairs(areas) do notes[id] = L.Note(a) end
 
 	return notes
+end
+
+-- the areas of a list of notes that are still there
+function L.Found(notes)
+	local list = {}
+	for _, n in pairs(notes) do list[#list + 1] = L.Find(n) end
+
+	return list
 end
 
 function L.Aside(off, on, fn, ...)

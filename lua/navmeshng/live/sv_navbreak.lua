@@ -540,6 +540,12 @@ function NK.Start()
 	if had and next(NK.S.closed) == nil and not State.Busy() then NavMeshNG.NavWater.Pass() end -- its cuts went with ours
 end
 
-NavMeshNG.Live.Follow(ID, {start = function() NK.Start() end, started = function() NK.Pause() end, cvar = "navmeshng_navbreak"})
+NavMeshNG.Live.Follow(ID, {
+	start = function() NK.Start() end,
+	started = function() NK.Pause() end,
+	cvar = "navmeshng_navbreak",
+	held = function() return NavMeshNG.Live.Found(NK.S.closed) end,
+	state = State
+})
 
 return NK

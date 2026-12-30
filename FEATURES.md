@@ -26,7 +26,7 @@ Three things that look alike:
 
 - **blocked**: bots do not go in, but the navmesh still knows that there is a way (a door to open, a grate to break);
 - **no way in, only out**: a flooded floor, a danger that kills at once. A bot caught inside can leave;
-- **"avoid"**: an advice. The bot has to look at it: [what its code must do](API.md#for-the-authors-of-bots).
+- **"avoid"**: an advice. The bot has to look at it: [what its code must do](CONTRACT.md#ask-for-a-path).
 
 How each part works: [DETAILS.md](DETAILS.md). Every flag of an area: [the table](DETAILS.md#the-flags-of-an-area).
 
@@ -65,7 +65,7 @@ The mesh is made once. Then it changes with the game, at once, and is right agai
 | **ladders the map turns on or off** | they use one only while it is on | `d2_coast_04` |
 | several of these in one place (a locked door in a flooded room) | the way opens when all of them are over; the mapper's own marks are never taken off | |
 
-A hook gives the areas that changed, so that a bot computes its path again: [API.md](API.md#a-path-that-is-no-longer-right).
+A hook gives the areas that changed, so that a bot computes its path again. What the code of a bot sees in each of these cases: [CONTRACT.md](CONTRACT.md#thing-by-thing).
 
 ## Special cases of the generator
 
@@ -116,7 +116,7 @@ They can look like bugs. They are not.
 | **What is blocked keeps its links** | the bot sees something to open or to break, not the end of the map |
 | **A flooded floor is not blocked** | bots do not go in, but one caught there must be able to leave |
 | **A danger is "avoid", not closed**, unless it kills at once | it is sometimes the only way |
-| **A bot may ignore "avoid"** | the default path cost of the engine does not read it: [what a bot has to do](API.md#for-the-authors-of-bots) |
+| **A bot may ignore "avoid"** | the default path cost of the engine does not read it: [what a bot has to do](CONTRACT.md#ask-for-a-path) |
 | **No floor on a prop that can move**, nor on what players spawn | the mesh would be wrong a moment later |
 | **Links over a drop are kept**, even a deep one | the mesh gives the way, the bot decides |
 | **Roofs and closed places are meshed** when they are larger than 52 x 52 u | nearly all are real floors, reached by a teleport or a script |
@@ -130,5 +130,6 @@ They can look like bugs. They are not.
 | lifts, moving platforms, teleporters | the mesh does not follow them; the platform of `ep2_outland_03` stays blocked once it is back up |
 | folding stairs | a path crosses them even while they are folded away (`gm_lakeview`) |
 | which button opens what | nothing tells a bot |
+| a path through what the bot could open or break | the path search of the game never gives one: [CONTRACT.md](CONTRACT.md#search-the-way-yourself) |
 | an invisible wall for NPCs that the map takes away later (`d1_canals_07`) | left as it is |
 | the command `nav_generate` | still the engine's generator: Lua cannot replace a command of the engine |

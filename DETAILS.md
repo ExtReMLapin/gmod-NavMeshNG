@@ -1,6 +1,6 @@
 # NavMeshNG: how it works
 
-The long version of the [README](README.md): why the addon exists, what each part does, its limits and its measurements. The calls and hooks for other addons are in [API.md](API.md).
+The long version of the [README](README.md): why the addon exists, what each part does, its limits and its measurements. The calls and hooks for other addons are in [API.md](API.md), what the mesh tells a bot in [CONTRACT.md](CONTRACT.md).
 
 **Area, link, blocked, "avoid", red, pink...**: the words and the colours of the drawing are explained in [FEATURES.md](FEATURES.md#words-and-colours).
 
@@ -79,7 +79,7 @@ The floor under moving water (`func_water`, `func_water_analog`: a room that flo
 
 The damage zones of the map (`trigger_hurt`: toxic water, a live cable; `d1_canals_05`) are cut out of the areas around them, along their real shape and for the body of a player (32 u): what is not marked does not hurt, and up to 13 u of safe floor beside a danger is marked with it. While a zone is on, its areas carry `NAV_MESH_AVOID`, and `CNavArea:IsDamaging()` answers true for them; an area under moving water has `NAV_MESH_AVOID` only, so a bot can tell the two apart.
 
-`NAV_MESH_AVOID` is only an advice: the engine's own path cost does not read it, a NextBot has to give `PathFollower:Compute` [a cost function](API.md#for-the-authors-of-bots). Then, of 60 trips of `d1_canals_05` whose shortest way crosses a pool, 32 went round it, and the 28 others have no other way at all.
+`NAV_MESH_AVOID` is only an advice: the engine's own path cost does not read it, a NextBot has to give `PathFollower:Compute` [a cost function](CONTRACT.md#ask-for-a-path). Then, of 60 trips of `d1_canals_05` whose shortest way crosses a pool, 32 went round it, and the 28 others have no other way at all.
 
 A zone of 200 damage a second or more kills at the first touch (crushers, pits; `d2_prison_05`, `ep2_outland_06`). While it is on, the links that lead into its areas are cut and those that lead out stay, as for the water.
 
@@ -266,4 +266,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 349 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 355 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). What [CONTRACT.md](CONTRACT.md) says of the path search of the game is checked by `tests/jobs/contract_job.lua`, which runs the examples of the page. The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

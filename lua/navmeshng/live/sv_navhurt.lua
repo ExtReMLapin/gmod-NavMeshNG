@@ -246,6 +246,10 @@ function NH.Pass(list)
 	local S = NH.S
 	local hit, told, all, kill, hurts = {}, {}, {}, {}, {}
 
+	local function tell(a)
+		if a and not table.HasValue(told, a) then told[#told + 1] = a end
+	end
+
 	for _, z in ipairs(list or State.Zones()) do
 		if list and z.live or not list and z.on then
 			local old = S.hit[z.key]
@@ -268,14 +272,14 @@ function NH.Pass(list)
 		if not want[id] then
 			clear(m)
 			S.marks[id] = nil
-			told[#told + 1] = NavMeshNG.Live.Find(m)
+			tell(NavMeshNG.Live.Find(m))
 		end
 	end
 
 	for id, a in pairs(want) do
 		if not S.marks[id] then
 			S.marks[id] = NavMeshNG.NavBlocked.Hold(a, AVOID, ID)
-			if S.marks[id] then told[#told + 1] = a end
+			if S.marks[id] then tell(a) end
 		end
 	end
 
@@ -285,6 +289,7 @@ function NH.Pass(list)
 		if not hurting[id] then
 			damaging(m, false)
 			S.damaging[id] = nil
+			tell(NavMeshNG.Live.Find(m))
 		end
 	end
 
@@ -292,6 +297,7 @@ function NH.Pass(list)
 		if not S.damaging[id] and not a:IsDamaging() then -- marked by another addon: its own affair
 			S.damaging[id] = NavMeshNG.Live.Note(a)
 			damaging(S.damaging[id], true)
+			tell(a)
 		end
 	end
 
@@ -391,7 +397,9 @@ NavMeshNG.Live.Follow(ID, {
 			State.Later(0, function() if NH.S.listening then NH.Watch() else NH.Start() end end)
 		end
 	end,
-	cvar = "navmeshng_navhurt"
+	cvar = "navmeshng_navhurt",
+	held = function() return table.Add(NavMeshNG.Live.Found(NH.S.marks), next(NH.S.deadly) ~= nil and NavMeshNG.NavWater.Held() or {}) end,
+	state = State
 })
 
 return NH

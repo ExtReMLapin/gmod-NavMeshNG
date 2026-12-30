@@ -146,6 +146,28 @@ return ({
 			end
 		},
 		{
+			name = "a door that was locked while one played is free again after a map cleanup: its areas are told, those of a shut hatch too, or who waited there would never know",
+			func = function()
+				local list = {area(0, 100), area(100, 126), area(126, 226)}
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				expect(red(list)).to.equal("010")
+				local look
+				stub(NavMeshNG, "ReadyInfo", function() return {} end)
+				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) look = fn end)
+				hook.GetTable().PostCleanupMap.navmeshng_navgate()
+				free[1], told = true, {}
+				look()
+				expect(red(list)).to.equal("000")
+				expect(table.HasValue(told, list[2])).to.beTrue()
+
+				told = {}
+				hook.GetTable().PostCleanupMap.navmeshng_navgate()
+				look()
+				expect(#told).to.equal(0)
+			end
+		},
+		{
 			name = "a door of two leaves that close from both sides (gm_lakeview, basementdoor): green once both are open, red as soon as one is shut, and red again each time it closes",
 			func = function()
 				local list = {area(0, 100, Z, 0, 104), area(100, 126, Z, 0, 104), area(126, 226, Z, 0, 104)}

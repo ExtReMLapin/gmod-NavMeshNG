@@ -498,7 +498,17 @@ end
 NavMeshNG.Live.Follow(ID, {
 	start = function() GT.Start() end,
 	started = function() GT.Pause() end,
-	cvar = "navmeshng_navgate"
+	cvar = "navmeshng_navgate",
+	state = State,
+	held = function()
+		local list = NavMeshNG.Live.Found(GT.S.red or {})
+
+		for _, p in ipairs(GT.S.places or {}) do
+			for _, l in ipairs(p.closed and p.through.links or {}) do table.Add(list, {Find(l[1]), Find(l[2])}) end
+		end
+
+		return list
+	end
 })
 
 return GT

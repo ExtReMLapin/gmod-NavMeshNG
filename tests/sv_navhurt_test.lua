@@ -884,6 +884,31 @@ return ({
 			end
 		},
 		{
+			name = "a danger that is off again after a map cleanup is told; so is one that goes on or off on a floor that has the 'avoid' of a mapper: IsDamaging() changes there, and nothing else",
+			func = function()
+				local a, b = area(0, 0, 100, 100), area(200, 0, 100, 100, NAV_MESH_AVOID)
+				local z, other = zone(-20, -20, 120, 120), zone(180, -20, 320, 120, "other")
+				NH.Start()
+				expect(table.HasValue(told, a)).to.beTrue()
+				expect(b:IsDamaging()).to.beTrue()
+				expect(table.HasValue(told, b)).to.beTrue()
+				told, other.on = {}, false
+				NH.Pass()
+				expect(b:IsDamaging()).to.beFalse()
+				expect(avoid(b)).to.beTrue()
+				expect(table.concat({#told, tostring(told[1] == b)}, " ")).to.equal("1 true")
+
+				local look
+				stub(NavMeshNG, "ReadyInfo", function() return {} end)
+				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) look = fn end)
+				hook.GetTable().PostCleanupMap.navmeshng_navhurt()
+				told, z.on = {}, false
+				look()
+				expect(avoid(a)).to.beFalse()
+				expect(table.HasValue(told, a)).to.beTrue()
+			end
+		},
+		{
 			name = "a fence that goes off when it hurts and on again a second later (d1_town_01) does not blink: the mark stays 2 s after an off; then it goes",
 			func = function()
 				local a, b = area(0, 0, 100, 100), area(200, 0, 100, 100)

@@ -2,6 +2,15 @@
 
 What changes for a user, release after release.
 
+## 2026-12-30, second release
+
+The navmeshes are kept: nothing is made again.
+
+**For the authors of addons**
+
+- [CONTRACT.md](CONTRACT.md), new: what each thing of a map becomes in the navmesh, how the code of a bot reads it, and what the path search of the game does with it. It needs no call of this addon.
+- After a map cleanup, `NavMeshNG_AreasChanged` also gives the areas that are open again (a door that was locked meanwhile, water that is gone). It also tells when only `IsDamaging()` changes.
+
 ## 2026-12-30
 
 Since the Workshop release of 2026-12-28. Each map makes its navmesh again, once, at its next start.

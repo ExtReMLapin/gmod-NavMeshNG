@@ -31,6 +31,7 @@ A compiled generator (C++, several threads) would be faster, but we can't really
 | **Backups** | a navmesh it replaces is copied first |
 
 - **[FEATURES.md](FEATURES.md)**: the engine bugs that are fixed, the special cases, and [the choices that can look like bugs](FEATURES.md#choices-we-stand-by) (no mesh under water, any other navmesh is replaced...).
+- **[CONTRACT.md](CONTRACT.md)**: you write a bot? What each mark of this navmesh means, and what your code should do with it.
 - **[DETAILS.md](DETAILS.md)**: how each part works and what it cannot do.
 - **[CHANGELOG.md](CHANGELOG.md)**: what changed since the last release.
 
@@ -119,8 +120,8 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 ## Good to know
 
 - A huge map takes time: on a dedicated server, 15 s for `gm_construct`, 2 minutes for `gm_white_forest_valley` (34 000 areas). It is done once per map, and again when an update changes the mesh.
-- A NextBot must give `PathFollower:Compute` a cost function, or it takes no ladder and does not see "avoid" ([example](API.md#for-the-authors-of-bots)). The climb itself is up to its code.
-- Tests: 1 349 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- A NextBot must give `PathFollower:Compute` a cost function, or it takes no ladder and does not see "avoid" ([example](CONTRACT.md#ask-for-a-path)). The climb itself is up to its code.
+- Tests: 1 355 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

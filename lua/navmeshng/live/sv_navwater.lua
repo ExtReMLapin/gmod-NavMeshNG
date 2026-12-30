@@ -9,6 +9,7 @@
 --   NW.Plan(list) -> {{i, j}, ...}     pure: the links to cut. list[i] = {deep, x, y, z, to = {j, ...}, up = {j, ...} (by a ladder)}
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
+--   NW.Held() -> {area, ...}           what it holds now: the deep areas, and the ends of the links it cut
 --   NW.Reach() -> {box, ...}           all the water can fill, from its lowest to its highest place; a box = {x0, y0, z0, x1, y1, z1} (as NH.Touches takes it); empty with navmeshng_navwater 0
 --   NW.Bare(fn, ...) -> fn's answer    runs fn without our cuts
 --   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh: without the cuts of anybody. ONE ORDER: the doors (sv_navgate.lua), over them what one can break (sv_navbreak.lua), over all the water. Who reads or
@@ -303,6 +304,17 @@ local function near(waters)
 	return S.near
 end
 
+-- both ends of what is cut, and the areas under it
+function NW.Held()
+	local list = {}
+
+	for _, c in ipairs(NW.S.cuts) do table.Add(list, {find(c.from), find(c.to)}) end
+	for _, l in ipairs(NW.S.ladders) do table.insert(list, find(l.from)) end
+	for _, a in pairs(NW.S.deep) do if IsValid(a) then table.insert(list, a) end end
+
+	return list
+end
+
 function NW.Pass()
 	local deep, n, same = {}, 0, true
 
@@ -325,16 +337,7 @@ function NW.Pass()
 
 	if same and n == table.Count(NW.S.deep) then return n end
 
-	local touched = {}
-
-	-- both ends of what is cut, before and after: who draws the mesh is told
-	local function touch()
-		for _, c in ipairs(NW.S.cuts) do table.Add(touched, {find(c.from), find(c.to)}) end
-		for _, l in ipairs(NW.S.ladders) do table.insert(touched, find(l.from)) end
-		for _, a in pairs(NW.S.deep) do if IsValid(a) then table.insert(touched, a) end end
-	end
-
-	touch()
+	local touched = NW.Held() -- before and after: who draws the mesh is told
 	NW.Lift()
 	local list, areas, ladders = read(deep)
 
@@ -354,8 +357,7 @@ function NW.Pass()
 	for _, a in pairs(deep) do NW.S.marks[#NW.S.marks + 1] = NavMeshNG.NavBlocked.Hold(a, AVOID, ID) end
 
 	NW.S.deep = deep
-	touch()
-	State.Changed(touched)
+	State.Changed(table.Add(touched, NW.Held()))
 
 	return n
 end
@@ -432,7 +434,9 @@ NavMeshNG.Live.Follow(ID, {
 	created = function(e)
 		if CLASSES[e:GetClass()] and NavMeshNG.ReadyInfo() then NavMeshNG.Fault.SafeTimer(ID .. "_new", 0, 1, NW.Start) end
 	end,
-	cvar = "navmeshng_navwater"
+	cvar = "navmeshng_navwater",
+	held = NW.Held,
+	state = State
 })
 
 return NW

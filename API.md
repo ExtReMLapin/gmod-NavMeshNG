@@ -8,7 +8,7 @@ Everything is in the global table `NavMeshNG`. The calls below read tables that 
 | `NavMeshNG.Zones` | is this place indoors or outdoors | server and client |
 | `NavMeshNG.Rooms` | the buildings, their rooms, doors and windows, and "where am I" | server |
 
-The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
+The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual. What our mesh means by a blocked area, a one-way link or an "avoid", and what a bot should do: [CONTRACT.md](CONTRACT.md).
 
 ## Hooks
 
@@ -18,7 +18,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
 | `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
 | `NavMeshNG_MeshReady` | `{map, areas, source, ours, trial}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored`. `trial` is true for a mesh made only to be drawn by the tool "Compare navmeshes": the one of the map comes back a few seconds later, with a `MeshReady` of its own |
-| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: something broke, a door or a hatch was locked, unlocked or opened, water moved, a danger or a ladder was switched on or off. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
+| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: something broke, a door or a hatch was locked, unlocked or opened, water moved, a danger or a ladder was switched on or off. What to do with it: [CONTRACT.md](CONTRACT.md#when-the-map-changes) |
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded`. On a client: `{map, boxes}`, when the map has arrived |
@@ -40,56 +40,9 @@ hook.Add("NavMeshNG_RoomsReady", "my_addon", function(info)
 end)
 ```
 
-### A path that is no longer right
-
-A path is worked out once, from the mesh of that moment: a bot already on its way does not know that a passage closed. `NavMeshNG_AreasChanged` gives the areas and nothing else. What to do: is one of them on my path? Then compute it again, and the new path takes the mesh as it is now.
-
-```lua
-hook.Add("NavMeshNG_AreasChanged", "my_bots", function(areas)
-	local changed = {}
-	for _, area in ipairs(areas) do changed[area:GetID()] = true end
-
-	for _, bot in ipairs(my_bots) do
-		for _, segment in ipairs(bot.path:GetAllSegments() or {}) do
-			if IsValid(segment.area) and changed[segment.area:GetID()] then bot.repath = true break end
-		end
-	end
-end)
-```
-
-It comes in the moment after the change, once for all the areas. `area:IsBlocked()` says if an area is closed now: something one can break stands there, a door nobody can open by hand is shut, a trapdoor is open. What another addon changes itself (`MarkAsBlocked`, `Disconnect`...) is not in it.
-
 ### For the authors of bots
 
-What the mesh says, the default path of the game does not always read. `path:Compute(bot, goal)` without a function ignores the flags: it goes through a toxic pool when that is the shortest way. With a function:
-
-```lua
-path:Compute(bot, goal, function(area, from, ladder, elevator, length)
-	if not IsValid(from) then return 0 end
-
-	local dist = IsValid(ladder) and ladder:GetLength() or length > 0 and length or area:GetCenter():Distance(from:GetCenter())
-
-	if area:IsDamaging() then dist = dist * 20 -- it hurts there now
-	elseif area:HasAttributes(NAV_MESH_AVOID) then dist = dist * 5 end -- deep water, the way of a train, or the choice of a mapper
-
-	if area:HasAttributes(NAV_MESH_CROUCH) then dist = dist * 2 end
-
-	if not IsValid(ladder) then
-		local up = from:ComputeAdjacentConnectionHeightChange(area)
-
-		if up > bot.loco:GetJumpHeight() or up < -bot.loco:GetDeathDropHeight() then return -1 end
-		if up > bot.loco:GetStepHeight() then dist = dist * 3 end -- the bot has to jump
-	end
-
-	return from:GetCostSoFar() + dist
-end)
-```
-
-- A link that goes up more than a step needs a jump, and a NextBot does not jump by itself: call `loco:Jump()` or `loco:JumpAcrossGap()`. The links go up 54 u at most.
-- A crouch area needs a body that crouches: the game does not make the hull of a NextBot smaller.
-- `area:IsUnderwater()` answers false for every area of a new mesh, until the next start of the map: only the reading of a `.nav` sets it. Ask `util.PointContents(area:GetCenter() + Vector(0, 0, 2))`.
-- `area:GetLightIntensity()` is 1 everywhere: the light is not computed.
-- Go through `navmesh.GetAllNavAreas()`, not from 1 to `GetNavAreaCount()`: the numbers of the areas may have holes. They change when the mesh is made again: keep a position, not a number.
+What each mark, link and ladder of our mesh means, what the path search of the game does with it, a cost function that reads all of it, and what to do when the map changes: **[CONTRACT.md](CONTRACT.md)**.
 
 ## Indoors or outdoors
 

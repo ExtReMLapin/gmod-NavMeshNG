@@ -59,6 +59,32 @@ return {
 			end
 		},
 		{
+			name = "what a file held closed before a map cleanup, or before its switch is turned, is told after its new start: a way may have opened; it held nothing, nobody is told",
+			func = function()
+				local L, log, look, held = NavMeshNG.Live, {}, nil, {"a", "b"}
+				local was, info = NavMeshNG.Fault.SafeTimer, NavMeshNG.ReadyInfo
+				NavMeshNG.Fault.SafeTimer = function(_, _, _, fn) look = fn end
+				NavMeshNG.ReadyInfo = function() return {} end
+
+				local ok, err = pcall(function()
+					L.Follow(ID, {
+						held = function() return held end,
+						start = function() held = {} log[#log + 1] = "start" end,
+						started = function() end,
+						state = {Changed = function(areas) log[#log + 1] = table.concat(areas, " ") end}
+					})
+					hooked("PostCleanupMap")()
+					look()
+					expect(table.concat(log, ", ")).to.equal("start, a b")
+					look()
+					expect(table.concat(log, ", ")).to.equal("start, a b, start")
+				end)
+
+				NavMeshNG.Fault.SafeTimer, NavMeshNG.ReadyInfo = was, info
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
 			name = "an area is known by its number AND its place: after another mesh the number is another area's",
 			func = function()
 				local L = NavMeshNG.Live
