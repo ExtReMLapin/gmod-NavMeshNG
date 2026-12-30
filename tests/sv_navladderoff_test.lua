@@ -275,10 +275,14 @@ return ({
 				expect(nowhere(lad)).to.beTrue()
 				hooks["NavMeshNG_GenerationStarted"][ID]({})
 				expect(leads(lad, low, high)).to.beTrue()
+				local look
+				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) look = fn end)
 				hooks["PostCleanupMap"][ID]()
+				look()
 				expect(nowhere(lad)).to.beTrue()
 				stub(NL, "Wanted", function() return false end)
 				hooks["PostCleanupMap"][ID]()
+				look()
 				expect(leads(lad, low, high)).to.beTrue()
 			end
 		},

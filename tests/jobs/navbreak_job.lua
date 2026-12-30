@@ -110,7 +110,7 @@ for _, p in ipairs(PLACES[game.GetMap()] or {}) do
 		for _, r in ipairs(NK.S.places) do
 			for _, id in ipairs(list) do
 				if r.thing.id == id then
-					for _, x in pairs(r.on) do say("   %s: top %s, links %d", when, name(x), #x:GetAdjacentAreas() + #x:GetIncomingConnections()) end
+					for _, n in pairs(r.on) do local x = NavMeshNG.Live.Find(n) say("   %s: top %s, links %d", when, name(x), #x:GetAdjacentAreas() + #x:GetIncomingConnections()) end
 				end
 			end
 		end
@@ -134,7 +134,7 @@ for _, p in ipairs(PLACES[game.GetMap()] or {}) do
 	if p.from and not way(a, b) then
 		-- where it stops
 		for _, r in ipairs(NK.S.places) do
-			if table.HasValue(list, r.thing.id) then for _, x in pairs(r.inside) do say("   in: %s links %d", name(x), #x:GetAdjacentAreas()) end end
+			if table.HasValue(list, r.thing.id) then for _, n in pairs(r.inside) do local x = NavMeshNG.Live.Find(n) say("   in: %s links %d", name(x), #x:GetAdjacentAreas()) end end
 		end
 	end
 end

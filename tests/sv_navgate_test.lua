@@ -60,6 +60,7 @@ return ({
 		stub(GT.State, "Look", function(t) return shut[t.id] ~= false, shut[t.id] == "moves" end)
 		stub(GT.State, "Free", function(t) return free[t.id] == true end)
 		stub(GT.State, "Busy", function() return false end)
+		stub(NavMeshNG.NavBlocked.State, "Test", function() return false end) -- so high it is all solid
 		stub(GT.State, "Changed", function(areas) table.Add(told, areas) end)
 		stub(GT.State, "Later", function() later = later + 1 end)
 	end,
@@ -155,11 +156,11 @@ return ({
 			func = function()
 				local NB = NavMeshNG.NavBlocked
 				local a = area(0, 60)
-				expect(NB.Redden(a, "wall")).to.beTrue()
-				expect(NB.Redden(a, "door")).to.beTrue()
-				NB.Clear(a, "wall")
+				local wall, door = NB.Hold(a, NB.NAV_BLOCKER, "wall"), NB.Hold(a, NB.NAV_BLOCKER, "door")
+				expect(wall ~= nil and door ~= nil).to.beTrue()
+				NB.Drop(wall, NB.NAV_BLOCKER, "wall")
 				expect(a:IsBlocked()).to.beTrue()
-				NB.Clear(a, "door")
+				NB.Drop(door, NB.NAV_BLOCKER, "door")
 				expect(a:IsBlocked()).to.beFalse()
 				expect(a:HasAttributes(NAV_MESH_BLOCKED_LUA)).to.beFalse()
 			end
@@ -334,6 +335,127 @@ return ({
 				GT.Start()
 				expect(high:IsConnected(low)).to.beTrue()
 				expect(red({high, low, counter})).to.equal("001")
+			end
+		},
+		{
+			name = "BUG: a hatch and a wall one breaks close the same way down: it is there when both are open, whoever was read first and whatever goes first; so is the way that an open trapdoor makes",
+			func = function()
+				local NK = NavMeshNG.NavBreak
+				local stand = true
+				local high, low = area(0, 100, Z + 150, 0, 60), area(60, 220, Z, 0, 60)
+				high:ConnectTo(low)
+				low:ConnectTo(high)
+				-- a trapdoor in another place, the wall over the floor beside it
+				local beside, top, below = area(400, 500), area(500, 560), area(500, 560, Z - 71)
+				beside:ConnectTo(top)
+				top:ConnectTo(beside)
+				gates = {gate(1, 100, 0, Z + 146, 160, 60, Z + 150), gate(2, 500, 0, Z - 6, 560, 60, Z)}
+				gates[2].floor = true
+				local walls = {{id = 11, solids = gate(0, 40, 0, Z + 150, 60, 60, Z + 250).solids}, {id = 12, solids = gate(0, 440, 0, Z, 460, 60, Z + 100).solids}}
+				stub(NK, "S", NK.New())
+				stub(NK.State, "Things", function() return walls end)
+				stub(NK.State, "Stands", function() return stand end)
+				stub(NK.State, "Floor", function() return nil end)
+				stub(NK.State, "Ours", function() return true end)
+				stub(NK.State, "Busy", function() return false end)
+				stub(NK.State, "Later", function() end)
+				stub(NK.State, "Changed", function() end)
+				stub(NavMeshNG.NavHurt, "Again", function() end)
+				undo[#undo + 1] = function() NK.Pause() NK.Listen(false) end
+
+				local function ways() return (high:IsConnected(low) and "1" or "0") .. (low:IsConnected(high) and "1" or "0") .. " " .. (beside:IsConnected(below) and "1" or "0") end
+
+				for i, order in ipairs({{NK, GT}, {GT, NK}}) do
+					stand, shut[1], shut[2] = true, true, true
+					for _, m in ipairs(order) do m.Start() end
+
+					-- wall, hatch: each goes and comes back in both orders
+					for k, s in ipairs({{true, true}, {false, true}, {false, false}, {true, false}, {true, true}, {true, false}, {false, false}, {false, true}, {true, true}}) do
+						if stand ~= s[1] then
+							stand = s[1]
+							NK.Look()
+						end
+
+						if shut[1] ~= s[2] then
+							shut[1], shut[2] = s[2], s[2]
+							GT.Look()
+						end
+
+						local case = i .. " " .. k .. ": "
+						expect(case .. ways()).to.equal(case .. ((s[1] or s[2]) and "00 0" or "11 1"))
+						local seen
+						NavMeshNG.NavHurt.Whole(function() seen = ways() end)
+						expect(case .. seen).to.equal(case .. "11 0")
+						expect(case .. ways()).to.equal(case .. ((s[1] or s[2]) and "00 0" or "11 1"))
+						expect(high:HasAttributes(NAV_MESH_TRANSIENT)).to.equal(s[1])
+					end
+
+					GT.Pause()
+					NK.Pause()
+					expect(ways()).to.equal("11 0")
+				end
+			end
+		},
+		{
+			name = "BUG: after another mesh (navmesh.Load, a backup) the number is another area's: no red on it, none taken off it, no link cut",
+			func = function()
+				local function move(a, y) for i = 0, 3 do a:SetCorner(i, a:GetCorner(i) + Vector(0, y, 0)) end end
+				local list = {area(0, 100), area(100, 126)}
+				local high, low = area(300, 400, Z + 150, 0, 60), area(360, 520, Z, 0, 60)
+				high:ConnectTo(low)
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110), gate(2, 400, 0, Z + 146, 460, 60, Z + 150)}
+				shut[1], shut[2] = false, false
+				GT.Start()
+				move(list[2], 100)
+				move(low, 100)
+				shut[1], shut[2] = true, true
+				GT.Look()
+				expect(red(list)).to.equal("00")
+				expect(high:IsConnected(low)).to.beTrue()
+
+				move(list[2], -100)
+				GT.Look()
+				expect(red(list)).to.equal("01")
+				move(list[2], 100)
+				GT.Pause()
+				expect(red(list)).to.equal("01")
+			end
+		},
+		{
+			name = "BUG: a locked trapdoor over a stairs (gm_homeofphobia): the area beside its top leads to a small one of the stairs that reaches as high as the top (-465 to -363 under a top at -376): that way goes through the shut door; one to stairs beside the door stays",
+			func = function()
+				local top = -376
+				local function stairs(x0, y0) -- along the edge of the floor beside
+					local a = area(x0, x0 + 30, Z, y0, y0 + 60)
+					for i = 0, 3 do
+						local c = a:GetCorner(i)
+						a:SetCorner(i, Vector(c.x, c.y, Z + (c.y > Y + y0 + 30 and -465 or -363) - top))
+					end
+
+					return a
+				end
+
+				local floor, down = area(0, 100, Z, 0, 60), stairs(100, 0)
+				local floor2, down2 = area(0, 100, Z, 100, 160), stairs(100, 100)
+				for _, p in ipairs({{floor, down}, {floor2, down2}}) do p[1]:ConnectTo(p[2]) p[2]:ConnectTo(p[1]) end
+				gates = {gate(1, 100, 0, Z - 6, 160, 60, Z)}
+				GT.Start()
+				expect(floor:IsConnected(down) or down:IsConnected(floor)).to.beFalse()
+				expect(floor2:IsConnected(down2) and down2:IsConnected(floor2)).to.beTrue()
+				free[1] = true
+				GT.Look()
+				expect(floor:IsConnected(down) and down:IsConnected(floor)).to.beTrue()
+			end
+		},
+		{
+			name = "a generation that begins: nothing waits, MeshReady comes at every end of it",
+			func = function()
+				area(0, 100)
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				later = 0
+				hook.GetTable().NavMeshNG_GenerationStarted.navmeshng_navgate()
+				expect(later).to.equal(0)
 			end
 		},
 		{

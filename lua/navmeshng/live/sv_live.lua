@@ -2,8 +2,9 @@
 -- way of the trains, what one can break, the doors and the hatches, the ladders that are off. Each of them says what it follows, in which state it is, and what is closed meanwhile; how they hear of the game is here.
 --   L.State(id) -> {Busy, Later, Changed}     is the mesh being made; one look later (one at a time: the last one asked); tells who draws the mesh and the other addons
 --   L.Listen(id, on, fn, more)                fn(ent) before an entity obeys an input or is removed, by the map, a script or the tool gun; more = {[hook] = which argument is the entity}. Nobody can take one and forget the other
---   L.Follow(id, {start, started, cleanup, created, cvar})    a mesh is ready; a generation begins; the map is cleaned up (none: start; false: nothing); an entity is made; the switch is turned
---   L.Resumes(M) -> fn                        for `started`: M.Pause(), then M.Start() when the generation ends without a new mesh. Also makes M.Again
+--   L.Follow(id, {start, started, created, cvar})    a mesh is ready, a moment after the map is cleaned up, the switch is turned; a generation begins (each end of it announces the mesh that is there); an entity is made
+--   L.Note(area) -> note / L.Find(note) -> area | nil    an area by its number and its place: after another mesh (navmesh.Load, a backup) the number is another area's. What is kept from one look to the next is a note
+--   L.Notes(areas) -> {[id] = note}           of {[id] = area}
 --   L.Aside(off, on, fn, ...) -> fn's answer  runs fn with something taken off, and puts it back also when fn raises: a save sees the whole mesh
 --   L.IsOne(ids, ent) -> bool                 is it a thing of the map that is in the list
 
@@ -38,24 +39,35 @@ function L.Listen(id, on, fn, more)
 end
 
 function L.Follow(id, on)
+	local function again() if NavMeshNG.ReadyInfo() then on.start() end end -- none is ready: the one to come says so
+
 	hook.Add("NavMeshNG_MeshReady", id, function() on.start() end)
 	hook.Add("NavMeshNG_GenerationStarted", id, function() on.started() end)
-	if on.cleanup ~= false then hook.Add("PostCleanupMap", id, function() (on.cleanup or on.start)() end) end
+	hook.Add("PostCleanupMap", id, function() NavMeshNG.Fault.SafeTimer(id .. "_cleanup", 0.1, 1, again) end)
 	if on.created then hook.Add("OnEntityCreated", id, function(e) on.created(e) end) end
-	if on.cvar then cvars.AddChangeCallback(on.cvar, function() if NavMeshNG.ReadyInfo() then on.start() end end, id) end
+	if on.cvar then cvars.AddChangeCallback(on.cvar, again, id) end
 end
 
-function L.Resumes(M)
-	function M.Again()
-		if M.State.Busy() then return M.State.Later(1, M.Again) end
-		if not M.S.places then M.Start() end
-	end
+function L.Note(area)
+	local c = area:GetCenter()
 
-	return function()
-		local had = M.S.places ~= nil
-		M.Pause()
-		if had then M.State.Later(1, function() M.Again() end) end
-	end
+	return {id = area:GetID(), x = c.x, y = c.y, z = c.z}
+end
+
+function L.Find(n)
+	local a = navmesh.GetNavAreaByID(n.id)
+	if not IsValid(a) then return nil end
+
+	local c = a:GetCenter()
+
+	return math.abs(c.x - n.x) + math.abs(c.y - n.y) + math.abs(c.z - n.z) < 1 and a or nil
+end
+
+function L.Notes(areas)
+	local notes = {}
+	for id, a in pairs(areas) do notes[id] = L.Note(a) end
+
+	return notes
 end
 
 function L.Aside(off, on, fn, ...)

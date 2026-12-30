@@ -22,8 +22,7 @@
 --   NB.Step() / NB.Busy() / NB.Cancel() / NB.Mark(area)
 --   NB.FuncNav(reason) -> {avoid, prefer, blocker} | nil   NM-14: puts back the marks of the map's func_nav_* brushes on a mesh that replaced the old one (navmeshng_navgen_func_nav)
 --   NB.KeepMarks() / LookAtMarks() / GiveBack()   the engine wipes every mark under a func_nav_avoid / prefer: watch for a second; a look; put back what is gone
---   NB.Redden(area, who) -> bool / NB.Clear(area, who)   a red of the moment that lasts, and its end
---   NB.SetMarks(area, marks)                  for who sets and takes off a mark of the moment (NavHurt, NavWater), after a GiveBack: what they take off is not put back
+--   NB.Hold(area, mark, who) -> note | nil / NB.Drop(note, mark, who)    a mark of the moment (AVOID, TRANSIENT, NB.NAV_BLOCKER: a red that lasts) and its end, after a GiveBack; nil: somebody else had put it there
 -- Test seams: NB.State.Test(area) -> bool, NB.State.Mark(area), NB.State.Clock() -> s, NB.State.Count() -> areas in the mesh, NB.State.FuncNavEntities() -> the func_nav_* brushes, NB.State.CostAreas() -> the areas of
 -- those that give a cost, NB.State.Now() -> game time.
 
@@ -114,41 +113,48 @@ NB.State.Mark = function(area)
 	end
 end
 
--- a red of the moment, for who takes it off again (NavBreak, NavGate). The attribute stays: without it the game takes the red off within 0.1 s where nothing solid stands (measured). -> did it put one: not on what somebody else
--- marked
-local reds = {} -- [area id] = {area, by = {[who] = true}}
+-- A mark of the moment and who asked for it: it is there until the last of them drops it. One that was there before is a mapper's or another addon's: nobody's here, and never taken off.
+-- A red keeps its attribute: without it the game takes the red off within 0.1 s where nothing solid stands (measured)
+local held = {} -- [area id] = {note, [mark] = {[who] = true}}
 
-function NB.Redden(area, who)
-	local id = area:GetID()
-	local r = reds[id]
-
-	if r and r.area == area and area:IsBlocked() then
-		r.by[who] = true
-
-		return true
-	end
-
-	if bit.band(area:GetAttributes(), GIVEN) ~= 0 then return false end
-
-	area:MarkAsBlocked()
-	NB.SetMarks(area, area:GetAttributes())
-	reds[id] = {area = area, by = {[who] = true}}
-
-	return true
+local function put(area, mark)
+	local marks = bit.bor(area:GetAttributes(), mark)
+	if mark == NB.NAV_BLOCKER then area:MarkAsBlocked() end -- on an area that has the bit it adds it once more, into the next one (measured)
+	NB.SetMarks(area, marks)
 end
 
--- red until the last of them is gone
-function NB.Clear(area, who)
-	local r = reds[area:GetID()]
+function NB.Hold(area, mark, who)
+	local L = NavMeshNG.Live
+	local h = held[area:GetID()]
+	if not h or not L.Find(h.note) then h = {note = L.Note(area)} end
 
-	if r and r.area == area then
-		r.by[who] = nil
-		if next(r.by) then return end
-		reds[area:GetID()] = nil
+	if not h[mark] then
+		if bit.band(area:GetAttributes(), mark) ~= 0 then return nil end
+		h[mark] = {}
 	end
 
-	area:MarkAsUnblocked()
-	NB.SetMarks(area, bit.band(area:GetAttributes(), bit.bnot(NB.NAV_BLOCKER)))
+	held[h.note.id], h[mark][who] = h, true
+	put(area, mark)
+
+	return h.note
+end
+
+function NB.Drop(note, mark, who)
+	local h = held[note.id]
+	local by = h and h[mark]
+	if not by then return end
+
+	by[who] = nil
+	if next(by) then return end
+
+	h[mark] = nil
+	local area = NavMeshNG.Live.Find(note)
+	if not area then return end
+
+	local marks = bit.band(area:GetAttributes(), bit.bnot(mark))
+	-- MarkAsUnblocked takes the red of everybody off, and the game does not put its own back (measured: a locked prop_door_rotating): not where one of theirs is left, nor inside a wall
+	if mark == NB.NAV_BLOCKER and bit.band(marks, GIVEN) == 0 and not NB.State.Test(area) then area:MarkAsUnblocked() end
+	NB.SetMarks(area, marks)
 end
 
 NB.State.Clock = SysTime
@@ -205,8 +211,8 @@ end
 
 -- The engine REPLACES the marks of the areas under every func_nav_avoid / func_nav_prefer that is on by NAV_MESH_FUNC_COST, 0.2 to 0.4 s after any one of them is made, removed or gets an
 -- input (measured: 905 areas under one brush lost the AVOID of a damage zone, CROUCH, STAIRS...), and gives nothing back when the brush goes. So from that moment, for a second, the areas under
--- them are looked at in every frame, and the marks that go are put back in the same frame, whoever set them. NavHurt and NavWater still own theirs: they call GiveBack before they read the
--- marks (they may run between the engine and the look) and write them with SetMarks.
+-- them are looked at in every frame, and the marks that go are put back in the same frame, whoever set them. Who holds a mark of the moment calls GiveBack before the marks are read (it may
+-- run between the engine and the look); NB.Hold and NB.Drop write them with SetMarks.
 local COST = NAV_MESH_FUNC_COST
 local COST_BRUSH = {func_nav_avoid = true, func_nav_prefer = true}
 local COST_ID = "navmeshng_navblocked_cost"
@@ -450,7 +456,12 @@ local function atDoor(door, removed)
 		local changed = {}
 
 		for area, red in pairs(was) do
-			if area:IsValid() and area:IsBlocked() ~= red then changed[#changed + 1] = area end
+			if area:IsValid() then
+				-- the game has taken ours off too (measured)
+				local h = held[area:GetID()]
+				if h and h[NB.NAV_BLOCKER] and not area:IsBlocked() then put(area, NB.NAV_BLOCKER) end
+				if area:IsBlocked() ~= red then changed[#changed + 1] = area end
+			end
 		end
 
 		if changed[1] then NB.State.Changed(changed) end

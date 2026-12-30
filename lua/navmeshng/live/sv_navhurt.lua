@@ -154,18 +154,7 @@ function State.Zones()
 end
 
 function NH.Touches(s, x, y, z, more)
-	local half = HALF + (more or 0)
-
-	if x + half <= s.x0 or x - half >= s.x1 or y + half <= s.y0 or y - half >= s.y1 or z + TALL <= s.z0 or z >= s.z1 then return false end
-
-	local abs, cz = math.abs, z + TALL / 2
-
-	for i = 1, #s do
-		local p = s[i]
-		if p[1] * x + p[2] * y + p[3] * cz - (abs(p[1]) + abs(p[2])) * half - abs(p[3]) * TALL / 2 >= p[4] then return false end
-	end
-
-	return true
+	return NavMeshNG.NavBreak.Touches(s, x, y, z, z + TALL, HALF + (more or 0))
 end
 
 function NH.Solids()
@@ -239,22 +228,17 @@ local function within(hits)
 	return areas, n
 end
 
--- an area by its number and its place: after another mesh the number is another area's
-local function same(m)
-	return IsValid(m.area) and m.area:GetID() == m.id and m.area:GetCenter():DistToSqr(m.at) < 1
-end
-
-local function clear(m)
-	if same(m) then NavMeshNG.NavBlocked.SetMarks(m.area, bit.band(m.area:GetAttributes(), bit.bnot(AVOID))) end
-end
+local function clear(m) NavMeshNG.NavBlocked.Drop(m, AVOID, ID) end
 
 local function set(m)
-	if same(m) then NavMeshNG.NavBlocked.SetMarks(m.area, bit.bor(m.area:GetAttributes(), AVOID)) end
+	local a = NavMeshNG.Live.Find(m)
+	if a then NavMeshNG.NavBlocked.Hold(a, AVOID, ID) end
 end
 
 -- the engine keeps the tick at which the mark ends, in 32 bits: 1e7 s (four months) fits in it and nothing has to renew it, 1e9 does not. To end it, -1: with 0 it still answers true in the same tick
 local function damaging(m, on)
-	if same(m) then m.area:MarkAsDamaging(on and 1e7 or -1) end
+	local a = NavMeshNG.Live.Find(m)
+	if a then a:MarkAsDamaging(on and 1e7 or -1) end
 end
 
 function NH.Pass(list)
@@ -284,15 +268,14 @@ function NH.Pass(list)
 		if not want[id] then
 			clear(m)
 			S.marks[id] = nil
-			if IsValid(m.area) then told[#told + 1] = m.area end
+			told[#told + 1] = NavMeshNG.Live.Find(m)
 		end
 	end
 
 	for id, a in pairs(want) do
-		if not S.marks[id] and not a:HasAttributes(AVOID) then
-			S.marks[id] = {id = id, area = a, at = a:GetCenter()}
-			set(S.marks[id])
-			told[#told + 1] = a
+		if not S.marks[id] then
+			S.marks[id] = NavMeshNG.NavBlocked.Hold(a, AVOID, ID)
+			if S.marks[id] then told[#told + 1] = a end
 		end
 	end
 
@@ -307,7 +290,7 @@ function NH.Pass(list)
 
 	for id, a in pairs(hurting) do
 		if not S.damaging[id] and not a:IsDamaging() then -- marked by another addon: its own affair
-			S.damaging[id] = {id = id, area = a, at = a:GetCenter()}
+			S.damaging[id] = NavMeshNG.Live.Note(a)
 			damaging(S.damaging[id], true)
 		end
 	end
@@ -326,7 +309,6 @@ local function unmarked(fn, ...)
 	return NavMeshNG.Live.Aside(all(clear), all(set), fn, ...)
 end
 
--- ours are back before the water looks again: it leaves an area that has AVOID alone
 function NH.Whole(fn, ...)
 	NavMeshNG.NavBlocked.GiveBack()
 
@@ -402,10 +384,7 @@ end
 
 NavMeshNG.Live.Follow(ID, {
 	start = function() NH.Start() end,
-	started = function()
-		NH.Pause()
-		if NH.S.listening then State.Later(1, NH.Watch) end -- one that ends without a new mesh
-	end,
+	started = function() NH.Pause() end,
 	-- one made later, also on a map that had none
 	created = function(e)
 		if isZone(e) and NavMeshNG.ReadyInfo() then

@@ -29,25 +29,47 @@ return {
 			end
 		},
 		{
-			name = "a map cleanup is a start, unless said otherwise or refused; the hook of the entities is there for who asks only",
+			name = "a map cleanup is a start for every file, a moment later, when the things of the map are there again; not while the mesh is being made: its end says so itself; the hook of the entities is there for who asks only",
 			func = function()
-				local L, log = NavMeshNG.Live, {}
+				local L, log, timers, ready = NavMeshNG.Live, {}, {}, {}
 				local function say(s) return function() log[#log + 1] = s end end
-				L.Follow(ID, {start = say("start"), started = say("started")})
-				hooked("NavMeshNG_MeshReady")()
-				hooked("NavMeshNG_GenerationStarted")()
-				hooked("PostCleanupMap")()
-				expect(table.concat(log, " ")).to.equal("start started start")
-				expect(hooked("OnEntityCreated")).to.beNil()
+				local was, info = NavMeshNG.Fault.SafeTimer, NavMeshNG.ReadyInfo
+				NavMeshNG.Fault.SafeTimer = function(_, delay, times, fn) timers[#timers + 1] = {delay, times, fn} end
+				NavMeshNG.ReadyInfo = function() return ready end
 
-				clean()
-				L.Follow(ID, {start = say("start"), started = say("started"), cleanup = say("cleanup")})
-				hooked("PostCleanupMap")()
-				expect(log[4]).to.equal("cleanup")
+				local ok, err = pcall(function()
+					L.Follow(ID, {start = say("start"), started = say("started")})
+					hooked("NavMeshNG_MeshReady")()
+					hooked("NavMeshNG_GenerationStarted")()
+					hooked("PostCleanupMap")()
+					expect(table.concat(log, " ")).to.equal("start started")
+					expect(#timers).to.equal(1)
+					expect(timers[1][1]).to.equal(0.1)
+					expect(timers[1][2]).to.equal(1)
+					timers[1][3]()
+					expect(table.concat(log, " ")).to.equal("start started start")
+					ready = nil
+					timers[1][3]()
+					expect(#log).to.equal(3)
+					expect(hooked("OnEntityCreated")).to.beNil()
+				end)
 
-				clean()
-				L.Follow(ID, {start = say("start"), started = say("started"), cleanup = false})
-				expect(hooked("PostCleanupMap")).to.beNil()
+				NavMeshNG.Fault.SafeTimer, NavMeshNG.ReadyInfo = was, info
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
+			name = "an area is known by its number AND its place: after another mesh the number is another area's",
+			func = function()
+				local L = NavMeshNG.Live
+				local a = navmesh.CreateNavArea(Vector(-14000, -14000, 9900), Vector(-13900, -13900, 9900))
+				local n = L.Note(a)
+				local first = L.Find(n)
+				for i, p in ipairs({Vector(-14000, -13800, 9900), Vector(-13900, -13800, 9900), Vector(-13900, -13700, 9900), Vector(-14000, -13700, 9900)}) do a:SetCorner(i - 1, p) end
+				local second = L.Find(n)
+				a:Remove()
+				expect(first == a).to.beTrue()
+				expect(second).to.beNil()
 			end
 		},
 		{
@@ -63,28 +85,6 @@ return {
 				expect(ok).to.beFalse()
 				expect(err).to.equal("full disk")
 				expect(off).to.equal(0)
-			end
-		},
-		{
-			name = "a generation that ends without a new mesh: it starts again once the generation is over, and only if there was something to follow",
-			func = function()
-				local L, busy, later, starts = NavMeshNG.Live, true, nil, 0
-				local M = {S = {places = {}}, State = {Busy = function() return busy end, Later = function(_, fn) later = fn end}}
-				function M.Pause() M.S = {} end
-				function M.Start() starts = starts + 1 M.S = {places = {}} end
-				local started = L.Resumes(M)
-				started()
-				later()
-				expect(starts).to.equal(0)
-				busy = false
-				later()
-				expect(starts).to.equal(1)
-				later() -- a new mesh came meanwhile: it has started already
-				expect(starts).to.equal(1)
-
-				M.S, later = {}, nil
-				started()
-				expect(later).to.beNil()
 			end
 		},
 	}

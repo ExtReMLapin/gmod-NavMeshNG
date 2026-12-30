@@ -179,6 +179,32 @@ return ({
 			end
 		},
 		{
+			name = "every end of a generation announces the mesh that is there, so what follows the mesh needs no watch of its own: stopped, an error in it, one that its end starts again on the coarse grid",
+			func = function()
+				local tick
+				NavMeshNG.EveryTick = function(_, fn) tick = fn end
+
+				NP.Start({cell = 13, replace = true})
+				expect((NP.Cancel())).to.beTrue()
+				expect(names()).to.equal("GenerationStarted GenerationFinished MeshReady")
+
+				seen = {}
+				NP.Generate = function() error("boom of the generator") end
+				NP.Start({cell = 13, replace = true})
+				tick()
+				expect(names()).to.equal("GenerationStarted GenerationFinished MeshReady")
+
+				seen = {}
+				local again = false
+				NP.Start({cell = 13, replace = true}, function() again = NP.Start({cell = 26, replace = true}) end)
+				tick()
+				expect(again).to.beTrue()
+				expect(names()).to.equal("GenerationStarted GenerationFinished GenerationStarted") -- the second one has its own end
+				tick()
+				expect(names()).to.equal("GenerationStarted GenerationFinished GenerationStarted GenerationFinished MeshReady")
+			end
+		},
+		{
 			name = "a boot flow that saves and announces inside the end of the generation: the generator adds no second MeshReady",
 			func = function()
 				local tick, working = nil, true

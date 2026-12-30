@@ -10,7 +10,9 @@
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
 --   NW.Reach() -> {box, ...}           all the water can fill, from its lowest to its highest place; a box = {x0, y0, z0, x1, y1, z1} (as NH.Touches takes it); empty with navmeshng_navwater 0
---   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, what one can break and the ladders that are off too (sv_navbreak.lua, sv_navladderoff.lua)
+--   NW.Bare(fn, ...) -> fn's answer    runs fn without our cuts
+--   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh: without the cuts of anybody. ONE ORDER: the doors (sv_navgate.lua), over them what one can break (sv_navbreak.lua), over all the water. Who reads or
+--                                      changes the links lifts the cuts that lie over its own first, and they are made again after: nobody gives back a link that another holds cut
 --   NW.Cut(a, b, list) / NW.Rejoin(list)    takes a link away and notes it; gives those of a list back
 --   NW.Watch() / Start() / Pause()     the look of every second; from the beginning; until the next mesh
 --   NW.Listen(on)                      the hooks that start it: they exist on a map that has such water only
@@ -150,22 +152,7 @@ function NW.Plan(list)
 	return cut
 end
 
--- an area by its number, and by its place: after another mesh the number is another area's
-local function note(a)
-	local c = a:GetCenter()
-
-	return {id = a:GetID(), x = c.x, y = c.y, z = c.z}
-end
-
-local function find(n)
-	local a = navmesh.GetNavAreaByID(n.id)
-
-	if not IsValid(a) then return nil end
-
-	local c = a:GetCenter()
-
-	return math.abs(c.x - n.x) + math.abs(c.y - n.y) + math.abs(c.z - n.z) < 1 and a or nil
-end
+local note, find = NavMeshNG.Live.Note, NavMeshNG.Live.Find
 
 -- gives back the links of such a list (NW.Cut)
 function NW.Rejoin(cuts)
@@ -188,10 +175,7 @@ function NW.Lift()
 		if a and l.ladder:IsValid() then a:ConnectTo(l.ladder) end
 	end
 
-	for _, m in ipairs(S.marks) do
-		local a = find(m)
-		if a then NavMeshNG.NavBlocked.SetMarks(a, bit.band(a:GetAttributes(), bit.bnot(AVOID))) end
-	end
+	for _, m in ipairs(S.marks) do NavMeshNG.NavBlocked.Drop(m, AVOID, ID) end
 
 	S.cuts, S.ladders, S.marks, S.deep = {}, {}, {}, {}
 end
@@ -327,7 +311,7 @@ function NW.Pass()
 
 		if not deep[id] then
 			deep[id], n = a, n + 1
-			same = same and NW.S.deep[id] ~= nil and a:HasAttributes(AVOID) -- the mark of a damage zone that went off was the area's only one
+			same = same and NW.S.deep[id] ~= nil
 		end
 	end
 
@@ -367,12 +351,7 @@ function NW.Pass()
 		end
 	end
 
-	for _, a in pairs(deep) do
-		if not a:HasAttributes(AVOID) then
-			NavMeshNG.NavBlocked.SetMarks(a, bit.bor(a:GetAttributes(), AVOID))
-			table.insert(NW.S.marks, note(a))
-		end
-	end
+	for _, a in pairs(deep) do NW.S.marks[#NW.S.marks + 1] = NavMeshNG.NavBlocked.Hold(a, AVOID, ID) end
 
 	NW.S.deep = deep
 	touch()
@@ -381,12 +360,14 @@ function NW.Pass()
 	return n
 end
 
+function NW.Bare(fn, ...)
+	if next(NW.S.deep) == nil then return fn(...) end
+
+	return NavMeshNG.Live.Aside(NW.Lift, NW.Pass, fn, ...)
+end
+
 function NW.Whole(fn, ...)
-	local gates, breaks, ladders = NavMeshNG.NavGate.Whole, NavMeshNG.NavBreak.Whole, NavMeshNG.NavLadderOff.Whole
-
-	if next(NW.S.deep) == nil then return gates(breaks, ladders, fn, ...) end
-
-	return NavMeshNG.Live.Aside(NW.Lift, NW.Pass, gates, breaks, ladders, fn, ...)
+	return NW.Bare(NavMeshNG.NavBreak.Whole, NavMeshNG.NavGate.Whole, NavMeshNG.NavLadderOff.Whole, fn, ...)
 end
 
 function NW.Watch()
@@ -402,7 +383,7 @@ function NW.Watch()
 		S.key, S.moved = key, true
 		NW.Pass()
 	elseif S.moved then
-		-- it has stopped. Looked at once more: in the frame of a map cleanup the engine still answers with the water of before
+		-- it has stopped: looked at once more
 		S.moved = false
 		NW.Pass()
 	elseif not State.Free() then
@@ -446,10 +427,7 @@ end
 
 NavMeshNG.Live.Follow(ID, {
 	start = function() NW.Start() end,
-	started = function()
-		NW.Pause()
-		if NW.S.listening then follow() end -- one that ends without a new mesh
-	end,
+	started = function() NW.Pause() end,
 	-- one that a script makes
 	created = function(e)
 		if CLASSES[e:GetClass()] and NavMeshNG.ReadyInfo() then NavMeshNG.Fault.SafeTimer(ID .. "_new", 0, 1, NW.Start) end
