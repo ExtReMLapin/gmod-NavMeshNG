@@ -1082,29 +1082,60 @@ function NG.Kinds(G)
 
 	for c = 1, G.count do
 		local k = cr and cr[c]
-		list[c] = G.hurt[c] and "hurt " .. tostring(k or "") or k or nil
+		list[c] = G.hurt[c] and "hurt " .. tostring(G.hurt[c]) .. "/" .. tostring(k or "") or k or nil
 	end
 
 	return list
 end
 
--- the cells whose body touches one of the brushes (NavHurt.Solids) are of a kind of their own, that no pass merges with another. Returns how many
+-- how much higher than the ground under its middle the body stands in a cell, at most: on a slope or a step its uphill side carries it (32 u wide)
+local function lift(G, c)
+	local up = 0
+
+	for _, d in ipairs({{1, 0}, {0, 1}}) do
+		local most = 0
+
+		for side = -1, 1, 2 do
+			local b = G.col[key(G.ix[c] + side * d[1], G.iy[c] + side * d[2])]
+
+			while b do
+				local dz = abs(G.zv[b] - G.zv[c])
+				if dz > most and dz <= max(18, G.cell) then most = dz end -- a step or a slope one walks; more is another floor
+				b = G.nxt[b]
+			end
+		end
+
+		up = up + most
+	end
+
+	return up * 16 / G.cell
+end
+
+-- the cells where the body touches one of the brushes (NavHurt.Solids), anywhere on the square of the cell, are of a kind of their own, that no pass merges with another: G.hurt[cell] = the groups of
+-- the zones it is in. Returns how many
 function NG.MarkHurt(G, solids)
 	local touches, cell, n = NavMeshNG.NavHurt.Touches, G.cell, 0
+	local reach, last = 26 + cell, {}
 	G.noMerge = G.noMerge or {}
 
-	for _, s in ipairs(solids) do
-		for ix = floor((s.x0 - 26) / cell), math.ceil((s.x1 + 26) / cell) do
-			for iy = floor((s.y0 - 26) / cell), math.ceil((s.y1 + 26) / cell) do
+	local sorted = table.Add({}, solids) -- group after group
+	table.sort(sorted, function(a, b) return (a.group or "") < (b.group or "") end)
+
+	for _, s in ipairs(sorted) do
+		local group = s.group or ""
+
+		for ix = floor((s.x0 - reach) / cell), math.ceil((s.x1 + reach) / cell) do
+			for iy = floor((s.y0 - reach) / cell), math.ceil((s.y1 + reach) / cell) do
 				local c = G.col[key(ix, iy)]
 
 				while c do
-					if not (G.hurt and G.hurt[c]) then
+					if last[c] ~= group then
 						local x, y = NG.CellXY(G, c)
 
-						if touches(s, x, y, G.zv[c]) then
+						if touches(s, x, y, G.zv[c], cell / 2) or touches(s, x, y, G.zv[c] + 40, cell / 2) and touches(s, x, y, G.zv[c] + lift(G, c), cell / 2) then
 							G.hurt = G.hurt or {}
-							G.hurt[c], G.noMerge[c], n = true, true, n + 1
+							if not G.hurt[c] then n = n + 1 end
+							G.hurt[c], G.noMerge[c], last[c] = (G.hurt[c] and G.hurt[c] .. "+" or "") .. group, true, group
 						end
 					end
 

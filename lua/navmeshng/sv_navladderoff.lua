@@ -140,6 +140,7 @@ function LO.Refresh()
 	put()
 	touch()
 
+	NW.S.oneWay = nil -- a ladder that is off was not seen there
 	if wet then NW.Pass() end
 	if #areas > 0 then LO.State.Changed(areas) end
 end

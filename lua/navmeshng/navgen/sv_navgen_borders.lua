@@ -51,7 +51,7 @@ local function kindsOf(G)
 		if nm and nm[c] then k = k + 2 end
 
 		kind[c] = cr and cr[c] and cr[c] ~= true and cr[c] or k -- a crouch cell with the body off its centre: with those of the same offset only
-		if G.hurt and G.hurt[c] then kind[c] = "hurt " .. kind[c] end
+		if G.hurt and G.hurt[c] then kind[c] = "hurt " .. G.hurt[c] .. "/" .. kind[c] end
 	end
 
 	return kind

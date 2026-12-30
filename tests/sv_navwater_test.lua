@@ -115,11 +115,13 @@ end
 
 return ({
 	groupName = "NavMeshNG moving water: one-way links into the areas it covers",
+	afterAll = function() if NavMeshNG.ReadyInfo() then NW.Start() end end, -- the water of the map itself
 	beforeEach = function()
 		NW, NP = NavMeshNG.NavWater, NavMeshNG.NavPrep
 		made, column = {}, column + 1
 		stub(NW, "S", {cuts = {}, marks = {}, ladders = {}, deep = {}})
 		told = {}
+		stub(NavMeshNG.NavHurt, "S", NavMeshNG.NavHurt.New()) -- the zones of the map itself
 		stub(NW.State, "Changed", function(areas) table.Add(told, areas) end)
 	end,
 	afterEach = function()
@@ -208,6 +210,7 @@ return ({
 				expect(list[3]:IsConnected(list[4])).to.beTrue()
 				expect(list[2]:HasAttributes(NAV_MESH_AVOID)).to.beTrue()
 				expect(list[1]:HasAttributes(NAV_MESH_AVOID)).to.beFalse()
+				expect(list[2]:IsDamaging()).to.beFalse() -- a danger, not a damage: sv_navhurt.lua
 
 				wet = {}
 				expect(NW.Pass()).to.equal(0)
@@ -270,6 +273,28 @@ return ({
 				NW.Pass()
 				expect(#high:GetLadders()).to.equal(1)
 				expect(#low:GetLadders()).to.equal(1)
+			end
+		},
+		{
+			name = "engine: a ladder that is only gone down (d1_canals_11: its foot does not hold it) leads into no covered area either; given back after",
+			func = function()
+				local low, high = area(0, 0), area(60, 0, 200)
+				local foot = low:GetCorner(0)
+				local lad = navmesh.CreateNavLadder(foot + Vector(55, 25, 200), foot + Vector(55, 25, 0), 24, Vector(-1, 0, 0))
+				undo[#undo + 1] = function() if lad:IsValid() then lad:Remove() end end
+				lad:SetBottomArea(low)
+				lad:SetTopForwardArea(high)
+				high:ConnectTo(lad)
+				if #low:GetLadders() > 0 then low:Disconnect(lad) end
+				world({low, high})
+				wet[low:GetID()] = true
+				NW.Pass()
+				expect(#low:GetLadders()).to.equal(0)
+				expect(#high:GetLadders()).to.equal(0)
+				wet = {}
+				NW.Pass()
+				expect(#high:GetLadders()).to.equal(1)
+				expect(#low:GetLadders()).to.equal(0)
 			end
 		},
 		{
@@ -349,6 +374,67 @@ return ({
 				expect(n).to.equal(4)
 				for _ = 1, 3 do NW.Watch() end
 				expect(n).to.equal(5)
+			end
+		},
+		{
+			name = "the water is looked at every second only from the input that moves it until it stands still; a removal too; one that goes back by itself or is carried is always looked at",
+			func = function()
+				trough()
+				local runs, free = false, false
+				stub(NW.State, "Free", function() return free end)
+				stub(NavMeshNG.Fault, "SafeTimer", function(id, every, times)
+					if id == "navmeshng_navwater" then runs = every == 1 and times == 0 end
+				end)
+				stub(timer, "Remove", function(id) if id == "navmeshng_navwater" then runs = false end end)
+				stub(timer, "Exists", function(id) return id == "navmeshng_navwater" and runs end)
+				local function hooked(name) return (hook.GetTable()[name] or {}).navmeshng_navwater end
+				undo[#undo + 1] = function() NW.Listen(false) end
+
+				NW.Start()
+				expect(runs).to.beTrue()
+				for _ = 1, 3 do NW.Watch() end
+				expect(runs).to.beFalse()
+
+				local water, door = {GetClass = function() return "func_water_analog" end}, {GetClass = function() return "func_door" end}
+				expect(hooked("AcceptInput")(door, "Open")).to.beNil()
+				expect(runs).to.beFalse()
+				expect(hooked("AcceptInput")(water, "Open")).to.beNil()
+				expect(runs).to.beTrue()
+
+				-- told again just before a look that would have been the last: it has not moved yet
+				NW.Watch()
+				hooked("AcceptInput")(water, "Close")
+				NW.Watch()
+				expect(runs).to.beTrue()
+
+				for i = 1, 5 do
+					z = i
+					NW.Watch()
+					expect(runs).to.beTrue()
+				end
+
+				for _ = 1, 3 do NW.Watch() end
+				expect(runs).to.beFalse()
+				hooked("EntityRemoved")(water)
+				expect(runs).to.beTrue()
+
+				free = true
+				NW.Start()
+				for _ = 1, 5 do NW.Watch() end
+				expect(runs).to.beTrue()
+
+				-- a generation that ends without a new mesh: the cuts come back
+				free = false
+				NW.Start()
+				for _ = 1, 3 do NW.Watch() end
+				hook.GetTable().NavMeshNG_GenerationStarted.navmeshng_navwater()
+				expect(runs).to.beTrue()
+
+				there = false
+				NW.Start()
+				expect(runs).to.beFalse()
+				expect(hooked("AcceptInput")).to.beNil()
+				expect(hooked("EntityRemoved")).to.beNil()
 			end
 		},
 		{

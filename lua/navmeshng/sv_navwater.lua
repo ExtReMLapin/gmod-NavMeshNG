@@ -3,14 +3,16 @@
 --   * the links from a dry area into a deep one are cut, and so is the way down a ladder; those that lead out stay;
 --   * inside, only the links that bring nearer to the way out stay (NW.Plan): whatever the path, it ends on dry ground;
 --   * the deep areas get NAV_MESH_AVOID, for the bots that read it.
+-- The areas in a damage zone that kills (NavHurt, S.deadly) are closed here in the same way, with those of the water: one plan, so that the way out of one is not the way into the other.
 -- Not the engine's "blocked" mark: a path never leaves a blocked area well (d1_canals_03: 23 bots of 25 found no way out). Lua cannot move the water of the map itself, only these entities.
--- Looked at when a mesh is ready, after a map cleanup, and once a second while the water moves. IN MEMORY ONLY: a save, by anybody, sees the whole mesh (NW.Whole; navmesh.Save goes through it, sv_navdetour.lua).
+-- Looked at when a mesh is ready, after a map cleanup, and once a second from the input that moves the water (the game tells it) until it stands still. IN MEMORY ONLY: a save, by anybody, sees the whole mesh (NW.Whole; navmesh.Save goes through it, sv_navdetour.lua).
 --   NW.Plan(list) -> {{i, j}, ...}     pure: the links to cut. list[i] = {deep, x, y, z, to = {j, ...}, up = {j, ...} (by a ladder)}
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
 --   NW.Reach() -> {box, ...}           all the water can fill, from its lowest to its highest place; a box = {x0, y0, z0, x1, y1, z1} (as NH.Touches takes it); empty with navmeshng_navwater 0
 --   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, the ladders that are off too (sv_navladderoff.lua)
 --   NW.Watch() / Start() / Pause()     the look of every second; from the beginning; until the next mesh
+--   NW.Listen(on)                      the hooks that start it: they exist on a map that has such water only
 -- Test seams: NW.State.
 
 NavMeshNG = NavMeshNG or {}
@@ -80,6 +82,15 @@ function NW.Reach()
 	end
 
 	return list
+end
+
+-- does some of it move without an input: a func_water is a door and may go back by itself, a carried one goes with what carries it
+function State.Free()
+	for _, e in ipairs(NW.Entities()) do
+		if e:GetClass() == "func_water" or IsValid(e:GetParent()) then return true end
+	end
+
+	return false
 end
 
 local up = {mask = MASK_NPCSOLID_BRUSHONLY}
@@ -206,9 +217,34 @@ end
 
 local ENDS = {"GetBottomArea", "GetTopForwardArea", "GetTopLeftArea", "GetTopRightArea", "GetTopBehindArea"}
 
+-- the ladders that an end does not hold, because one only goes down them, or up -> {[id of that end] = {{the area they are taken from, ladder}, ...}}; read once for a mesh
+local function oneWay()
+	local S = NW.S
+
+	if not S.oneWay then
+		S.oneWay = {}
+
+		for _, a in ipairs(State.Areas()) do
+			for _, l in ipairs(a:GetLadders()) do
+				for _, get in ipairs(ENDS) do
+					local e = l[get](l)
+
+					if IsValid(e) and e ~= a and not table.HasValue(e:GetLadders(), l) then
+						local id = e:GetID()
+						S.oneWay[id] = S.oneWay[id] or {}
+						table.insert(S.oneWay[id], {a, l})
+					end
+				end
+			end
+		end
+	end
+
+	return S.oneWay
+end
+
 -- the deep areas and the dry ones beside them as NW.Plan reads them; areas[i] = the engine's; ladders = {{dry area, ladder}, ...}: the ways down into the water
 local function read(deep)
-	local list, areas, index, ladders = {}, {}, {}, {}
+	local list, areas, index, ladders, taken = {}, {}, {}, {}, oneWay()
 
 	local function node(a)
 		local id = a:GetID()
@@ -253,6 +289,10 @@ local function read(deep)
 				end
 			end
 		end
+
+		for _, w in ipairs(taken[a:GetID()] or {}) do
+			if IsValid(w[1]) and w[2]:IsValid() and not deep[w[1]:GetID()] then ladders[#ladders + 1] = w end
+		end
 	end
 
 	return list, areas, ladders
@@ -288,12 +328,21 @@ end
 function NW.Pass()
 	local deep, n, same = {}, 0, true
 
-	for _, a in ipairs(near(State.Waters())) do
-		if IsValid(a) and State.Deep(a) then
-			local id = a:GetID()
+	local function close(a)
+		local id = a:GetID()
+
+		if not deep[id] then
 			deep[id], n = a, n + 1
-			same = same and NW.S.deep[id] ~= nil
+			same = same and NW.S.deep[id] ~= nil and a:HasAttributes(AVOID) -- the mark of a damage zone that went off was the area's only one
 		end
+	end
+
+	for _, a in ipairs(near(NavMeshNG.Cvar("navmeshng_navwater") ~= 0 and State.Waters() or {})) do
+		if IsValid(a) and State.Deep(a) then close(a) end
+	end
+
+	for _, a in pairs(NavMeshNG.NavHurt.S.deadly) do
+		if IsValid(a) then close(a) end
 	end
 
 	if same and n == table.Count(NW.S.deep) then return n end
@@ -368,31 +417,58 @@ function NW.Watch()
 		-- it has stopped. Looked at once more: in the frame of a map cleanup the engine still answers with the water of before
 		S.moved = false
 		NW.Pass()
+	elseif not State.Free() then
+		timer.Remove(ID)
+	end
+end
+
+local function follow()
+	NW.S.moved = true -- one look more than it takes to see the first unit of the way
+	if not timer.Exists(ID) then NavMeshNG.Fault.SafeTimer(ID, 1, 0, NW.Watch) end
+end
+
+local function told(e)
+	if CLASSES[e:GetClass()] then follow() end
+end
+
+function NW.Listen(on)
+	NW.S.listening = on
+
+	for _, name in ipairs({"AcceptInput", "EntityRemoved"}) do
+		if on then hook.Add(name, ID, told) else hook.Remove(name, ID) end
 	end
 end
 
 function NW.Pause()
 	NW.Lift()
-	NW.S.key, NW.S.nearKey = nil, nil
+	NW.S.key, NW.S.nearKey, NW.S.oneWay = nil, nil, nil
 end
 
 function NW.Start()
 	NW.Pause()
 	timer.Remove(ID)
+	NW.Listen(NavMeshNG.Cvar("navmeshng_navwater") ~= 0 and #State.Waters() > 0)
 
-	if NavMeshNG.Cvar("navmeshng_navwater") == 0 or #State.Waters() == 0 then return end
+	if not NW.S.listening then
+		if next(NavMeshNG.NavHurt.S.deadly) ~= nil then NW.Pass() end
+
+		return
+	end
 
 	NW.Watch()
-	NavMeshNG.Fault.SafeTimer(ID, 1, 0, NW.Watch)
+	follow()
 end
 
 hook.Add("NavMeshNG_MeshReady", ID, function() NW.Start() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function() NW.Pause() end)
+hook.Add("NavMeshNG_GenerationStarted", ID, function()
+	NW.Pause()
+	if NW.S.listening then follow() end -- one that ends without a new mesh
+end)
 hook.Add("PostCleanupMap", ID, function() NW.Start() end)
 
 -- one that a script makes
 hook.Add("OnEntityCreated", ID, function(e)
-	if CLASSES[e:GetClass()] and not timer.Exists(ID) and NavMeshNG.ReadyInfo() then timer.Simple(0, function() NW.Start() end) end
+	if CLASSES[e:GetClass()] and NavMeshNG.ReadyInfo() then NavMeshNG.Fault.SafeTimer(ID .. "_new", 0, 1, NW.Start) end
 end)
 
 cvars.AddChangeCallback("navmeshng_navwater", function() if NavMeshNG.ReadyInfo() then NW.Start() end end, ID)
