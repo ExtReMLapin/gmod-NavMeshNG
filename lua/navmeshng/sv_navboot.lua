@@ -22,7 +22,8 @@
 -- the generation of the product (fine grid, the cache of the mesh when its signature fits, the 26 u grid when the cap refuses the fine one), with progress for every player. Then the passes that still run are
 -- waited for, the mesh is saved (navmeshng_navboot_save), and the end message is sent.
 -- THE FILE IS WRITTEN TWICE: just before the areas are made, a tiny .nav goes to maps/ and is loaded, so that the engine sizes its lookup grid for the new mesh (NG.FitGrid, Facepunch issue 7196); the file that was
--- there is copied and verified before that (NB.KeepOriginal), and the final save records its mesh beside that copy. With navmeshng_navboot_save 0 nothing is written, the grid is the one of the old mesh.
+-- there is copied and verified before that (NB.KeepOriginal), and the final save records its mesh beside that copy. With navmeshng_navboot_save 0 nothing is written, the grid is the one of the old mesh;
+-- with navmeshng_navboot 0 (a generation by hand) the mesh alone is written, at the end: nothing would replace the tiny file at the next start.
 --
 -- No permanent hook: the run is armed by a timer that removes itself at its first call, the wait for the save is a one-shot timer re-armed every second, the generation is the existing time-sliced runner.
 -- Research read: (all of it), lua/navmeshng/sv_navsnap.lua, sv_navsave.lua, sv_navprep.lua (NP.Start, NP.StartFallback, NP.CacheAllowed), navmeshng/core.lua (MapReady, SafeTimer, SliceSeconds).
@@ -302,6 +303,7 @@ function NB.Run(W)
 
 	-- with the flow off the mesh the engine loaded still gets its marks back, and is announced
 	if plan.act == "off" and liveAreas(W) > 0 then
+		NB.last = nil -- the engine has just read the file: what an addon did before (sv_navdetour.lua) is gone
 		if W.stairs then W.stairs() end
 		NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator", liveAreas(W))
 	end
@@ -389,7 +391,7 @@ function NB.RealWorld()
 	-- the areas are listed now: a mesh that replaces this one while the file is read is not touched
 	-- done(ok): the marks of the file are on the areas
 	function W.stairs(done)
-		local data, areas = file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas()
+		local data, areas = NavMeshNG.NavSave.LoadedNav(), navmesh.GetAllNavAreas()
 
 		overFrames("navmeshng_navboot_stairs", function(yield) return NB.PutStairs(data, areas, yield) end, function(_, why)
 			if why then MsgN("[NavMeshNG] the marks of the mesh could not be put back: " .. why) end
@@ -413,15 +415,23 @@ function NB.RealWorld()
 			local o = {cell = cell, cap = NavMeshNG.Cvar("navmeshng_fallback_generate_cap"), updateBlocked = true, replace = true, everyone = NB.ProgressForAll(), newVersion = newVersion, fromGen = fromGen}
 			local use = NP.CacheAllowed({generate = true, replace = true, seed = "spawns"}, o)
 			o.cacheRead, o.cacheWrite = use and not fresh, use
-			o.fitGrid = save and NB.KeepOriginal or nil -- the generation may write maps/<map>.nav on its way: the mesh is saved there at the end
+			-- the generation may write maps/<map>.nav on its way: the mesh is saved there at the end. Only with the automatic generation: a server stopped in between makes the mesh at its next start, else the tiny file would stay
+			o.fitGrid = save and function() return NB.Release() and NB.KeepOriginal() end or nil
 
 			return o
 		end
 
 		local function start() NP.StartFineThenCoarse(NP.FallbackCell(), opts, done) end
 
+		if fresh then return start() end
+
 		-- at the start of a map the new mesh takes a person's marks from the one just loaded: it has to have them
-		if fresh then start() else W.stairs(start) end
+		NP.starting = true
+
+		W.stairs(function()
+			NP.starting = nil
+			if NP.GivenUp() then done(nil, "cancelled") else start() end
+		end)
 	end
 
 	function W.save() return NB.SaveMesh() end

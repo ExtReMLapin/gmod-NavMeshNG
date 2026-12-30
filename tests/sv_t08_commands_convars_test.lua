@@ -268,6 +268,7 @@ return ({
 			name = "BUG: navmeshng_fallback_generate_cell at 0, negative, empty or a word: a refusal of that grid ends with the 26 u one, and the end of the map-start flow is announced once (else the repair, the check and the sliver pass wait for ever)",
 			func = function()
 				local W = NB.RealWorld()
+				W.stairs = function(done) done(true) end -- not here: the marks of a whole real mesh take more than one slice on a loaded machine
 
 				sweep({"navmeshng_fallback_generate_cell"}, function(_, v)
 					local cells, ended = {}, 0

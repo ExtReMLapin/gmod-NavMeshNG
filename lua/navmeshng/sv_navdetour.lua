@@ -28,12 +28,8 @@ local function on()
 	return NavMeshNG.Cvar("navmeshng_detour") ~= 0
 end
 
--- our own generation, boot flow or install is at work (it loads and resets the engine's mesh itself)
-local function working()
-	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	return NP and NP.Busy and NP.Busy() or NB and NB.Working and NB.Working() or false
-end
+-- our own generation, boot flow or install is at work: it loads and resets the engine's mesh itself
+local working = NavMeshNG.MeshBusy
 
 -- the mesh in memory was loaded or dropped by someone else
 local function renewed(reason)
@@ -43,7 +39,8 @@ local function renewed(reason)
 
 	NavMeshNG.Bridge.Fallback().builtFor = nil
 
-	if NB then NB.last = nil end
+	-- after a load the file says who made it (NP.MeshOrigin). After a reset the areas to come are another addon's, whatever the file holds
+	if NB then NB.last = reason == "reset" and {map = game.GetMap()} or nil end
 
 	NavMeshNG.ForgetReady()
 	NavMeshNG.Bridge.Changed(reason)
@@ -82,7 +79,7 @@ function D.Load(...)
 		renewed("load")
 
 		if navmesh.GetNavAreaCount() > 0 then
-			NavMeshNG.NavBoot.PutStairs(file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas())
+			NavMeshNG.NavBoot.PutStairs(NavMeshNG.NavSave.LoadedNav(), navmesh.GetAllNavAreas())
 			NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator")
 		end
 	end

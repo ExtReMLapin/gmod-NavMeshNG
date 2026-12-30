@@ -30,7 +30,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 
 All of them run on the server; `NavMeshNG_ZonesReady` also runs on the client.
 
-An addon that loads late asks instead: `NavMeshNG.ReadyInfo()` (what the last `NavMeshNG_MeshReady` carried, nil while the mesh is being renewed) and `NavMeshNG.Rooms.Ready()`. After a map load, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
+An addon that loads late asks instead: `NavMeshNG.ReadyInfo()` (what the last `NavMeshNG_MeshReady` carried, nil while the mesh is being renewed) and `NavMeshNG.Rooms.Ready()`. When `source` is `loaded`, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
 
 ```lua
 hook.Add("NavMeshNG_RoomsReady", "my_addon", function(info)

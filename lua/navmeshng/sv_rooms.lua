@@ -635,10 +635,8 @@ hook.Add("NavMeshNG_GenerationStarted", ID, function() S.Drop() end)
 
 -- Rebuild(done) -> started, why not: computes the rooms again. done(ok, why) is called once at the end when it has started
 function NavMeshNG.Rooms.Rebuild(done)
-	local NP = NavMeshNG.NavPrep
-
 	if NavMeshNG.Cvar("navmeshng_rooms") == 0 then return false, "navmeshng_rooms is 0" end
-	if S.Areas() == 0 or NP and NP.Busy() then return false, "no finished navmesh yet" end
+	if S.Areas() == 0 or NavMeshNG.MeshBusy() then return false, "no finished navmesh yet" end
 
 	return S.Start({force = true, done = done}) == true
 end

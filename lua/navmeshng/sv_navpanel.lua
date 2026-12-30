@@ -8,9 +8,9 @@ local PN = NavMeshNG.NavPanel
 local ID = "navmeshng_navpanel"
 
 function PN.State()
-	local NB, NP = NavMeshNG.NavBoot, NavMeshNG.NavPrep
+	local NP = NavMeshNG.NavPrep
 
-	if NB.Working() or NP.CurrentJob() then return "busy", 0 end
+	if NavMeshNG.MeshBusy() then return "busy", 0 end
 
 	local areas = navmesh.GetNavAreaCount()
 

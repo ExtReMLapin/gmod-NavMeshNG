@@ -151,6 +151,15 @@ local function origin(W, path)
 	return nil
 end
 
+-- the bytes of the .nav the engine loaded for this map, its own or an addon's; nil: there is none. (Is it ours? only a file of the game folder can be: NavSnap.Verify)
+function NS.LoadedNav(W)
+	W = W or NS.RealWorld()
+	local path = NS.NavPath(W.map())
+	local _, id = origin(W, path)
+
+	return id and W.read(path, id) or nil
+end
+
 -- the file that is there and the names of the copy made of it
 local function target(W, map)
 	local path = NS.NavPath(map)

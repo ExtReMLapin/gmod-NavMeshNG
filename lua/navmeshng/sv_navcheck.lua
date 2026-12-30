@@ -7,7 +7,7 @@
 -- WHAT IS WRONG. Per area, from its centre: OUTSIDE the world (util.IsInWorld false), BURIED (the points 4 u and 18 u above it are both solid: a wall or rock, see sv_navbad.lua),
 -- or FAR from the floor (the nearest floor under it, looked for from 20 u above to 64 u below, is more than 48 u from the area's own height, or there is none).
 -- A stock mesh is far under 15 % (gm_construct 0 %, gm_fugu_lawson see README); a mesh of another map version is far above.
---   navmeshng_nav_check 0   1: when the map has loaded (5 s after InitPostEntity) the check runs in a timer (sliced, 2 ms a tick) and, when MORE than 15 % of the areas are wrong (and the
+--   navmeshng_nav_check 0   1: 5 s after a mesh was loaded (NavMeshNG.OnMeshLoaded: the start of the map, navmesh.Load...) the check runs in a timer (sliced, 2 ms a tick) and, when MORE than 15 % of the areas are wrong (and the
 --                      mesh has at least 20 areas), prints ONE line to the console. It changes nothing else. 0: nothing runs.
 --   console command navmeshng_nav_check_now   (superadmin or console) runs the check at once and prints the verdict line, fine mesh or not.
 --
@@ -30,7 +30,7 @@ NC.PERCENT = 15
 NC.MIN_AREAS = 20
 NC.SLICE_MS = 2
 NC.TICK = 0.05
-NC.DELAY = 5
+NC.DELAY = 5 -- s after the mesh was loaded
 
 NC.State = {}
 
@@ -208,7 +208,7 @@ function NC.Start()
 		return false
 	end
 
-	if NavMeshNG.NavBoot and NavMeshNG.NavBoot.Working() then return false end -- the mesh is about to be replaced
+	if NavMeshNG.MeshBusy() then return false end -- the mesh is about to be replaced
 
 	result = nil
 	run = begin(NC.State.Areas())
@@ -217,10 +217,11 @@ function NC.Start()
 	return true
 end
 
-NavMeshNG.MapReady.Add("NavMeshNG navcheck", function()
-	timer.Simple(NC.DELAY, function()
-		NC.Start()
-	end)
+-- the areas are gone: the check of them ends and its answer is forgotten. The same mesh ready again (a generation given up) keeps its answer
+NavMeshNG.Bridge.OnChanged("navcheck", NC.Reset)
+
+NavMeshNG.OnMeshLoaded(TIMER .. " start", NC.DELAY, function()
+	if not result then NC.Start() end
 end)
 
 cvars.AddChangeCallback("navmeshng_nav_check", function(_, _, new)

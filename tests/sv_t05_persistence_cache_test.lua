@@ -286,17 +286,24 @@ return ({
 			end
 		},
 		{
-			name = "every convar of the generator is in the signature of the cache, or is known here not to change what the file holds (a new option that is forgotten gives an old mesh)",
+			name = "every navmeshng_nav* convar is in the signature of the cache, or is known here not to change what the file holds (a new option that is forgotten gives an old mesh)",
 			func = function()
 				local outside = {
-					navmeshng_navgen_carry = "read again at each generation",					navmeshng_navgen_blocked_slice = "the blocked marks, not in the file", navmeshng_navgen_func_nav = "marks put back after each read", navmeshng_navgen_hiding_spots = "computed after each read"
+					navmeshng_navgen_carry = "read again at each generation",					navmeshng_navgen_blocked_slice = "the blocked marks, not in the file", navmeshng_navgen_func_nav = "marks put back after each read", navmeshng_navgen_hiding_spots = "computed after each read",
+					navmeshng_nav_cache = "is there a cache", navmeshng_nav_cache_generate = "is there a cache",
+					navmeshng_nav_check = "a console line about a loaded mesh", navmeshng_navrepair = "loaded meshes of others only", navmeshng_navrepair_keep_cuts = "loaded meshes of others only", navmeshng_navrepair_stairgap = "loaded meshes of others only",
+					navmeshng_nav_cleanup_days = "the old files", navmeshng_nav_keep_backups = "the old files", navmeshng_nav_save_allowed = "the command that saves",
+					navmeshng_navprep_ms_per_frame = "how fast, not what", navmeshng_navprep_idle_ms_per_frame = "how fast, not what", navmeshng_navprep_keep_awake = "how fast, not what",
+					navmeshng_navboot = "when a mesh is made", navmeshng_navboot_save = "is it written to maps/", navmeshng_navboot_progress = "who is told", navmeshng_navboot_server_only = "who may ask",
+					navmeshng_navshow = "a drawing", navmeshng_navshow_radius = "a drawing", navmeshng_navshow_max_draw = "a drawing", navmeshng_navshow_lift = "a drawing", navmeshng_navshow_fast = "a drawing", navmeshng_navwave = "a drawing"
 				}
+				stub(NavMeshNG, "ReadyInfo", function() return nil end) -- the switches of what changes while one plays: the live mesh is left alone
 				local base, seen, missing = NP.CacheSig({map = MAP, bsp = 1, cell = 13}), 0, {}
 
 				for _, row in ipairs(NavMeshNG.CONVARS) do
 					local name = row[1]
 
-					if string.StartWith(name, "navmeshng_navgen_") and not outside[name] then
+					if string.StartWith(name, "navmeshng_nav") and not outside[name] then
 						seen = seen + 1
 						local c = GetConVar(name)
 						local was = c:GetString()
@@ -309,7 +316,7 @@ return ({
 				end
 
 				expect(table.concat(missing, " ")).to.equal("")
-				expect(seen >= 20).to.beTrue()
+				expect(seen >= 30).to.beTrue()
 			end
 		}
 	}

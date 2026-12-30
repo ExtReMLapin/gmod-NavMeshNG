@@ -164,6 +164,35 @@ return ({
 			end
 		},
 		{
+			name = "BUG: Reset, then the areas of another addon: that mesh is not ours, though the file of maps/ is; navmesh.Load brings the file back, and with it who made it; so does the map's start with the boot flow off",
+			func = function()
+				calls("Reset") calls("Load")
+				local real = {verify = NavMeshNG.NavSnap.Verify, count = navmesh.GetNavAreaCount, last = NB.last, ran = NB.ranFor, emit = NavMeshNG.EmitReady, replaced = NP.Replaced()}
+				NP.Busy, NB.Working = function() return false end, function() return false end
+				NavMeshNG.NavSnap.Verify = function() return {ours = true, gen = 7, parts = {}} end
+				navmesh.GetNavAreaCount = function() return 5 end
+				NavMeshNG.EmitReady = function() end
+				setCvar(1)
+
+				local ok, err = pcall(function()
+					NB.last = {map = game.GetMap(), ours = true, gen = 7}
+					navmesh.Reset()
+					expect((NP.MeshOrigin())).to.equal("engine")
+					expect(NP.MeshParts()).to.beNil()
+					navmesh.Load()
+					expect((NP.MeshOrigin())).to.equal("generator")
+
+					navmesh.Reset() -- before the engine has read its file
+					NB.Run({map = function() return game.GetMap() end, cvar = function() return 0 end, liveAreas = function() return 5 end})
+					expect((NP.MeshOrigin())).to.equal("generator")
+				end)
+
+				NavMeshNG.NavSnap.Verify, navmesh.GetNavAreaCount, NB.last, NB.ranFor, NavMeshNG.EmitReady = real.verify, real.count, real.last, real.ran, real.emit
+				if real.replaced then NP.MarkReplaced(real.replaced.source, real.replaced.areas) end
+				if not ok then error(err, 0) end
+			end
+		},
+		{
 			name = "Rebuild: a fresh generation (no cache), saved as the boot flow does; refused while busy",
 			func = function()
 				local log = {}

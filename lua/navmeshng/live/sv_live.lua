@@ -14,15 +14,9 @@ NavMeshNG.Live = L
 
 local TOLD = {AcceptInput = 1, EntityRemoved = 1}
 
-function L.Busy()
-	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	return NP and NP.Busy() or NB and NB.Working() or false
-end
-
 function L.State(id)
 	return {
-		Busy = L.Busy,
+		Busy = NavMeshNG.MeshBusy,
 		Later = function(delay, fn) NavMeshNG.Fault.SafeTimer(id .. "_later", delay, 1, fn) end,
 		Changed = function(areas)
 			if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
