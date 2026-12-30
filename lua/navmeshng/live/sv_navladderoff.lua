@@ -16,14 +16,10 @@ local ENDS = {"BottomArea", "TopForwardArea", "TopLeftArea", "TopRightArea", "To
 local BESIDE = 16 -- u: the line a climber follows is in front of its nav ladder, this far beside its middle at most
 local REACH = Vector(256, 256, 256) -- the areas at the ends of a ladder are this near its line
 
-LO.S = LO.S or {} -- {ladder, top (its place: after another mesh the number is another ladder's), ends = {[end] = {id, at}}}
+LO.S = LO.S or {} -- {ladder, top (its place: after another mesh the number is another ladder's), ends = {[end] = note of the area}}
 LO.State = NavMeshNG.Live.State(ID)
 
-local function areaOf(e)
-	local a = navmesh.GetNavAreaByID(e.id)
-
-	return IsValid(a) and a:GetCenter():DistToSqr(e.at) < 1 and a or nil
-end
+local areaOf = NavMeshNG.Live.Find
 
 function LO.Lift()
 	for _, m in ipairs(LO.S) do
@@ -91,7 +87,7 @@ local function take(lad)
 
 	for _, slot in ipairs(ENDS) do
 		local a = lad["Get" .. slot](lad)
-		if IsValid(a) then m.ends[slot] = {id = a:GetID(), at = a:GetCenter()} end
+		if IsValid(a) then m.ends[slot] = NavMeshNG.Live.Note(a) end
 	end
 
 	for _, e in pairs(m.ends) do lad:Disconnect(areaOf(e)) end
@@ -125,7 +121,6 @@ end
 
 function LO.Refresh()
 	local NW, areas = NavMeshNG.NavWater, {}
-	local wet = next(NW.S.deep) ~= nil
 
 	local function touch()
 		for _, m in ipairs(LO.S) do
@@ -134,15 +129,14 @@ function LO.Refresh()
 	end
 
 	-- the water plans its ways out over the ladders that can be used
-	if wet then NW.Lift() end
+	NW.Bare(function()
+		touch()
+		LO.Lift()
+		put()
+		touch()
+		NW.S.oneWay = nil -- a ladder that is off was not seen there
+	end)
 
-	touch()
-	LO.Lift()
-	put()
-	touch()
-
-	NW.S.oneWay = nil -- a ladder that is off was not seen there
-	if wet then NW.Pass() end
 	if #areas > 0 then LO.State.Changed(areas) end
 end
 

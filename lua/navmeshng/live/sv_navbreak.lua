@@ -36,6 +36,7 @@ local HAIR = 0.5 -- u: a thin wall between two cells a body apart is met by one 
 local BUCKET = 64 -- u: how the brushes are found
 local AROUND, FALL = 45, 200 -- u: how far round a thing, and under its middle, a floor is looked for
 local floor, ceil, abs, max, min = math.floor, math.ceil, math.abs, math.max, math.min
+local Find = NavMeshNG.Live.Find
 
 function NK.New() return {cuts = {}, marks = {}, closed = {}, places = nil, listening = false} end
 
@@ -356,24 +357,21 @@ function NK.Place(t)
 	return inside, on
 end
 
-local function clear(m)
-	if not IsValid(m.area) then return end
-
-	local NB = NavMeshNG.NavBlocked
-	if m.red then NB.Clear(m.area, ID) end
-	if m.transient then NB.SetMarks(m.area, bit.band(m.area:GetAttributes(), bit.bnot(TRANSIENT))) end
-end
-
 local function open(areas)
-	local S = NK.S
+	local S, NB = NK.S, NavMeshNG.NavBlocked
 
-	for _, m in pairs(S.marks) do clear(m) end
+	for _, m in pairs(S.marks) do
+		if m.red then NB.Drop(m.red, NB.NAV_BLOCKER, ID) end
+		if m.transient then NB.Drop(m.transient, TRANSIENT, ID) end
+	end
 
 	NavMeshNG.NavWater.Rejoin(S.cuts)
 	S.cuts, S.marks = {}, {}
 
-	for _, a in pairs(areas and S.closed or {}) do
-		if IsValid(a) then
+	for _, n in pairs(areas and S.closed or {}) do
+		local a = Find(n)
+
+		if a then
 			areas[#areas + 1] = a
 			table.Add(areas, a:GetAdjacentAreas())
 			table.Add(areas, a:GetIncomingConnections()) -- those with no way back
@@ -382,8 +380,8 @@ local function open(areas)
 end
 
 local function close(closed, inside, areas)
-	local S, NW = NK.S, NavMeshNG.NavWater
-	S.closed = closed
+	local S, NW, NB = NK.S, NavMeshNG.NavWater, NavMeshNG.NavBlocked
+	S.closed = NavMeshNG.Live.Notes(closed)
 
 	for id, a in pairs(closed) do
 		local from = a:GetIncomingConnections()
@@ -399,9 +397,7 @@ local function close(closed, inside, areas)
 			if areas then areas[#areas + 1] = b end
 		end
 
-		local m = {area = a, inside = inside[id], red = NavMeshNG.NavBlocked.Redden(a, ID), transient = inside[id] and not a:HasAttributes(TRANSIENT)}
-		if m.transient then NavMeshNG.NavBlocked.SetMarks(a, bit.bor(a:GetAttributes(), TRANSIENT)) end
-		S.marks[id] = m
+		S.marks[id] = {inside = inside[id], red = NB.Hold(a, NB.NAV_BLOCKER, ID), transient = inside[id] and NB.Hold(a, TRANSIENT, ID)}
 
 		if areas then areas[#areas + 1] = a end
 	end
@@ -421,8 +417,10 @@ function NK.Look()
 		fell = fell or p.thing.floor and p.stands ~= nil and p.stands ~= stands
 		p.stands = stands
 
-		for id, a in pairs(stands and p.inside or p.on) do
-			if IsValid(a) then
+		for id, note in pairs(stands and p.inside or p.on) do
+			local a = Find(note)
+
+			if a then
 				if not closed[id] then n = n + 1 end
 				closed[id], inside[id] = a, inside[id] or stands
 				same = same and S.closed[id] ~= nil and (not stands or a:HasAttributes(TRANSIENT))
@@ -457,11 +455,12 @@ function NK.Whole(fn, ...)
 	local function off()
 		NavMeshNG.NavBlocked.GiveBack()
 		open()
+		S.closed = {}
 	end
 
 	local function on()
 		local live = {}
-		for id, a in pairs(closed) do if IsValid(a) then live[id] = a end end
+		for id, n in pairs(closed) do live[id] = Find(n) end
 		close(live, inside)
 	end
 
@@ -505,7 +504,7 @@ function NK.Start()
 
 		for i, t in ipairs(things) do
 			local inside, on = NK.Place(t)
-			NK.S.places[i], NK.S.ids[t.id] = {thing = t, inside = inside, on = on}, true
+			NK.S.places[i], NK.S.ids[t.id] = {thing = t, inside = NavMeshNG.Live.Notes(inside), on = NavMeshNG.Live.Notes(on)}, true
 		end
 
 		NK.Look()
@@ -515,7 +514,6 @@ function NK.Start()
 	if had and next(NK.S.closed) == nil and not State.Busy() then NavMeshNG.NavWater.Pass() end -- its cuts went with ours
 end
 
--- a map cleanup removes them first: heard as any other removal
-NavMeshNG.Live.Follow(ID, {start = function() NK.Start() end, started = NavMeshNG.Live.Resumes(NK), cleanup = false, cvar = "navmeshng_navbreak"})
+NavMeshNG.Live.Follow(ID, {start = function() NK.Start() end, started = function() NK.Pause() end, cvar = "navmeshng_navbreak"})
 
 return NK

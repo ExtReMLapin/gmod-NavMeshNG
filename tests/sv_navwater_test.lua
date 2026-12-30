@@ -11,6 +11,15 @@ local function stub(tbl, key, fn)
 	tbl[key] = fn
 end
 
+-- the map is cleaned up -> the look that comes a moment later
+local function cleaned()
+	local look
+	stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) look = fn end)
+	hook.GetTable().PostCleanupMap.navmeshng_navwater()
+
+	return look
+end
+
 -- the plan of a made-up graph: deep = {name = true}, links = {"ab", "ba", ...} (from, to); the cuts as sorted "ab" strings
 local function cuts(deep, links, ladders)
 	local names, index, list = {}, {}, {}
@@ -423,12 +432,12 @@ return ({
 				for _ = 1, 5 do NW.Watch() end
 				expect(runs).to.beTrue()
 
-				-- a generation that ends without a new mesh: the cuts come back
+				-- a generation that begins: nothing waits for its end, which announces the mesh
 				free = false
 				NW.Start()
 				for _ = 1, 3 do NW.Watch() end
 				hook.GetTable().NavMeshNG_GenerationStarted.navmeshng_navwater()
-				expect(runs).to.beTrue()
+				expect(runs).to.beFalse()
 
 				there = false
 				NW.Start()
@@ -438,15 +447,15 @@ return ({
 			end
 		},
 		{
-			name = "a map cleanup: the engine still answers with the water of before at that moment; the look after puts it right",
+			name = "a map cleanup: the water is where it began; one look a moment later puts the mesh right",
 			func = function()
 				local list = trough()
 				local before = links(list)
 				NW.Watch()
-				hook.GetTable()["PostCleanupMap"]["navmeshng_navwater"]()
+				local look = cleaned()
 				expect(links(list)).notTo.equal(before)
 				wet = {}
-				NW.Watch()
+				look()
 				expect(links(list)).to.equal(before)
 			end
 		},
@@ -523,7 +532,7 @@ return ({
 				local n = 0
 				stub(NW, "Start", function() n = n + 1 end)
 				hook.GetTable()["NavMeshNG_MeshReady"]["navmeshng_navwater"]({source = "loaded"})
-				hook.GetTable()["PostCleanupMap"]["navmeshng_navwater"]()
+				cleaned()()
 				expect(n).to.equal(2)
 			end
 		},

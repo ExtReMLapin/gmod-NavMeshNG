@@ -463,8 +463,8 @@ return ({
 		{
 			name = "the game is listened to only on a map that has a zone, and no timer ever looks; at each mesh that is ready and after a cleanup it starts again; a generation takes the marks off first; 0 = nothing",
 			func = function()
-				local looks, a = {}, area(0, 0, 100, 100)
-				stub(NavMeshNG.Fault, "SafeTimer", function(id, every, times) looks[#looks + 1] = id .. " " .. every .. " " .. times end)
+				local looks, a, after = {}, area(0, 0, 100, 100), nil
+				stub(NavMeshNG.Fault, "SafeTimer", function(id, every, times, fn) looks[#looks + 1], after = id .. " " .. every .. " " .. times, fn end)
 				NH.Start()
 				expect(#looks).to.equal(0)
 				expect(hooked("AcceptInput")).to.beNil()
@@ -477,8 +477,14 @@ return ({
 				expect(avoid(a)).to.beTrue()
 				hook.GetTable().NavMeshNG_GenerationStarted.navmeshng_navhurt()
 				expect(avoid(a)).to.beFalse()
+				expect(#looks).to.equal(0)
+				expect(later).to.beNil() -- nothing waits: the end of the generation announces the mesh
 				hook.GetTable().PostCleanupMap.navmeshng_navhurt()
+				expect(avoid(a)).to.beFalse()
+				expect(looks[1]).to.equal("navmeshng_navhurt_cleanup 0.1 1")
+				after()
 				expect(avoid(a)).to.beTrue()
+				looks = {}
 
 				local c = GetConVar("navmeshng_navhurt")
 				expect(c:GetDefault()).to.equal("1")
@@ -733,7 +739,10 @@ return ({
 				NW.Watch()
 				expect(links(list)).to.equal("21 34")
 				zones = {}
+				local after
+				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) after = fn end)
 				hook.GetTable().PostCleanupMap.navmeshng_navhurt()
+				after()
 				expect(links(list)).to.equal("12 21 32 34") -- the water is still there
 				zones = {z}
 				NH.Start()
@@ -742,6 +751,41 @@ return ({
 				hook.GetTable().NavMeshNG_GenerationStarted.navmeshng_navwater()
 				expect(links(list)).to.equal(before)
 				for _, a in ipairs(list) do expect(a:GetAttributes()).to.equal(0) end
+			end
+		},
+		{
+			name = "BUG: a zone that hurts and the moving water over one area: 'avoid' is there until both are gone, whichever came first and whichever goes first; that of the mapper always",
+			func = function()
+				local NW = NavMeshNG.NavWater
+				local list, wet = row(), false
+				stub(NW.State, "Areas", function() return list end)
+				stub(NW.State, "Waters", function() return {{x0 = -20000, y0 = -20000, x1 = 20000, y1 = 20000, key = "w" .. tostring(wet)}} end)
+				stub(NW.State, "Deep", function(a) return wet and a == list[2] end)
+				stub(NW.State, "Busy", function() return false end)
+				local z = zone(110, -20, 190, 120)
+
+				local function put(what, on)
+					if what == "water" then wet = on NW.Watch() else z.on = on NH.Pass() end
+				end
+
+				for _, own in ipairs({0, NAV_MESH_AVOID}) do
+					put("water", false)
+					put("zone", false)
+					list[2]:SetAttributes(own)
+
+					for _, o in ipairs({{"water", "zone"}, {"zone", "water"}}) do
+						for _, first in ipairs({1, 2}) do
+							local case = o[1] .. ", then " .. o[2] .. "; off first: " .. o[first] .. " "
+							put(o[1], true)
+							put(o[2], true)
+							expect(case .. tostring(avoid(list[2]))).to.equal(case .. "true")
+							put(o[first], false)
+							expect(case .. tostring(avoid(list[2]))).to.equal(case .. "true")
+							put(o[3 - first], false)
+							expect(case .. list[2]:GetAttributes()).to.equal(case .. own)
+						end
+					end
+				end
 			end
 		},
 		{
@@ -874,7 +918,7 @@ return ({
 			end
 		},
 		{
-			name = "a look while a generation works waits a second and comes back; the marks return when it ends without a new mesh",
+			name = "a look while a generation works (an input to a zone) waits a second and comes back; the marks return when its end announces the mesh",
 			func = function()
 				local a, busy = area(0, 0, 100, 100), false
 				stub(NH.State, "Busy", function() return busy end)
@@ -882,6 +926,9 @@ return ({
 				NH.Start()
 				busy = true
 				hooked("NavMeshNG_GenerationStarted")()
+				expect(avoid(a)).to.beFalse()
+				expect(later).to.beNil()
+				NH.Watch()
 				expect(avoid(a)).to.beFalse()
 				expect(later.delay).to.equal(1)
 				run()
@@ -891,6 +938,11 @@ return ({
 				run()
 				expect(avoid(a)).to.beTrue()
 				expect(later).to.beNil()
+
+				hooked("NavMeshNG_GenerationStarted")()
+				expect(avoid(a)).to.beFalse()
+				hooked("NavMeshNG_MeshReady")({source = "loaded"})
+				expect(avoid(a)).to.beTrue()
 			end
 		},
 		{

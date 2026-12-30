@@ -22,10 +22,11 @@ local HAND = {func_door = true, func_door_rotating = true}
 local CLASSES = {"func_door", "func_door_rotating", "func_movelinear", "momentary_door"}
 local CLIMBER, STEP, BODY = 8, 18, 13 -- u: half of the line of a ladder, as thick as an arm; where it begins over the floor; half a body
 
-GT.S = GT.S or {} -- places = {{thing, inside = {[id] = area}, ladders = {...}, links = {{high, low}, ...}, closed}, ...}, ids = {[MapCreationID] = true}, red = {[id] = area}, cuts
+GT.S = GT.S or {} -- places = {{thing, inside, on = {[id] = note of an area}, through = {ladders, links = {{high, low}, ...}, falls}, closed}, ...}, ids = {[MapCreationID] = true}, red = {[id] = note}, cuts, made
 GT.State = NavMeshNG.Live.State(ID)
 
 local State = GT.State
+local Note, Notes, Find = NavMeshNG.Live.Note, NavMeshNG.Live.Notes, NavMeshNG.Live.Find
 
 local byTouch -- of the loaded map, read once
 
@@ -192,6 +193,18 @@ end
 -- A hatch is a door that lies: one walks over it and under it, it is the way from one floor to the other that it closes (owner, 2026-12-30). The links that go up or down through its place, the high end first
 local STEPS = 4 -- parts of the edge of a link that are looked at: the way is shut when all of them are
 
+-- does the straight way from one floor point to another go through it
+local function crosses(s, p, q)
+	local n = math.ceil(p:Distance(q) / CLIMBER)
+
+	for k = 0, n do
+		local c = LerpVector(k / n, p, q)
+		if NavMeshNG.NavBreak.Touches(s, c.x, c.y, c.z + STEP - CLIMBER, c.z + STEP + CLIMBER, CLIMBER) then return true end
+	end
+
+	return false
+end
+
 local function shutsLink(s, high, low, side)
 	local a, b = high:GetCorner(0), high:GetCorner(2)
 	local c, d = low:GetCorner(0), low:GetCorner(2)
@@ -204,7 +217,10 @@ local function shutsLink(s, high, low, side)
 	for i = 0, STEPS do
 		local along = from + (to - from) * (i + 0.5) / (STEPS + 1)
 		local x, y = alongX and along or across, alongX and across or along
-		if not NavMeshNG.NavBreak.Touches(s, x, y, low:GetZ(Vector(x, y, 0)) + STEP, high:GetZ(Vector(x, y, 0)) + STEP, CLIMBER) then return false end
+		local z, under = high:GetZ(Vector(x, y, 0)), low:GetZ(Vector(x, y, 0))
+
+		-- one falls straight down, or walks on to the middle of the low one: stairs that reach as high as its top (gm_homeofphobia)
+		if not NavMeshNG.NavBreak.Touches(s, x, y, under + STEP, z + STEP, CLIMBER) and not (under >= z - STEP and crosses(s, Vector(x, y, z), low:GetCenter())) then return false end
 	end
 
 	return true
@@ -279,11 +295,20 @@ end
 
 -- All that goes through the place of a hatch, by one rule (owner, 2026-12-30): nothing while it is shut and nobody can open it, all of it otherwise. -> {ladders, links (of the mesh), falls (that only its opening makes)}
 local function throughOf(t, on)
-	return {ladders = laddersOf(t), links = linksOf(t), falls = waysOf(on)}
+	local links, falls = linksOf(t), waysOf(on)
+
+	for _, list in ipairs({links, falls}) do
+		for i, l in ipairs(list) do list[i] = {Note(l[1]), Note(l[2]), l[3]} end
+	end
+
+	return {ladders = laddersOf(t), links = links, falls = falls}
 end
 
--- puts back the links that are cut, and takes ours away, then cuts those of the hatches that are shut now (whole: none); the cuts of the water lie over ours
-local function cut(whole, told)
+-- the links as they are without the cuts that lie over ours (NW.Whole)
+local function bare(fn) return NavMeshNG.NavWater.Bare(NavMeshNG.NavBreak.Whole, fn) end
+
+-- puts back the links that are cut, and takes ours away, then cuts those of the hatches that are shut now (whole: none)
+local function cut(whole)
 	local S, NW = GT.S, NavMeshNG.NavWater
 	local list, ways = {}, {}
 
@@ -293,30 +318,33 @@ local function cut(whole, told)
 
 	if #list + #ways + #(S.cuts or {}) + #(S.made or {}) == 0 then return end
 
-	local wet = next(NW.S.deep) ~= nil
-	if wet then NW.Lift() end
-	for _, l in ipairs(S.made or {}) do
-		if IsValid(l[1]) and IsValid(l[2]) then l[1]:Disconnect(l[2]) end
-	end
-
-	NW.Rejoin(S.cuts or {})
-	S.cuts, S.made = {}, {}
-
-	for _, l in ipairs(list) do
-		if IsValid(l[1]) and IsValid(l[2]) then
-			NW.Cut(l[1], l[2], S.cuts)
-			NW.Cut(l[2], l[1], S.cuts)
+	bare(function()
+		for _, l in ipairs(S.made or {}) do
+			local a, b = Find(l[1]), Find(l[2])
+			if a and b then a:Disconnect(b) end
 		end
-	end
 
-	for _, l in ipairs(ways) do
-		if IsValid(l[1]) and IsValid(l[2]) and not l[1]:IsConnected(l[2]) then
-			NavMeshNG.Require("NavGen").Reconnect(l[1], l[2], l[3])
-			S.made[#S.made + 1] = l
+		NW.Rejoin(S.cuts or {})
+		S.cuts, S.made = {}, {}
+
+		for _, l in ipairs(list) do
+			local a, b = Find(l[1]), Find(l[2])
+
+			if a and b then
+				NW.Cut(a, b, S.cuts)
+				NW.Cut(b, a, S.cuts)
+			end
 		end
-	end
 
-	if wet then NW.Pass() end
+		for _, l in ipairs(ways) do
+			local a, b = Find(l[1]), Find(l[2])
+
+			if a and b and not a:IsConnected(b) then
+				NavMeshNG.Require("NavGen").Reconnect(a, b, l[3])
+				S.made[#S.made + 1] = l
+			end
+		end
+	end)
 end
 
 function GT.Ladders()
@@ -339,7 +367,11 @@ local function turn(list, told)
 		ladders = ladders or #p.through.ladders > 0
 
 		for _, kind in ipairs({"links", "falls"}) do
-			for _, l in ipairs(p.through[kind]) do links, told[#told + 1], told[#told + 2] = true, l[1], l[2] end
+			for _, l in ipairs(p.through[kind]) do
+				links = true
+				told[#told + 1] = Find(l[1])
+				told[#told + 1] = Find(l[2])
+			end
 		end
 	end
 
@@ -348,23 +380,25 @@ local function turn(list, told)
 	if ladders then NavMeshNG.NavLadderOff.Refresh() end
 end
 
--- red = those that are to be red now; answers what changed
+-- red = notes of those that are to be red now; answers what changed
 local function paint(red)
 	local S, NB, told = GT.S, NavMeshNG.NavBlocked, {}
 	local was = S.red or {}
 	S.red = {}
 
-	for id, a in pairs(was) do
-		if red[id] and IsValid(a) then
-			S.red[id] = a
-		elseif IsValid(a) then
-			NB.Clear(a, ID)
-			told[#told + 1] = a
+	for id, n in pairs(was) do
+		if red[id] and Find(n) then
+			S.red[id] = n
+		else
+			NB.Drop(n, NB.NAV_BLOCKER, ID)
+			told[#told + 1] = Find(n)
 		end
 	end
 
-	for id, a in pairs(red) do
-		if not S.red[id] and IsValid(a) and NB.Redden(a, ID) then S.red[id], told[#told + 1] = a, a end
+	for id, n in pairs(red) do
+		local a = not S.red[id] and Find(n)
+		S.red[id] = S.red[id] or a and NB.Hold(a, NB.NAV_BLOCKER, ID)
+		if a and S.red[id] then told[#told + 1] = a end
 	end
 
 	return told
@@ -386,11 +420,11 @@ function GT.Look()
 
 		-- its top, when it is not there
 		if not shut then
-			for id, a in pairs(p.on) do red[id] = a end
+			for id, n in pairs(p.on) do red[id] = n end
 		end
 
 		if closed then
-			for id, a in pairs(p.inside) do red[id] = a end
+			for id, n in pairs(p.inside) do red[id] = n end
 		end
 	end
 
@@ -444,12 +478,14 @@ function GT.Start()
 	GT.Listen(#gates > 0)
 
 	if #gates > 0 then
-		GT.S = {places = {}, ids = {}}
+		GT.S = {places = {}, ids = {}, till = CurTime() + 1} -- one that has just been told to open is still in its place
 
-		for i, t in ipairs(gates) do
-			local inside, on = NavMeshNG.NavBreak.Place(t)
-			GT.S.places[i], GT.S.ids[t.id] = {thing = t, inside = inside, on = on, through = throughOf(t, on)}, true
-		end
+		bare(function()
+			for i, t in ipairs(gates) do
+				local inside, on = NavMeshNG.NavBreak.Place(t)
+				GT.S.places[i], GT.S.ids[t.id] = {thing = t, inside = Notes(inside), on = Notes(on), through = throughOf(t, on)}, true
+			end
+		end)
 
 		GT.Look()
 	elseif had then
@@ -459,8 +495,7 @@ end
 
 NavMeshNG.Live.Follow(ID, {
 	start = function() GT.Start() end,
-	started = NavMeshNG.Live.Resumes(GT),
-	cleanup = function() if GT.S.places then State.Later(0.1, GT.Look) end end,
+	started = function() GT.Pause() end,
 	cvar = "navmeshng_navgate"
 })
 

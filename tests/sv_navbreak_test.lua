@@ -179,6 +179,7 @@ local function row()
 end
 
 local things, stand, told, later
+local ID = "navmeshng_navbreak"
 
 return ({
 	groupName = "NavMeshNG what one can break: no wall, two floors, links that follow (server)",
@@ -195,6 +196,7 @@ return ({
 		stub(NK.State, "Stands", function(t) return stand[t.id] ~= false end)
 		stub(NK.State, "Floor", function() return nil end)
 		stub(NK.State, "Busy", function() return false end)
+		stub(NavMeshNG.NavBlocked.State, "Test", function() return false end) -- so high it is all solid
 		stub(NK.State, "Ours", function() return true end)
 		stub(NK.State, "Changed", function(areas) table.Add(told, areas) end)
 		stub(NK.State, "Later", function(_, fn) later = fn end)
@@ -511,6 +513,124 @@ return ({
 				stand[7] = true
 				NK.Look()
 				expect(red()).to.equal("00 00 00 ")
+			end
+		},
+		{
+			name = "BUG: a map cleanup gives back what was broken and tells nobody (d2_coast_04: 114 red areas, 0 after): a moment later its place is closed again",
+			func = function()
+				local list, after = row(), nil
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				stand[7] = false
+				NK.Start()
+				expect(links(list)).to.equal("12 21 23 32")
+				expect(hook.GetTable().PostCleanupMap[ID] ~= nil).to.beTrue()
+				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) after = fn end)
+				hook.GetTable().PostCleanupMap[ID]()
+				stand[7] = true
+				after()
+				expect(links(list)).to.equal("")
+				expect(list[2]:IsBlocked()).to.beTrue()
+			end
+		},
+		{
+			name = "BUG: a board that breaks before a locked door (the game's own red), under a func_nav_blocker or in a wall takes its own red off and leaves theirs, whoever came first",
+			func = function()
+				local PROP_DOOR, BLOCKER = 268435456, -2147483648
+				local list = row()
+				local a = list[2]
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+
+				local function game(mark)
+					a:MarkAsBlocked()
+					a:SetAttributes(bit.bor(bit.band(a:GetAttributes(), bit.bnot(65536)), mark))
+				end
+
+				for _, mark in ipairs({PROP_DOOR, BLOCKER}) do
+					stand[7] = true
+					game(mark)
+					NK.Start()
+					expect(a:HasAttributes(NAV_MESH_BLOCKED_LUA)).to.beTrue()
+					stand[7] = false
+					NK.Look()
+					expect(a:GetAttributes()).to.equal(mark)
+					if mark == PROP_DOOR then expect(a:IsBlocked()).to.beTrue() end -- the engine does not count a func_nav_blocker there
+					a:MarkAsUnblocked()
+
+					stand[7] = true
+					NK.Look()
+					a:SetAttributes(bit.bor(a:GetAttributes(), mark))
+					stand[7] = false
+					NK.Look()
+					expect(a:GetAttributes()).to.equal(mark)
+					a:MarkAsUnblocked()
+				end
+
+				-- the mark of a wall has no bit
+				stub(NavMeshNG.NavBlocked.State, "Test", function() return true end)
+				game(0)
+				stand[7] = true
+				NK.Look()
+				stand[7] = false
+				NK.Look()
+				expect(a:IsBlocked()).to.beTrue()
+				expect(a:GetAttributes()).to.equal(0)
+			end
+		},
+		{
+			name = "BUG: a locked door is opened behind a board that stands: the game takes every red off its floor, ours too (measured); it is back in the next tick",
+			func = function()
+				local NB, list, soon = NavMeshNG.NavBlocked, row(), nil
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				NK.Start()
+				stub(NB.State, "AreasIn", function() return {list[2]} end)
+				stub(NB.State, "Soon", function(fn) soon = fn end)
+				stub(NB.State, "Changed", function() end)
+				local door = {IsValid = function() return true end, GetClass = function() return "prop_door_rotating" end, WorldSpaceAABB = function() return Vector(), Vector(4, 48, 108) end, GetInternalVariable = function() return true end}
+				hook.GetTable().AcceptInput.navmeshng_navblocked_doors(door, "Unlock")
+				local marks = list[2]:GetAttributes()
+				list[2]:MarkAsUnblocked()
+				list[2]:SetAttributes(marks)
+				expect(list[2]:IsBlocked()).to.beFalse()
+				soon()
+				expect(list[2]:IsBlocked()).to.beTrue()
+				expect(list[2]:GetAttributes()).to.equal(marks) -- MarkAsBlocked adds its bit once more to one that has it (measured)
+				stand[7] = false
+				NK.Look()
+				expect(list[2]:IsBlocked()).to.beFalse()
+			end
+		},
+		{
+			name = "BUG: after another mesh (navmesh.Load, a backup) the number is another area's: it is not closed, and its red is not taken off",
+			func = function()
+				local list = row()
+				local function move(a, y) for i = 0, 3 do a:SetCorner(i, a:GetCorner(i) + Vector(0, y, 0)) end end
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				stand[7] = false
+				NK.Start()
+				move(list[2], 300)
+				stand[7] = true
+				NK.Look()
+				expect(links(list)).to.equal("12 21 23 32")
+				expect(list[2]:IsBlocked()).to.beFalse()
+
+				move(list[2], -300)
+				NK.Look()
+				expect(list[2]:IsBlocked()).to.beTrue()
+				move(list[2], 300)
+				NK.Pause()
+				expect(list[2]:IsBlocked()).to.beTrue()
+			end
+		},
+		{
+			name = "a generation that begins: all is given back and nothing waits, MeshReady comes at every end of it",
+			func = function()
+				local list = row()
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				NK.Start()
+				later = nil
+				hook.GetTable().NavMeshNG_GenerationStarted[ID]()
+				expect(links(list)).to.equal("12 21 23 32")
+				expect(later == nil).to.beTrue()
 			end
 		},
 		{
