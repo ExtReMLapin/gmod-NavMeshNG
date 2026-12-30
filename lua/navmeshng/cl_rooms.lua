@@ -5,7 +5,7 @@
 -- The server sends the rooms only while one of them is on (sv_rooms.lua), so NavMeshNG.Rooms answers on this client only then.
 -- What does not move is written once in meshes (parts: a piece of a room, or some openings), made the first time they are near; a frame draws the near ones in front, V.MAX_QUADS quads at most.
 --   NavMeshNG.RoomsView: .OnData(index, count, data)   .Sync()   .Parts()   .Select(parts, eye)   .InFront(box, eye, forward)   .Hues(boxes)   .HudLine(pos)   .StatusText()   .MayDraw(ply)   .Drawing()
---   .Focus({building, room} or nil)   the tool of the tool gun (cl_roomtool.lua): only this building or this room is drawn, whatever the switches; 0, 0 = the buildings around
+--   .Focus({building, room} or nil, brief)   the tool of the tool gun (cl_roomtool.lua): only this building or this room is drawn, whatever the switches; 0, 0 = the buildings around; brief: for V.LINGER s
 
 NavMeshNG = NavMeshNG or {}
 
@@ -514,12 +514,13 @@ function V.Sync()
 end
 
 -- the rooms are kept for a while after the tool is put away: another weapon for a moment does not ask the server again
-function V.Focus(f)
-	if f then
+function V.Focus(f, brief)
+	if f and not brief then
 		timer.Remove(LINGER)
-	elseif V.focus then
+	elseif f or V.focus then
 		NavMeshNG.SafeTimer(LINGER, V.LINGER, 1, function()
 			timer.Remove(LINGER)
+			V.focus = nil
 			V.Sync()
 		end)
 	end

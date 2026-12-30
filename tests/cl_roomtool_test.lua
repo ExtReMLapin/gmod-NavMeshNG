@@ -251,6 +251,24 @@ return ({
 			end
 		},
 		{
+			name = "a click on a line of the panel is let go by itself when the tool is not in the hands, not when it is",
+			func = function()
+				local selected, brief = T.Selected, nil
+				local hands = false
+				T.Selected = function() return hands end
+				V.Focus = function(_, b) brief = b end
+				local ok, err = pcall(function()
+					T.Select(1, 0, "buildings")
+					expect(brief).to.beTrue()
+					hands = true
+					T.Select(2, 0, "buildings")
+					expect(brief).to.beFalse()
+				end)
+				T.Selected = selected
+				expect(ok and "" or tostring(err)).to.equal("")
+			end
+		},
+		{
 			name = "only the selection is drawn: all the rooms, those of the building, one with the others pale and its openings",
 			func = function()
 				V.Focus = saved.focus
