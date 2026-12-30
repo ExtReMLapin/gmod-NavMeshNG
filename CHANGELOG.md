@@ -2,7 +2,7 @@
 
 What changes for a user, release after release.
 
-## Not released yet
+## 2026-12-30
 
 Since the Workshop release of 2026-12-28. Each map makes its navmesh again, once, at its next start.
 
@@ -16,11 +16,11 @@ Since the Workshop release of 2026-12-28. Each map makes its navmesh again, once
 
 **A better mesh**
 
-- Larger areas, so fewer of them on most maps (`gm_construct`: 1 480 instead of 2 572) and fewer links: following a long trip costs a bot less CPU, three times less on `gm_lakeview`.
+- Larger areas, so fewer of them on most maps (`gm_construct`: 1 454 instead of 2 572) and fewer links: following a long trip costs a bot less CPU, three times less on `gm_lakeview`.
 - Tops of rocks, boats, pipes and catwalks are floors.
 - No more useless areas under the terrain, in the 3D skybox, nor on the invisible floors that close a map from below.
 - More ladders, which bots can leave at each floor along them, ladders one can only go down (`gm_k9`: 11 instead of 4), and ladders that lean.
-- Lower passages (39 u high instead of 43; a player is 72 u tall), window sills, stairs marked over the whole flight and no longer on ramps and rocks.
+- Lower passages (39 u high instead of 43; a player is 72 u tall), window sills, stairs marked over the whole flight and no longer on ramps and rocks, a straight flight in one area.
 - The marks that the engine loses (locked doors, `func_nav_avoid`, the marks of a saved file) are put back, and the open doors that it kept blocked are free again.
 
 **In the game**
