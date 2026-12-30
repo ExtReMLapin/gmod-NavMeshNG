@@ -166,10 +166,12 @@ NS.FLOOR_INC = 2
 NS.RISER_JUMP = 3
 NS.CLIMB_SHARE = 0.5
 NS.REACH = 60 -- u from the middle of the area
+NS.KERB = 12 -- u: up and down again within this is a kerb, a rail, no step (rp_downtown_re: 8 u on both sides of a gutter)
 
 -- one direction: how far its first riser is (nil: none), up (1) or down (-1), the height won and the part of it that risers make
 local function walk(floor, x, y, z0, dx, dy)
 	local z, first, way, climbed = z0, nil, 0, 0
+	local before, at -- as it was in front of the last riser
 
 	for t = NS.FLOOR_INC, NS.REACH, NS.FLOOR_INC do
 		if not first and t > NS.DEFAULTS.tread then break end
@@ -181,7 +183,14 @@ local function walk(floor, x, y, z0, dx, dy)
 
 		if abs(d) >= NS.RISER_JUMP then
 			local s = d > 0 and 1 or -1
-			if first and s ~= way then break end
+
+			if first and s ~= way then
+				if t - at <= NS.KERB then return unpack(before, 1, 4) end
+
+				break
+			end
+
+			before, at = {first, way, z - z0, climbed}, t
 			first, way, climbed = first or t, s, climbed + d
 		end
 

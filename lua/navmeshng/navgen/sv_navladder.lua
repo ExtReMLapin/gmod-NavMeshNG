@@ -250,11 +250,11 @@ function NL.MergeBoxes(boxes)
 
 	for i, b in ipairs(boxes) do
 		list[i] = {unpack(b)}
-		list[i].nx, list[i].ny = b.nx, b.ny
+		list[i].nx, list[i].ny, list[i].faces = b.nx, b.ny, b.faces
 	end
 
 	local function touch(a, b)
-		if a.nx ~= b.nx or a.ny ~= b.ny then return false end
+		if a.nx ~= b.nx or a.ny ~= b.ny or a.faces or b.faces then return false end
 
 		for k = 1, 3 do
 			if a[k] > b[k + 3] + 4 or b[k] > a[k + 3] + 4 then return false end
@@ -286,8 +286,24 @@ function NL.MergeBoxes(boxes)
 	return list
 end
 
--- pure: the sides of a ladder brush a climber may be on, the widest faces first (the ends of a flat brush are no side); only the one that is told (b.nx, b.ny), if any
+-- pure: the sides of a ladder brush a climber may be on, the widest faces first (the ends of a flat brush are no side); only the one that is told (b.nx, b.ny), if any. One that leans or is turned (b.faces): its real
+-- faces, x, y at its top and bx, by at its bottom
 function NL.FromBox(b)
+	if b.faces then
+		local list = {}
+
+		for _, f in ipairs(b.faces) do
+			local out = NL.STAND * (abs(f.nx) + abs(f.ny)) -- a body is a box along x and y
+
+			if not b.nx or f.nx * b.nx + f.ny * b.ny > 0.5 then
+				list[#list + 1] = {kind = "brush", x = f.x, y = f.y, bx = f.bx, by = f.by, sx = f.x + f.nx * out, sy = f.y + f.ny * out, fx = f.bx + f.nx * out, fy = f.by + f.ny * out,
+					nx = f.nx, ny = f.ny, z0 = b[3], z1 = b[6], width = max(f.width, 16), strict = true}
+			end
+		end
+
+		return list
+	end
+
 	local cx, cy = (b[1] + b[4]) / 2, (b[2] + b[5]) / 2
 	local wx, wy = b[4] - b[1], b[5] - b[2]
 	local list = {}
@@ -436,8 +452,32 @@ local function endsOf(W, c, dismounts)
 	-- a brush does not say which side is climbed: the one where a body goes up, from the end of the ladder (a thing may stand at its foot), as near to it as the hole in the floor above asks for,
 	-- in the middle or along one side of it (gm_k9: a grate shuts the other half of the hole)
 	local sx, sy = c.sx, c.sy
+	local x, y, bx, by = c.x, c.y, c.bx, c.by
 
-	if c.strict then
+	if c.strict and bx then
+		-- it leans: the way of the climber leans with it, between the two heights where one is on it
+		local function part(z) return min(max((z - c.z0) / (c.z1 - c.z0), 0), 1) end
+
+		local low, high, dx, dy = part(foot[3]), part(top[3]), x - bx, y - by
+		x, y, bx, by = bx + dx * high, by + dy * high, bx + dx * low, by + dy * low
+		local out, room = nil, false
+
+		for _, s in ipairs({0, c.width / 3, -c.width / 3}) do
+			for _, d in ipairs({NL.STAND, NL.STAND_NEAR}) do
+				d = d * (abs(c.nx) + abs(c.ny))
+				out = {c.nx * d - c.ny * s, c.ny * d + c.nx * s}
+				room = passes(W, bx + out[1], by + out[2], c.drop and foot[3] or max(foot[3], c.z0), x + out[1], y + out[2], top[3])
+
+				if room then break end
+			end
+
+			if room then break end
+		end
+
+		if not room then return nil, "no room to climb" end
+
+		sx, sy = x + out[1], y + out[2]
+	elseif c.strict then
 		local from, room = c.drop and foot[3] or max(foot[3], c.z0), false
 
 		for _, s in ipairs({0, c.width / 3, -c.width / 3}) do
@@ -458,7 +498,7 @@ local function endsOf(W, c, dismounts)
 		if not (passes(W, fx, fy, foot[3], fx, fy, c.z0) and passes(W, fx, fy, c.z0, sx, sy, top[3])) then return nil, "no room to go down" end
 	end
 
-	return {kind = c.kind, drop = c.drop, x = c.x, y = c.y, bx = c.bx, by = c.by, nx = c.nx, ny = c.ny, wx = c.wx, wy = c.wy, width = c.width, sx = sx, sy = sy, bottom = foot, top = top}
+	return {kind = c.kind, drop = c.drop, x = x, y = y, bx = bx, by = by, nx = c.nx, ny = c.ny, wx = c.wx, wy = c.wy, width = c.width, sx = sx, sy = sy, bottom = foot, top = top}
 end
 
 -- the ladder of a candidate, or nil and why. The side its model shows, when a body can use it. One that stands free faces away from its landing. In a corner: the wall the landing is behind (of two, the one whose landing is nearer the height of the upper end), else the nearest one
@@ -799,7 +839,14 @@ function NL.Find(W, opt)
 
 	for _, b in ipairs(boxes) do
 		local found, why = pathsOf(W, NL.FromBox(b))
-		if b.nx and not found[1] then found, why = pathsOf(W, NL.FromBox({unpack(b)})) end -- the game itself lets one climb on every side
+		-- (one that leans far is not in its box)
+		if b.faces and not found[1] and abs(b.faces[1].x - b.faces[1].bx) + abs(b.faces[1].y - b.faces[1].by) <= NL.STAND then
+			local straight = {unpack(b)}
+			straight.nx, straight.ny = b.nx, b.ny
+			found = pathsOf(W, NL.FromBox(straight))
+		end
+
+		if b.nx and not found[1] then found, why = pathsOf(W, NL.FromBox({faces = b.faces, unpack(b)})) end -- the game itself lets one climb on every side
 
 		local before, new = #list, false
 

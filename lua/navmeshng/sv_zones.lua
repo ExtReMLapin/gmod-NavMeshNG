@@ -240,6 +240,8 @@ local function work(j, yield)
 		end
 	end
 
+	if j.saved then return end
+
 	j.started = true
 	NavMeshNG.Emit("NavMeshNG_ZonesStarted", {map = game.GetMap(), areas = #areas})
 
@@ -302,14 +304,14 @@ function S.Drop()
 	S.Send(nil, nil)
 end
 
--- opts.force: computed even when the file fits; opts.sync: all at once (tests)
+-- opts.force: computed even when the file fits; opts.saved: only read from the file, never computed; opts.sync: all at once (tests)
 function S.Start(opts)
 	opts = opts or {}
 	stop()
 
 	if NavMeshNG.Cvar("navmeshng_zones") == 0 then return false end
 
-	local j = {force = opts.force}
+	local j = {force = opts.force, saved = opts.saved}
 
 	if opts.sync then
 		work(j, function() end)
@@ -339,7 +341,11 @@ function S.Start(opts)
 	return true
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function(info) if not (info and info.trial) then S.Start() end end)
+hook.Add("NavMeshNG_MeshReady", ID, function(info)
+	if info and info.trial then return end
+
+	S.Start({saved = NavMeshNG.NavBoot.OnlySaved(info)})
+end)
 hook.Add("NavMeshNG_GenerationStarted", ID, function() S.Drop() end)
 NavMeshNG.Bridge.OnChanged("zones", function() S.Drop() end)
 

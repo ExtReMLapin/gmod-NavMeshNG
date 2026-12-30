@@ -7,6 +7,7 @@ NavMeshNG = NavMeshNG or {}
 NavMeshNG.ToolButtons = {
 	navmeshng_compare = function(ply, button) NavMeshNG.NavCompare.Click(ply, button) end,
 	navmeshng_roomview = function(ply, button)
+		NavMeshNG.RoomsServer.Wanted()
 		net.Start("navmeshng_roomtool")
 		net.WriteUInt(button, 2)
 		net.WriteBool(ply:KeyDown(IN_SPEED))

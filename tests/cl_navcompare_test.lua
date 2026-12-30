@@ -71,10 +71,10 @@ return ({
 		{
 			name = "the title says which one it is, in its colour, and the numbers of both",
 			func = function()
-				T.state, T.shown = {source = "better navmesh", version = 40, before = {areas = 3786, links = 12, ladders = 2}}, "before"
+				T.state, T.shown = {source = "from the addon \"better navmesh\" (Workshop 28)", version = 40, before = {areas = 3786, links = 12, ladders = 2}}, "before"
 				local title, color, sub, rows = T.Lines()
 				expect(title).to.equal("BEFORE")
-				expect(sub).to.contain("better navmesh")
+				expect(sub).to.equal("The navmesh the game uses, from the addon \"better navmesh\" (Workshop 28)")
 				expect(rows[1].areas).to.equal("3,786")
 				expect(rows[1].on and not rows[2].on).to.beTrue()
 				expect(rows[2].areas).to.equal("-")

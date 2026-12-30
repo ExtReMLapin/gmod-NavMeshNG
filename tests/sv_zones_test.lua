@@ -65,12 +65,15 @@ return ({
 		-- the first square is a room, the second is in the open
 		world.roof = function(x) return x < 512 and 200 or nil end
 		world.wall = 300
+		saved.release = NavMeshNG.NavBoot.Release
+		NavMeshNG.NavBoot.Release = function() return world.automatic ~= false end -- a test server has it off
 		hooks()
 	end,
 	afterEach = function()
 		for _, name in ipairs({"NavMeshNG_ZonesStarted", "NavMeshNG_ZonesFinished", "NavMeshNG_ZonesReady"}) do hook.Remove(name, ID) end
 
 		S.Areas, S.Trace, S.Read, S.Write, S.Send, S.Progress, Z.index, S.bytes, S.info, S.Start = saved.areas, saved.trace, saved.read, saved.write, saved.send, saved.progress, saved.index, saved.bytes, saved.info, saved.start
+		NavMeshNG.NavBoot.Release = saved.release
 	end,
 	cases = {
 		{
@@ -245,6 +248,29 @@ return ({
 				seen = {}
 				S.Start({sync = true, force = true})
 				expect(names()).to.equal("ZonesStarted ZonesFinished ZonesReady")
+			end
+		},
+		{
+			name = "'Generate automatically' off: a mesh the engine loaded computes nothing, the file of before is read; a mesh made by hand computes (owner, 2026-12-30: whoever unticks it wants no wait at the start)",
+			func = function()
+				local real, asked = S.Start, nil
+				S.Start = function(opts) asked = opts or {} return true end
+				world.automatic = false
+				NavMeshNG.EmitReady("loaded", false, 2)
+				expect(asked.saved).to.beTrue()
+				NavMeshNG.EmitReady("generated", true, 2)
+				expect(asked.saved == true).to.beFalse()
+				world.automatic = true
+				NavMeshNG.EmitReady("loaded", false, 2)
+				expect(asked.saved == true).to.beFalse()
+				S.Start = real
+				S.Start({sync = true, saved = true})
+				expect(names()).to.equal("")
+				expect(table.Count(files)).to.equal(0)
+				S.Start({sync = true})
+				seen = {}
+				S.Start({sync = true, saved = true})
+				expect(names()).to.equal("ZonesReady")
 			end
 		},
 		{

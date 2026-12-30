@@ -30,6 +30,8 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 
 All of them run on the server; `NavMeshNG_ZonesReady` also runs on the client.
 
+With "Generate automatically on new maps" off, nothing is computed when a map starts: `NavMeshNG_ZonesReady` and `NavMeshNG_RoomsReady` come then only if a file was kept from before, or when an admin asks. Have a way without them.
+
 An addon that loads late asks instead: `NavMeshNG.ReadyInfo()` (what the last `NavMeshNG_MeshReady` carried, nil while the mesh is being renewed) and `NavMeshNG.Rooms.Ready()`. When `source` is `loaded` or `cache`, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
 
 ```lua

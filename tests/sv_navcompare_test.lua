@@ -43,6 +43,36 @@ return {
 	end,
 	cases = {
 		{
+			name = "where the mesh of the map comes from, in words: the file of the game folder, the addon by its name and number, the map itself, a folder of addons, another game, no file; in the order of the engine",
+			func = function()
+				local there = {}
+				local F = {
+					exists = function(path, where) return there[where .. ":" .. path] == true end,
+					addons = {{title = "Off", wsid = "1", mounted = false}, {title = "Fixed mesh", wsid = "28", mounted = true}, {title = "The map", wsid = "30", mounted = true}},
+					folders = {"my_addon"},
+					games = {{title = "Counter-Strike", folder = "cstrike", mounted = true}}
+				}
+
+				local function from() return CM.From(F, "gm_x") end
+
+				expect(from()).to.equal("no file: it was made while the map runs")
+				there["cstrike:maps/gm_x.nav"] = true
+				expect(from()).to.equal("from the game Counter-Strike")
+				there["MOD:addons/my_addon/maps/gm_x.nav"] = true
+				expect(from()).to.equal("from the addon folder addons/my_addon")
+				there["BSP:maps/gm_x.nav"] = true
+				expect(from()).to.equal("packed in the map gm_x.bsp")
+				there["The map:maps/gm_x.bsp"] = true
+				expect(from()).to.equal("packed in the map gm_x.bsp, of the addon \"The map\" (Workshop 30)")
+				there["Off:maps/gm_x.nav"] = true
+				expect(from()).to.contain("packed")
+				there["Fixed mesh:maps/gm_x.nav"] = true
+				expect(from()).to.equal("from the addon \"Fixed mesh\" (Workshop 28)")
+				there["MOD:maps/gm_x.nav"] = true
+				expect(from()).to.equal("from the file garrysmod/maps/gm_x.nav")
+			end
+		},
+		{
 			name = "the button asks once more before it starts, and forgets the question after a few seconds",
 			func = function()
 				CM.Press(ply)

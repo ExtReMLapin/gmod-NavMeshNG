@@ -47,6 +47,11 @@ function NB.Release()
 	return NavMeshNG.Cvar("navmeshng_navboot") == 1
 end
 
+-- "Generate automatically" is off: nothing is computed because a map starts, neither the in/out map nor the rooms (owner, 2026-12-30). What was kept from before is read, and a mesh somebody asked for gets all of it
+function NB.OnlySaved(info)
+	return not NB.Release() and not (info and info.source == "generated")
+end
+
 -- a protection: any value but 0 keeps it on
 function NB.ServerOnly()
 	return NavMeshNG.Cvar("navmeshng_navboot_server_only") ~= 0

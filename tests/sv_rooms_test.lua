@@ -12,6 +12,7 @@ local ID = "navmeshng_test_rooms"
 local HOOKS = {"RoomsStarted", "RoomsFinished", "RoomsReady", "RoomsDropped", "OpeningChanged"}
 local realPanes = S.Panes
 local undo, seen, files, sent, bars, scans, ticks, zones, errors, world, found, later, alive, panes, low, shots, clear, now, surfaces
+local automatic = true
 
 local function stub(tbl, key, value)
 	local was = tbl[key]
@@ -172,6 +173,8 @@ return ({
 		stub(NavMeshNG, "StopTick", function(id) ticks[id] = nil end)
 		stub(NavMeshNG.ZonesServer, "Start", function() end)
 		stub(NavMeshNG.ZonesServer, "Busy", function() return zones end)
+		automatic = true
+		stub(NavMeshNG.NavBoot, "Release", function() return automatic end) -- a test server has it off
 		stub(_G, "ErrorNoHalt", function(...) errors[#errors + 1] = table.concat({...}) end)
 
 		for _, name in ipairs(HOOKS) do hook.Add("NavMeshNG_" .. name, ID, function(a, b) seen[#seen + 1] = {name = name, a = a, b = b} end) end
@@ -325,6 +328,39 @@ return ({
 				tick(3)
 				expect(names()).to.equal("RoomsReady")
 				expect(scans).to.equal(2)
+			end
+		},
+		{
+			name = "'Generate automatically' off: a mesh the engine loaded computes no rooms, also after a cleanup, those of the file are read; a mesh made by hand, or the tool of an admin, computes them",
+			func = function()
+				automatic = false
+				NavMeshNG.EmitReady("loaded", false, 2)
+				NavMeshNG.EmitReady("loaded", false, 2) -- twice: the one under way starts again
+				tick(3)
+				expect(names()).to.equal("")
+				expect(R.Ready() or S.Busy()).to.beFalse()
+				NavMeshNG.EmitReady("generated", true, 2)
+				tick(3)
+				expect(scans).to.equal(1)
+				S.Drop()
+				seen = {}
+				NavMeshNG.EmitReady("loaded", true, 2)
+				tick(3)
+				expect(names()).to.equal("RoomsReady")
+				expect(scans).to.equal(1)
+
+				S.Drop()
+				files, seen = {}, {}
+				stub(NavMeshNG, "MeshBusy", function() return true end)
+				S.Wanted()
+				expect(S.Busy()).to.beFalse()
+				NavMeshNG.MeshBusy = function() return false end
+				S.Wanted()
+				S.Wanted() -- the second click does not start it again
+				tick(3)
+				expect(names()).to.equal("RoomsStarted RoomsFinished RoomsReady")
+				S.Wanted()
+				expect(S.Busy()).to.beFalse()
 			end
 		},
 		{

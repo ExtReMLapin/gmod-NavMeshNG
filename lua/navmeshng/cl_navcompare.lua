@@ -66,7 +66,7 @@ function T.Lines()
 		rows[#rows + 1] = {name = string.upper(which), color = T.COLORS[which], on = which == T.shown, areas = n and string.Comma(n.areas) or "-", links = n and string.Comma(n.links) or "-", ladders = n and string.Comma(n.ladders) or "-"}
 	end
 
-	return string.upper(T.shown), T.COLORS[T.shown], T.shown == "before" and "of the map: " .. (s.source or "") or "NavMeshNG, version " .. (s.version or ""), rows
+	return string.upper(T.shown), T.COLORS[T.shown], T.shown == "before" and "The navmesh the game uses, " .. (s.source or "") or "NavMeshNG, version " .. (s.version or ""), rows
 end
 
 -- what to do next

@@ -417,6 +417,8 @@ local function work(j, yield)
 		end
 	end
 
+	if j.saved then return end
+
 	j.started = true
 	NavMeshNG.Emit("NavMeshNG_RoomsStarted", {map = level})
 	show(j, 0, 100)
@@ -530,7 +532,7 @@ local function start(opts)
 	-- without a mesh there is nothing to find, and "no room" would be written in place of the good file
 	if NavMeshNG.Cvar("navmeshng_rooms") == 0 or S.Areas() == 0 then return false end
 
-	local j = {force = opts.force, done = opts.done}
+	local j = {force = opts.force, saved = opts.saved, done = opts.done}
 
 	if opts.sync then
 		local trace
@@ -570,7 +572,7 @@ local function start(opts)
 end
 
 -- opts.force: computed even when the file fits (the rooms that are there answer until the new ones are made); opts.sync: all at once, without waiting for the in/out map (tests);
--- opts.done(ok, why): called once at the end, when it starts
+-- opts.saved: only read from the file, never computed; opts.done(ok, why): called once at the end, when it starts
 function S.Start(opts)
 	local stopped = cancel()
 	local started = start(opts or {})
@@ -581,10 +583,10 @@ end
 
 -- the job under way starts again; who waits for its end waits for the new one
 local function again(force)
-	local done = job.done
+	local done, saved = job.done, job.saved and not force
 	job.done = nil
 
-	if not S.Start({force = force, done = done}) then finish({done = done}, false, "cancelled") end
+	if not S.Start({force = force, saved = saved, done = done}) then finish({done = done}, false, "cancelled") end
 end
 
 hook.Add("NavMeshNG_MeshReady", ID, function(info)
@@ -601,7 +603,7 @@ hook.Add("NavMeshNG_MeshReady", ID, function(info)
 		return
 	end
 
-	S.Start({force = fresh})
+	S.Start({force = fresh, saved = NavMeshNG.NavBoot.OnlySaved(info)})
 end)
 
 -- the cleanup makes the entities of the map again: the changed openings go back, and a scan would go through the walls of those it knew
@@ -635,6 +637,11 @@ function NavMeshNG.Rooms.Rebuild(done)
 	if S.Areas() == 0 or NavMeshNG.MeshBusy() then return false, "no finished navmesh yet" end
 
 	return S.Start({force = true, done = done}) == true
+end
+
+-- somebody takes the tool that shows them: made if nobody has made them ("Generate automatically" is off)
+function S.Wanted()
+	if not NavMeshNG.Rooms.Ready() and not S.Busy() and not NavMeshNG.MeshBusy() then S.Start() end
 end
 
 -- how much of the computation is done, 0 to 1; nil when there is none (reading the file is none)

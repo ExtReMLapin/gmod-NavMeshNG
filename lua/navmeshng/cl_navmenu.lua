@@ -132,7 +132,10 @@ function M.BuildServer(panel)
 
 	heading(panel, "Server settings")
 
-	for _, s in ipairs(PN.SETTINGS) do settingBox(panel, s) end
+	for _, s in ipairs(PN.SETTINGS) do
+		settingBox(panel, s)
+		if s.help then panel:ControlHelp(s.help) end
+	end
 end
 
 local PLATE, INK, LINK = Color(45, 48, 52), Color(50, 50, 50), Color(255, 215, 60)

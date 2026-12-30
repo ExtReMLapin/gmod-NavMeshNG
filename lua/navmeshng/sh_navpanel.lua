@@ -11,7 +11,7 @@ local PN = NavMeshNG.NavPanel or {}
 NavMeshNG.NavPanel = PN
 
 PN.SETTINGS = {
-	{key = "auto", convar = "navmeshng_navboot", label = "Generate automatically on new maps"},
+	{key = "auto", convar = "navmeshng_navboot", label = "Generate automatically on new maps", help = "Off: nothing is computed when a map starts, neither the navmesh nor the rooms."},
 	{key = "fast", convar = "navmeshng_navgen_provider", label = "Fast generation (off: engine raycasts, slower)"},
 	{key = "save", convar = "navmeshng_navboot_save", label = "Save the generated navmesh"},
 	{key = "progress", convar = "navmeshng_navboot_progress", label = "Progress bar for every player"},

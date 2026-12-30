@@ -216,7 +216,7 @@ end
 function T.Trouble(map)
 	if not NavMeshNG.RoomsView.MayDraw(LocalPlayer()) then return "Super admins\nonly" end
 	if NavMeshNG.RoomsView.Waiting() then return "Waiting for\nthe server..." end
-	if not map then return "No rooms yet.\nThey come after\nthe navmesh of\nthis map." end
+	if not map then return "No rooms yet.\nClick to find\nthem." end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------------------------

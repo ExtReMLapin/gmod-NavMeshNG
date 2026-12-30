@@ -213,6 +213,22 @@ return ({
 			end
 		},
 		{
+			name = "BUG: StairIndices: the floor of a tunnel with a gutter 11 u deep and a kerb 8 u wide beside it is no stair (rp_downtown_re, 100 1888): what goes up and comes down again at once is no step; a step 16 u deep before a drop is one",
+			func = function()
+				local wide = 8
+				local function tunnel(_, y)
+					if y >= 49 and y < 83 then return -531 end
+					return y >= 99 and y < 99 + wide and -512 or -520
+				end
+
+				local area = T(1, -643, 52, 409, 124, -520)
+				area.zNE, area.zSE = -526, -516
+				expect(picked({area}, tunnel)).to.equal("")
+				wide = 16
+				expect(picked({area}, tunnel)).to.equal("1")
+			end
+		},
+		{
 			name = "NM-18 stairs: five treads that climb 7 u each are ONE flight, bottom first, with its rise, its steps and its riser",
 			func = function()
 				local fl = NS.Detect(flight(5, 7), {})

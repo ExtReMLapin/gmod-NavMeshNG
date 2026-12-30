@@ -49,17 +49,43 @@ function W.trial()
 	return ready ~= nil and ready.trial == true
 end
 
--- who made the mesh of the map, for the title
-function W.source()
-	local path = "maps/" .. game.GetMap() .. ".nav"
+-- where the mesh of the map comes from, for the title: the file the engine takes, in its order (NavSave.LoadedNav). F = {exists(path, where), addons, folders, games}
+function CM.From(F, map)
+	local nav, bsp = "maps/" .. map .. ".nav", "maps/" .. map .. ".bsp"
 
-	if file.Exists(path, "MOD") then return "garrysmod/maps" end
-
-	for _, a in ipairs(engine.GetAddons()) do
-		if a.mounted and file.Exists(path, a.title) then return a.title end
+	local function addonOf(path)
+		for _, a in ipairs(F.addons) do
+			if a.mounted and F.exists(path, a.title) then return "the addon \"" .. a.title .. "\" (Workshop " .. a.wsid .. ")" end
+		end
 	end
 
-	return file.Exists(path, "BSP") and "packed in the map" or "an addon folder"
+	if F.exists(nav, "MOD") then return "from the file garrysmod/" .. nav end
+
+	local addon = addonOf(nav)
+
+	if addon then return "from " .. addon end
+
+	if F.exists(nav, "BSP") then
+		addon = addonOf(bsp)
+
+		return "packed in the map " .. map .. ".bsp" .. (addon and ", of " .. addon or "")
+	end
+
+	for _, folder in ipairs(F.folders) do
+		if F.exists("addons/" .. folder .. "/" .. nav, "MOD") then return "from the addon folder addons/" .. folder end
+	end
+
+	for _, g in ipairs(F.games) do
+		if g.mounted and F.exists(nav, g.folder) then return "from the game " .. g.title end
+	end
+
+	return "no file: it was made while the map runs"
+end
+
+function W.source()
+	local _, folders = file.Find("addons/*", "MOD")
+
+	return CM.From({exists = file.Exists, addons = engine.GetAddons(), folders = folders or {}, games = engine.GetGames()}, game.GetMap())
 end
 
 function W.generate(ply, done)

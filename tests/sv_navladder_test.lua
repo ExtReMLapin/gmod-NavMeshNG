@@ -96,11 +96,18 @@ local function f32(v)
 end
 
 -- a BSP that holds only brushes: {box = {x0, y0, z0, x1, y1, z1}, contents}; returns read(offset, length)
+-- b.more: planes {nx, ny, nz, d} beside the six of the box
 local function brushBsp(brushes)
 	local planes, sides, list, np = {}, {}, {}, 0
 
 	for _, b in ipairs(brushes) do
 		local first = np
+
+		for _, p in ipairs(b.more or {}) do
+			planes[#planes + 1] = f32(p[1]) .. f32(p[2]) .. f32(p[3]) .. f32(p[4]) .. i32(0)
+			sides[#sides + 1] = u16(np) .. u16(0) .. u16(-1) .. u16(0)
+			np = np + 1
+		end
 
 		for axis = 1, 3 do
 			for s = -1, 1, 2 do
@@ -112,7 +119,7 @@ local function brushBsp(brushes)
 			end
 		end
 
-		list[#list + 1] = i32(first) .. i32(6) .. i32(b.contents)
+		list[#list + 1] = i32(first) .. i32(np - first) .. i32(b.contents)
 	end
 
 	local lumps = {[1] = table.concat(planes), [18] = table.concat(list), [19] = table.concat(sides)}
@@ -191,6 +198,75 @@ return ({
 				local none, why = NB.LadderBoxes(function() return string.rep("x", 2000) end)
 				expect(none).to.beNil()
 				expect(why).to.contain("VBSP")
+			end
+		},
+		{
+			name = "NavBsp.LadderBoxes: a ladder that leans or that is turned gives its real faces, their middle at the top and at the bottom; one whose wide face is straight gives its box alone (a wedge, a bevelled edge)",
+			func = function()
+				local LADDER = 0x20000000
+				-- 8 u thick, 32 wide, 100 high, the top 100 u further along x: 45 degrees
+				local k = 1 / math.sqrt(2)
+				local leans = {box = {0, 0, 0, 108, 32, 100}, contents = LADDER, more = {{-k, 0, k, 0}, {k, 0, -k, 8 * k}}}
+				-- 32 wide, 4 thick, its face towards (-0.6, -0.8), seen from above
+				local turned = {box = {-20, -20, 0, 40, 40, 128}, contents = LADDER, more = {{-0.6, -0.8, 0, 0}, {0.6, 0.8, 0, 4}, {0.8, -0.6, 0, 16}, {-0.8, 0.6, 0, 16}}}
+				local wedge = {box = {0, 0, 0, 100, 4, 100}, contents = LADDER, more = {{-k, 0, k, 0}}}
+				local boxes = NB.LadderBoxes(brushBsp({leans, turned, wedge, {box = {0, 0, 0, 32, 4, 128}, contents = LADDER}}))
+				expect(#boxes).to.equal(4)
+				expect(boxes[3].faces).to.beNil()
+				expect(boxes[4].faces).to.beNil()
+				expect(#boxes[1].faces).to.equal(2)
+
+				local up, under = boxes[1].faces[1], boxes[1].faces[2]
+				expect(up.nx).to.equal(-1) -- the side one climbs from first: the one that looks up
+				expect(under.nx).to.equal(1)
+				expect(near(up.x, 100, 0.1) and near(up.y, 16, 0.1) and near(up.bx, 0, 0.1) and near(up.by, 16, 0.1)).to.beTrue()
+				expect(near(up.width, 32, 0.1)).to.beTrue()
+				expect(#boxes[2].faces).to.equal(2)
+
+				-- a straight one that the mapper turned as a whole: its ends lean too (zs_backrooms, 2118 496 96)
+				local c, s = math.cos(math.rad(12)), math.sin(math.rad(12))
+				local whole = NB.LadderBoxes(brushBsp({{box = {0, 0, -9 * s, 8 * c + 168 * s, 24, 168 * c}, contents = LADDER, more = {{-c, 0, s, 0}, {c, 0, -s, 8}, {s, 0, c, 168}, {-s, 0, -c, 0}}}}))
+				expect(whole[1].faces).to.exist()
+				expect(#whole[1].faces).to.equal(2)
+				expect(near(whole[1].faces[1].x - whole[1].faces[1].bx, (168 * c + 9 * s) * s / c, 1)).to.beTrue()
+				expect(near(whole[1].faces[1].width, 24, 0.1)).to.beTrue()
+
+				for _, f in ipairs(boxes[2].faces) do
+					local s = f.nx < 0 and -1 or 1
+					expect(near(f.nx, 0.6 * s, 0.001) and near(f.ny, 0.8 * s, 0.001) and near(f.width, 32, 0.1)).to.beTrue()
+					expect(near(f.x, s < 0 and 0 or 2.4, 0.1) and near(f.y, s < 0 and 0 or 3.2, 0.1) and near(f.bx, f.x, 0.1)).to.beTrue()
+				end
+			end
+		},
+		{
+			name = "a ladder brush that leans (zs_backrooms: 18 u; one at 45 degrees): the ladder follows it from the floor at its foot to the one at its top; a turned one looks where its face does",
+			func = function()
+				-- the wall begins at x = 200, its roof at 200
+				local W = world({{200, -200, 600, 200, 0, 200}})
+				local function face(x, bx) return {nx = -1, ny = 0, x = x, y = 0, bx = bx, by = 0, width = 32, over = true} end
+				local list = find(W, {boxes = {{0, -16, 0, 200, 16, 200, faces = {face(192, 0), {nx = 1, ny = 0, x = 200, y = 0, bx = 8, by = 0, width = 32}}}}})
+				expect(#list).to.equal(1)
+				expect(list[1].nx).to.equal(-1)
+				expect(near(list[1].x, 192) and near(list[1].bx, 0)).to.beTrue()
+				expect(list[1].bottom[1] < 0).to.beTrue()
+				expect(list[1].bottom[3]).to.equal(0)
+				expect(list[1].top[3]).to.equal(200)
+				-- it goes on 100 u over the roof: its upper end is where it passes the roof
+				list = find(W, {boxes = {{0, -16, 0, 300, 16, 300, faces = {face(290, -10)}}}})
+				expect(#list).to.equal(1)
+				expect(near(list[1].x, 190) and near(list[1].bx, -10)).to.beTrue()
+				-- a slab over the way up
+				expect(#find(world({{200, -200, 600, 200, 0, 200}, {60, -200, 120, 200, 120, 130}}), {boxes = {{0, -16, 0, 200, 16, 200, faces = {face(192, 0)}}}})).to.equal(0)
+
+				-- a body is a box along x and y: aslant to it, it stands farther
+				local c = NL.FromBox({180, -10, 0, 200, 10, 200, faces = {{nx = -0.6, ny = -0.8, x = 190, y = 0, bx = 190, by = 0, width = 32}}})
+				expect(#c).to.equal(1)
+				expect(near(c[1].sx, 190 - 0.6 * 1.4 * NL.STAND) and near(c[1].sy, -0.8 * 1.4 * NL.STAND)).to.beTrue()
+
+				-- when its real faces give no way (here they are in the wall), its box is tried as before
+				list = find(world({BUILDING}), {boxes = {{246, 274, 0, 250, 306, 200, faces = {{nx = 1, ny = 0, x = 260, y = 290, bx = 256, by = 290, width = 32}}}}})
+				expect(#list).to.equal(1)
+				expect(list[1].nx).to.equal(-1)
 			end
 		},
 		{

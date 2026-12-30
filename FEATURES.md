@@ -71,6 +71,7 @@ A hook gives the areas that changed, so that a bot computes its path again: [API
 | Case | What is done | Seen on |
 |---|---|---|
 | ladders | one from each floor to the next, on the right side, also under a hatch or over a dumpster | `gm_k9`, `rp_downtown_v2` |
+| ladders that lean, or that are not in line with the grid | the ladder of the navmesh leans and turns with them | `zs_backrooms`, `gm_ethereal_forest`, `rp_apocalypse` |
 | ladders one can only go down | bots go down, never up | `gm_k9`, `d2_prison_01` |
 | ladders nobody can use: a seat of a crane, a climbable fence with nothing to stand on | left out | `d2_coast_04`, `rp_city17_build210` |
 | Left 4 Dead maps | their ladders, and the order of the files of Left 4 Dead 2 and Contagion | tried on a converted map only |
@@ -78,7 +79,7 @@ A hook gives the areas that changed, so that a bot computes its path again: [API
 | invisible floors that close a map from below | left out, unless one walks there or the mapper put NPC nodes there | `gm_white_forest_valley`, `d1_canals_03` |
 | terrain | no mesh under the ground; one with the `nodraw` texture is a floor, the game draws it | `d2_coast_12`, `d2_coast_11` |
 | low passages, down to 39 u | in the mesh, marked "crouch" | `gm_late`, `d2_prison_03` |
-| stairs | the whole flight is marked; a ramp, a roof, a rock or a box is not | `gm_construct`, `gm_chinatown3` |
+| stairs | the whole flight is marked; a ramp, a roof, a rock, a box or a kerb beside a gutter is not | `gm_construct`, `gm_chinatown3`, `rp_downtown_re` |
 | jumps and falls | links up to 54 u high, 150 u across or 200 u down, one way when nobody comes back | `gm_construct` |
 | window sills | linked, open or behind a pane | `gm_blighthouse_pr` |
 | folding stairs, drawbridges | their floor is in the mesh, wherever they are at that moment | `gm_lakeview` |
@@ -105,7 +106,7 @@ They can look like bugs. They are not.
 
 | Choice | Why |
 |---|---|
-| **Any other navmesh is replaced**, also one shipped with the map | one rule for every map. The old file is copied first; `navmeshng_nav_save confirm` keeps a mesh made by hand, `navmeshng_navboot 0` stops all of it |
+| **Any other navmesh is replaced**, also one shipped with the map | one rule for every map. The old file is copied first; `navmeshng_nav_save confirm` keeps a mesh made by hand, `navmeshng_navboot 0` stops all of it, the search of the rooms too |
 | **A new version makes each mesh again, once** | otherwise the fixes would never reach a server that already has a mesh |
 | **Made for a player's body** | a NextBot smaller than that gets no area where only it would fit |
 | **No mesh at the bottom of a lake or a pool**, deeper than 64 u | a NextBot does not swim: it would walk on the bottom. Water that rises and falls is another matter, see above |

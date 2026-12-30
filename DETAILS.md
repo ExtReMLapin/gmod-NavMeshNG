@@ -199,7 +199,7 @@ Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. Fr
 - **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone). A stop holds until the next map: another addon cannot start a generation meanwhile, only this button or `navmeshng_nav_prepare generate`;
 - **the settings of the server**, kept from one start to the next: automatic generation, fast generation (off = engine raycasts only, slower, the same mesh), save, progress bar, in/out map, rooms, shockwave.
 
-To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console.
+To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console. The in/out map and the rooms are not computed either: those kept from before are read, the others come with "Generate now", their own button, or a click of the tool "Buildings and rooms".
 
 Below, it draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (boxes with colours of their own: red indoors, green outdoors, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own drawings on, on their own screen: no `sv_cheats`, nothing changes for the others.
 
@@ -221,7 +221,7 @@ In the tool gun, category NavMeshNG, for super admins: the navmesh that came wit
 
 - **Reload (R)**: makes ours. It asks once more first, in large on the screen and on the tool gun. Bots use ours meanwhile; at the end the navmesh of the map is loaded again from its file. The engine freezes for that: 1.7 s for the 11 835 areas of `gm_lakeview`.
 - **Left click**: draws the one of the map. **Right click**: draws ours. The clicks change the drawing only.
-- At the top right: which one is drawn, the areas, links and ladders of both, and the legend.
+- At the top right: which one is drawn, where the one of the map comes from (which addon, the map itself, a file of the server), the areas, links and ladders of both, and the legend.
 
 Nothing is written on the disk. The two drawings go away when the map changes or gets another navmesh.
 
@@ -263,4 +263,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 332 pass and 26 are skipped because they need another addon or a map of their own. The 39 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 340 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

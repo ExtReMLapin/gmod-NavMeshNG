@@ -16,7 +16,7 @@
 --   NavMeshNG.NavBsp.ByTouch(read) / MapByTouch(opt) -> function(name) -> bool | nil, why     does a trigger open the door of this name for whoever comes near
 --   NavMeshNG.NavBsp.Header(read) -> the header, its lumps in the usual order | nil, why
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19), and those of the
---                                                                                           func_simpleladder of Left 4 Dead, with nx, ny = the side it is climbed from
+--                                                                                           func_simpleladder of Left 4 Dead, with nx, ny = the side it is climbed from. faces = the real faces of one that leans or is turned
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.PropBoxes(read, opt) / MapPropBoxes(opt)     the boxes of the static props with room for an area on top (seeds: NG.PropSeeds); ModelBox(model)
 --   NavMeshNG.NavBsp.StaticProps(read, {find}) / MapLadderProps()                             the static props whose model has that word in its name (the ladders one sees: sv_navladder.lua)
@@ -43,6 +43,7 @@ NB.LUMP = {PLANES = 1, TEXDATA = 2, VERTEXES = 3, TEXINFO = 6, FACES = 7, EDGES 
 
 
 local byte, sub, floor, huge = string.byte, string.sub, math.floor, math.huge
+local abs, max, min = math.abs, math.max, math.min
 local band = bit.band
 
 local function u8(s, i) return byte(s, i) end
@@ -583,6 +584,102 @@ local function simpleLadders(read, header)
 	return found
 end
 
+-- The faces of a ladder brush that one climbs, when its widest one leans or is turned: {{nx, ny (level), over (it looks up), x, y (its middle at the top), bx, by (at the bottom), width}, ...}, those that look up first;
+-- nil when that face is straight along x or y: its box says it all. ps = its planes {nx, ny, nz, d}
+local function leaningFaces(ps)
+	local pts = {}
+
+	for i = 1, #ps - 2 do
+		for j = i + 1, #ps - 1 do
+			for k = j + 1, #ps do
+				local a, b, c = ps[i], ps[j], ps[k]
+				local ux, uy, uz = b[2] * c[3] - b[3] * c[2], b[3] * c[1] - b[1] * c[3], b[1] * c[2] - b[2] * c[1]
+				local det = a[1] * ux + a[2] * uy + a[3] * uz
+
+				if abs(det) > 1e-4 then
+					local vx, vy, vz = c[2] * a[3] - c[3] * a[2], c[3] * a[1] - c[1] * a[3], c[1] * a[2] - c[2] * a[1]
+					local wx, wy, wz = a[2] * b[3] - a[3] * b[2], a[3] * b[1] - a[1] * b[3], a[1] * b[2] - a[2] * b[1]
+					local x, y, z = (a[4] * ux + b[4] * vx + c[4] * wx) / det, (a[4] * uy + b[4] * vy + c[4] * wy) / det, (a[4] * uz + b[4] * vz + c[4] * wz) / det
+					local inside = true
+
+					for _, p in ipairs(ps) do
+						if p[1] * x + p[2] * y + p[3] * z > p[4] + 0.1 then inside = false break end
+					end
+
+					if inside then pts[#pts + 1] = {x, y, z} end
+				end
+			end
+		end
+	end
+
+	local z0, z1 = huge, -huge
+	for _, v in ipairs(pts) do z0, z1 = min(z0, v[3]), max(z1, v[3]) end
+
+	local faces = {}
+
+	for _, p in ipairs(ps) do
+		local level = (p[1] ^ 2 + p[2] ^ 2) ^ 0.5
+
+		if level > 0.5 then
+			local nx, ny = p[1] / level, p[2] / level
+			local on, f0, f1 = {}, huge, -huge
+
+			for _, v in ipairs(pts) do
+				if abs(p[1] * v[1] + p[2] * v[2] + p[3] * v[3] - p[4]) < 0.1 then
+					on[#on + 1] = {v[2] * nx - v[1] * ny, v[3]} -- across the face, and the height
+					f0, f1 = min(f0, v[3]), max(f1, v[3])
+				end
+			end
+
+			local low, high, cs, ch = {huge, -huge}, {huge, -huge}, 0, 0
+
+			for _, v in ipairs(on) do
+				local e = v[2] < f0 + 1 and low or v[2] > f1 - 1 and high
+				if e then e[1], e[2] = min(e[1], v[1]), max(e[2], v[1]) end
+				cs, ch = cs + v[1] / #on, ch + v[2] / #on
+			end
+
+			-- its surface, for its height one: how wide it is
+			table.sort(on, function(a, b) return math.atan2(a[2] - ch, a[1] - cs) < math.atan2(b[2] - ch, b[1] - cs) end)
+			local wide = 0
+			for i, v in ipairs(on) do local n = on[i % #on + 1] wide = wide + (v[1] * n[2] - n[1] * v[2]) / 2 / level / (z1 - z0) end
+
+			local width = f1 - f0 > (z1 - z0) * 0.75 and min(low[2] - low[1], high[2] - high[1]) or 0
+
+			if wide > 1 then
+				local f = {nx = nx, ny = ny, over = p[3] > 0.001, width = width, wide = wide, straight = max(abs(p[1]), abs(p[2])) > 0.999}
+
+				if width > 1 then
+					local function mid(e, z)
+						local s, d = (e[1] + e[2]) / 2, (p[4] - p[3] * z) / level
+
+						return nx * d - ny * s, ny * d + nx * s
+					end
+
+					f.x, f.y = mid(high, z1)
+					f.bx, f.by = mid(low, z0)
+				end
+
+				faces[#faces + 1] = f
+			end
+		end
+	end
+
+	table.sort(faces, function(a, b) return a.wide > b.wide end)
+
+	if not faces[1] or faces[1].straight then return nil end
+
+	local list = {}
+
+	for _, up in ipairs({true, false}) do
+		for _, f in ipairs(faces) do
+			if f.over == up and f.width > 1 and f.wide * 2 >= faces[1].wide then list[#list + 1] = f end
+		end
+	end
+
+	return list[1] and list
+end
+
 -- The ladder brushes: func_ladder and the invisible-ladder texture leave no entity in a compiled map, only a brush with CONTENTS_LADDER. The box comes from the axial planes, which the compiler gives every
 -- brush (its own, or bevels). Not those of a brush entity (a grate of a lift, a func_illusionary, a func_physbox): they are stored around its origin, and most of them move or stop nobody. But for a func_simpleladder
 function NB.LadderBoxes(read, opt)
@@ -613,10 +710,13 @@ function NB.LadderBoxes(read, opt)
 
 		if ladder then
 			local first, count = i32(brushes, o), i32(brushes, o + 4)
-			local b = {}
+			local b, all, aslant = {}, {}, false
 
 			for s = first, first + count - 1 do
 				local p = u16(sides, s * 8 + 1) * 20 + 1
+				local q = {f32(planes, p), f32(planes, p + 4), f32(planes, p + 8), f32(planes, p + 12)}
+				all[#all + 1] = q
+				aslant = aslant or max(abs(q[1]), abs(q[2]), abs(q[3])) < 0.999
 
 				for axis = 0, 2 do
 					local n = f32(planes, p + axis * 4)
@@ -626,7 +726,10 @@ function NB.LadderBoxes(read, opt)
 			end
 
 			if b[1] and b[2] and b[3] and b[4] and b[5] and b[6] then
+				b.faces = aslant and leaningFaces(all) or nil
+
 				if owner then
+					for _, f in ipairs(b.faces or {}) do f.x, f.y, f.bx, f.by = f.x + owner[1], f.y + owner[2], f.bx + owner[1], f.by + owner[2] end
 					for i = 1, 6 do b[i] = b[i] + owner[(i - 1) % 3 + 1] end
 					b.nx, b.ny = owner[4], owner[5]
 				end
