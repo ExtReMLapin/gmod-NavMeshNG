@@ -217,6 +217,50 @@ return ({
 			end
 		},
 		{
+			name = "no spot in a danger: neither in a damage zone, on or off, nor on a floor that the moving water reaches at its highest; beside, above and below them the spots stay",
+			func = function()
+				local NH, NW = NavMeshNG.NavHurt, NavMeshNG.NavWater
+				local at = {
+					zoneOn = Vector(50, 50, 0), besideIt = Vector(150, 50, 0), zoneOff = Vector(1050, 50, 0),
+					flooded = Vector(2050, 50, 0), wetNow = Vector(2050, 50, -180), over = Vector(2050, 50, 60), under = Vector(2050, 50, -400), besideWater = Vector(2150, 50, 0),
+				}
+
+				local function box(x0, z0, x1, z1) return {{x0 = x0, y0 = 0, z0 = z0, x1 = x1, y1 = 100, z1 = z1}} end
+				stub(NH.State, "Zones", function() return {{on = true, solids = box(0, -10, 100, 40)}, {on = false, solids = box(1000, -10, 1100, 40)}} end)
+
+				-- low now (its top at -100), it rises by 150
+				stub(NW, "Entities", function()
+					return {{
+						WorldSpaceAABB = function() return Vector(2000, 0, -200), Vector(2100, 100, -100) end,
+						GetPos = function() return Vector(2050, 50, -150) end,
+						GetInternalVariable = function(_, name) return ({m_vecPosition1 = Vector(2050, 50, -150), m_vecPosition2 = Vector(2050, 50, 0)})[name] end,
+					}}
+				end)
+
+				stub(HD, "Compute", function(a) return {{at[a.id], 1}} end)
+
+				local function kept()
+					local list, left = {}, {}
+					for name in pairs(at) do list[#list + 1] = fakeArea(name) end
+					local r = HD.Apply(list)
+					for _, a in ipairs(list) do if #a.spots > 0 then left[#left + 1] = a.id end end
+					table.sort(left)
+					expect(r.spots).to.equal(#left)
+					expect(r.areas).to.equal(#left)
+
+					return table.concat(left, " ")
+				end
+
+				setCvar("navmeshng_navhurt", 1)
+				setCvar("navmeshng_navwater", 1)
+				expect(kept()).to.equal("besideIt besideWater over under")
+				setCvar("navmeshng_navhurt", 0) -- the switch of each: a floor like any other
+				expect(kept()).to.equal("besideIt besideWater over under zoneOff zoneOn")
+				setCvar("navmeshng_navwater", 0)
+				expect(kept()).to.equal("besideIt besideWater flooded over under wetNow zoneOff zoneOn")
+			end
+		},
+		{
 			name = "Start: refused while one runs; Cancel stops it and removes the timer; a mesh that changed under the run stops it with a reason, no Lua error",
 			func = function()
 				stubCompute()

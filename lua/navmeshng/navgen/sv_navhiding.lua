@@ -9,7 +9,8 @@
 -- The rule: for each of the four sides of an area, take the extent covered by neighbours that link back (a one-way link is a "jump down" and counts as a wall; a jump area
 -- is ignored); a corner whose two sides both leave at least 20 u of free edge is "a corner with walls on both sides"; the spot sits 12.5 u in from that corner. It is
 -- IN_COVER (1) when 8 or more of 16 rays of 100 u (from 35.5 u up, rising 35.5 u) hit the world, or when a ceiling is within 20 u; else EXPOSED (8). Areas with the attributes
--- JUMP (2) or DONT_HIDE (512) get none. No sniper kinds (the engine's analysis adds them; nothing reads them yet except the soldier's dominance code).
+-- JUMP (2) or DONT_HIDE (512) get none. One thing the engine does not do: no spot where a damage zone hurts or where the moving water comes, whatever their state now (the spots are saved, a
+-- danger that is off comes back). No sniper kinds (the engine's analysis adds them; nothing reads them yet except the soldier's dominance code).
 --
 --   HD.Compute(area) -> {{pos, flags}, ...}      the spots the engine rule gives for one area (no write)
 --   HD.Apply(areas, opts) -> {areas, spots, in_cover, exposed, skipped}
@@ -146,25 +147,43 @@ function HD.Compute(a)
 	return spots
 end
 
+-- the damage zones, on or off, and all the moving water can fill; each switch (navmeshng_navhurt, navmeshng_navwater) takes its own away
+local function dangers()
+	return table.Add(NavMeshNG.NavHurt.Solids() or {}, NavMeshNG.NavWater.Reach())
+end
+
+local function inDanger(list, p)
+	local touches = NavMeshNG.NavHurt.Touches
+
+	for i = 1, #list do
+		if touches(list[i], p.x, p.y, p.z) then return true end
+	end
+
+	return false
+end
+
 function HD.Apply(areas, opts)
 	opts = opts or {}
 	local every = opts.every or 50
+	local danger = dangers()
 	local r = {areas = 0, spots = 0, in_cover = 0, exposed = 0, skipped = 0, scanned = 0}
 
 	for i, a in ipairs(areas) do
 		if #a:GetHidingSpots(9) > 0 then
 			r.skipped = r.skipped + 1
 		else
-			local list = HD.Compute(a)
+			local before = r.spots
 
-			if #list > 0 then r.areas = r.areas + 1 end
+			for _, s in ipairs(HD.Compute(a)) do
+				if not inDanger(danger, s[1]) then
+					a:AddHidingSpot(s[1], s[2])
+					r.spots = r.spots + 1
 
-			for _, s in ipairs(list) do
-				a:AddHidingSpot(s[1], s[2])
-				r.spots = r.spots + 1
-
-				if s[2] == HD.IN_COVER then r.in_cover = r.in_cover + 1 else r.exposed = r.exposed + 1 end
+					if s[2] == HD.IN_COVER then r.in_cover = r.in_cover + 1 else r.exposed = r.exposed + 1 end
+				end
 			end
+
+			if r.spots > before then r.areas = r.areas + 1 end
 		end
 
 		if opts.yield and i % every == 0 then opts.yield(i, #areas) end

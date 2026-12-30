@@ -8,6 +8,7 @@
 --   NW.Plan(list) -> {{i, j}, ...}     pure: the links to cut. list[i] = {deep, x, y, z, to = {j, ...}, up = {j, ...} (by a ladder)}
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
+--   NW.Reach() -> {box, ...}           all the water can fill, from its lowest to its highest place; a box = {x0, y0, z0, x1, y1, z1} (as NH.Touches takes it); empty with navmeshng_navwater 0
 --   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, the ladders that are off too (sv_navladderoff.lua)
 --   NW.Watch() / Start() / Pause()     the look of every second; from the beginning; until the next mesh
 -- Test seams: NW.State.
@@ -58,6 +59,24 @@ function State.Waters()
 	for i, e in ipairs(NW.Entities()) do
 		local lo, hi = e:WorldSpaceAABB()
 		list[i] = {x0 = lo.x, y0 = lo.y, x1 = hi.x, y1 = hi.y, key = e:EntIndex() .. " " .. tostring(e:GetPos()) .. " " .. tostring(e:GetAngles())}
+	end
+
+	return list
+end
+
+function NW.Reach()
+	local list = {}
+
+	for i, e in ipairs(NavMeshNG.Cvar("navmeshng_navwater") == 1 and NW.Entities() or {}) do
+		local lo, hi = e:WorldSpaceAABB()
+		local z, down, rise = e:GetPos().z, 0, 0
+
+		for _, name in ipairs({"m_vecPosition1", "m_vecPosition2"}) do -- the two ends of its travel
+			local p = e:GetInternalVariable(name)
+			if isvector(p) then down, rise = math.min(down, p.z - z), math.max(rise, p.z - z) end
+		end
+
+		list[i] = {x0 = lo.x, y0 = lo.y, z0 = lo.z + down, x1 = hi.x, y1 = hi.y, z1 = hi.z + rise}
 	end
 
 	return list

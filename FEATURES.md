@@ -33,6 +33,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 |---|---|---|
 | **toxic water, a live cable** (`trigger_hurt`) | areas of their own, cut along the danger, marked "avoid" while it is on | `d1_canals_05` |
 | **water that rises or falls** | the floor under it is in the mesh; while it is covered no path leads in, and the ways out stay | `d1_canals_03` |
+| a hiding spot in one of these two dangers, where the engine puts them too | none there, whatever the state of the danger: toxic water that is off comes back, a dry floor gets flooded | `d1_canals_05`: 203 of 1 250 spots; `d1_canals_03`: 67 of 763 |
 | invisible floors that close a map under its terrain | no mesh, except where one really walks | `gm_white_forest_valley` |
 | a terrain with the invisible texture (`nodraw`) | a floor like any other: the game draws it all the same | `d2_coast_11`: a heap in a tunnel, bare before |
 | walls made of entities: glass, `func_brush`, breakables, props fixed in place | the way is closed | `rp_downtown_v4c_v2` |
