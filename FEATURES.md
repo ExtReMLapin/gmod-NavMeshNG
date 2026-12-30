@@ -43,6 +43,7 @@ How each part works: [DETAILS.md](DETAILS.md). Every flag of an area: [the table
 | keeps bots out of a door that is not locked, or of an open sliding gate | they go through | `gm_late`, `ep2_outland_05` |
 | forgets, on a new mesh, that a locked door is blocked (`prop_door_rotating`) | it is blocked again | `gm_late` |
 | `func_nav_avoid` and `func_nav_prefer` erase the other marks under them, and do nothing on a new mesh | both repaired, `func_nav_blocker` too | `d1_canals_05` |
+| works out once which areas are under water, when it reads the file: never on a new mesh, never again when the water moves | `CNavArea:IsUnderwater()` looks at the water as it is now | `d1_canals_03` |
 | erases marks when it loads a mesh with stairs | the marks of the file are put back | `rp_downtown_v4c_v2` |
 
 ## A mesh that follows the map

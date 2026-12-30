@@ -67,7 +67,7 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navboot_save` | 1 | save the mesh in `maps/` |
 | `navmeshng_navboot_progress` | 1 | progress bar for the players |
 | `navmeshng_navboot_server_only` | 1 | the commands work from the server console only (or rcon, or the host), except those of the panel |
-| `navmeshng_detour` | 1 | `navmesh.BeginGeneration()` leads here |
+| `navmeshng_detour` | 1 | `navmesh.BeginGeneration()` leads here, `CNavArea:IsUnderwater()` follows the water |
 | `navmeshng_zones` | 1 | indoors / outdoors |
 | `navmeshng_rooms` | 1 | buildings and rooms |
 | `navmeshng_navgen_provider` | 1 | read the walls and floors in the map file, about two times faster; 0 = engine traces only, same mesh |
@@ -121,7 +121,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: on a dedicated server, 15 s for `gm_construct`, 2 minutes for `gm_white_forest_valley` (34 000 areas). It is done once per map, and again when an update changes the mesh.
 - A NextBot must give `PathFollower:Compute` a cost function, or it takes no ladder and does not see "avoid" ([example](CONTRACT.md#ask-for-a-path)). The climb itself is up to its code.
-- Tests: 1 355 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 356 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

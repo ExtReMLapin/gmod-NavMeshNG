@@ -167,7 +167,7 @@ The engine also sizes its area lookup grid only when it loads a `.nav` ([issue 7
 
 ## Calls to the engine's generator
 
-A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Save()` writes the mesh without the marks of the moment. `navmesh.Load()` and `navmesh.Reset()` also update the hooks of [API.md](API.md). The console command `nav_generate` is still the engine's. `navmeshng_detour 0` leaves the library untouched. After a person has stopped a generation, the call is refused until the next map (the console says so).
+A gamemode or an addon that calls `navmesh.BeginGeneration()` gets this generator, and the mesh is saved as at map start. `navmesh.IsGenerating()` is true while it runs, or while the engine generates. The walkable seeds (`navmesh.AddWalkableSeed`) and `navmesh.SetPlayerSpawnName` are used as seeds. `navmesh.Save()` writes the mesh without the marks of the moment. `navmesh.Load()` and `navmesh.Reset()` also update the hooks of [API.md](API.md). The console command `nav_generate` is still the engine's. `CNavArea:IsUnderwater()` looks at the water when it is called, 1 u over the floor under the centre, as the engine does once when it reads a file (1.4 to 2.8 us a call instead of 0.2). `navmeshng_detour 0` leaves the library untouched. After a person has stopped a generation, the call is refused until the next map (the console says so).
 
 ## Indoors and outdoors
 
@@ -266,4 +266,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 355 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). What [CONTRACT.md](CONTRACT.md) says of the path search of the game is checked by `tests/jobs/contract_job.lua`, which runs the examples of the page. The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 356 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). What [CONTRACT.md](CONTRACT.md) says of the path search of the game is checked by `tests/jobs/contract_job.lua`, which runs the examples of the page. The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

@@ -2,6 +2,10 @@
 
 What changes for a user, release after release.
 
+## Not released yet
+
+- `CNavArea:IsUnderwater()` tells the truth: on a new navmesh at once (the game answered false everywhere until the next start of the map), and when the water rises or goes down.
+
 ## 2026-12-30, second release
 
 The navmeshes are kept: nothing is made again.

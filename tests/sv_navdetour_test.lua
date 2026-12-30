@@ -47,6 +47,59 @@ return ({
 			end
 		},
 		{
+			name = "IsUnderwater asks the world when it is called: true on an area made in Lua over the bottom of a lake (the engine knows it only once the .nav has been read again), false on dry ground; it follows water that rises and goes down; the engine's answer with the switch off",
+			func = function()
+				local made, ground = {}, nil
+				local realHeight, realContents = navmesh.GetGroundHeight, util.PointContents
+				local spawn = ents.FindByClass("info_player_start")[1]:GetPos()
+
+				-- a floor of the map, under water or not
+				local function floor(wet)
+					for x = -4000, 4000, 250 do
+						for y = -4000, 4000, 250 do
+							local t = util.TraceLine({start = Vector(x, y, spawn.z + 60), endpos = Vector(x, y, spawn.z - 600), mask = MASK_SOLID_BRUSHONLY})
+							local h = t.Hit and not t.StartSolid and realHeight(t.HitPos)
+							if h and (bit.band(realContents(Vector(x, y, h + 1)), MASK_WATER) ~= 0) == wet then return Vector(x, y, h) end
+						end
+					end
+				end
+
+				local function area(p)
+					local a = navmesh.CreateNavArea(p - Vector(20, 20, 0), p + Vector(20, 20, 0))
+					made[#made + 1] = a
+
+					return a
+				end
+
+				local ok, err = pcall(function()
+					setCvar(1)
+					local lake, dry = area(floor(true)), area(floor(false))
+					expect(ORIG.IsUnderwater(lake)).to.beFalse() -- the bug
+					expect(lake:IsUnderwater()).to.beTrue()
+					expect(dry:IsUnderwater()).to.beFalse()
+
+					-- the water comes over the dry one, up to 3 u over its floor, and goes; the floor is 2 u under the area, and the engine looks 1 u over the floor
+					ground = dry:GetCenter().z - 2
+					local level = ground + 3
+					navmesh.GetGroundHeight = function() return ground end
+					util.PointContents = function(p) return p.z == ground + 1 and p.z <= level and CONTENTS_WATER or 0 end
+					expect(dry:IsUnderwater()).to.beTrue()
+					level = ground
+					expect(dry:IsUnderwater()).to.beFalse()
+					navmesh.GetGroundHeight = function() return nil end -- no floor under it: as the engine
+					expect(dry:IsUnderwater()).to.beFalse()
+
+					navmesh.GetGroundHeight, util.PointContents = realHeight, realContents
+					setCvar(0)
+					expect(lake:IsUnderwater()).to.beFalse()
+				end)
+
+				navmesh.GetGroundHeight, util.PointContents = realHeight, realContents
+				for _, a in ipairs(made) do a:Remove() end
+				if not ok then error(err, 0) end
+			end
+		},
+		{
 			name = "BeginGeneration starts our generation; with the switch off the engine's",
 			func = function()
 				local engine = calls("BeginGeneration")

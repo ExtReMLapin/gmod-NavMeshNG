@@ -30,6 +30,7 @@ The calls for the rooms and the indoors are in [API.md](API.md), the reasons of 
 | no link that leads in, no `NAV_MESH_AVOID` | a place one cannot walk to (a roof) | does not choose it as a goal |
 | a link one way only | one falls or jumps there and cannot come back the same way | thinks before it goes |
 | a ladder that `area:GetLadders()` does not give, or with no area at its other end | it cannot be taken from this area, or not now | forgets it |
+| `area:IsUnderwater()` | the floor is wet **now**, an inch of water or toxic water included. With this addon it follows the water; the game alone answers false on a new mesh, and never changes its answer afterwards | nothing to do: where it is too deep there is no area, or no link in |
 | `NAV_MESH_CROUCH` | a standing body does not fit | crouches |
 | `NAV_MESH_STAIRS` | stairs | walks up, does not jump |
 | `NAV_MESH_NO_JUMP`, `NAV_MESH_PRECISE`, `NAV_MESH_CLIFF` | low ceiling; narrow, walk straight; beside a drop of 300 u or more with no railing | takes care |
@@ -202,7 +203,6 @@ end)
 - **A ladder that ends behind something one can break**: it is not cut.
 - **What others change**: another addon (`MarkAsBlocked`, `Disconnect`...), or the map that switches a `func_nav_*` brush, is in the mesh but not in our hook.
 - **A body larger than a player's** (26 u wide, 72 u high, 36.5 u crouched): the mesh is not made for it.
-- `area:IsUnderwater()` answers false for every area of a new mesh, until the next start of the map. Ask `util.PointContents(area:GetCenter() + Vector(0, 0, 2))`.
 - `area:GetLightIntensity()` is 1 everywhere: the light is not computed.
 - The numbers of the areas have holes: go through `navmesh.GetAllNavAreas()`, not from 1 to `GetNavAreaCount()`.
 
@@ -226,4 +226,4 @@ if info and info.ours then ... end
 
 On another navmesh, the water, the dangers, the doors and the ladders are followed too, but the areas are not cut around them: a mark may cover a larger floor, or be missing. What one can break is not followed there.
 
-A server can turn a part off: `navmeshng_navbreak` (what breaks), `navmeshng_navgate` (doors and hatches, but a locked `prop_door_rotating` is marked by the game), `navmeshng_navwater` (water), `navmeshng_navhurt` (dangers), `navmeshng_navtrain` (trains). All are on by default.
+A server can turn a part off: `navmeshng_navbreak` (what breaks), `navmeshng_navgate` (doors and hatches, but a locked `prop_door_rotating` is marked by the game), `navmeshng_navwater` (water), `navmeshng_navhurt` (dangers), `navmeshng_navtrain` (trains), `navmeshng_detour` (`IsUnderwater()`). All are on by default.

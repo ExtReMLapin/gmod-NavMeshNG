@@ -5,12 +5,14 @@
 --   Load, Reset       the engine's, then the hooks and caches are told the mesh is another one (not during our own work, which calls them); after Load the marks the engine took off are put back (NB.PutStairs)
 --   Save              the engine's, on the whole mesh: the links the moving water cuts are given back meanwhile (sv_navwater.lua), and the marks of the damage zones are off (sv_navhurt.lua)
 --   IsLoaded          also true once a mesh is ready (the engine only looks at the load of the map)
+--   CNavArea:IsUnderwater   asks the world when it is called. The engine works it out once, when it reads a .nav: false on every area made in Lua, and never right again once water moves (d1_canals_03: 126 areas under water,
+--                     0 said on a new mesh, 87 on one that was read before the water rose). Its own rule: 1 u over the floor under the centre; the same answer on the 18 376 areas of four maps
 -- navmesh.GetPlayerSpawnName needs no detour (the generator reads it). The console command nav_generate is the engine's: Lua cannot take it.
 --   D.Original[name]  the engine's functions
 
 NavMeshNG = NavMeshNG or {}
 
-NavMeshNG.AddCvar("navmeshng_detour", "1", "1 = navmesh.BeginGeneration, IsGenerating, IsLoaded, Load, Reset and the walkable seeds lead to this addon (a gamemode or an addon that asks the engine for a navmesh gets ours). 0 = the engine's functions, untouched")
+NavMeshNG.AddCvar("navmeshng_detour", "1", "1 = navmesh.BeginGeneration, IsGenerating, IsLoaded, Load, Reset and the walkable seeds lead to this addon (a gamemode or an addon that asks the engine for a navmesh gets ours), and CNavArea:IsUnderwater looks at the water as it is now. 0 = the engine's functions, untouched")
 
 local D = NavMeshNG.Detour or {}
 NavMeshNG.Detour = D
@@ -105,6 +107,23 @@ end
 function D.IsLoaded()
 	return D.Original.IsLoaded() or (on() and NavMeshNG.ReadyInfo() ~= nil) or false
 end
+
+local AREA = FindMetaTable("CNavArea")
+D.Original.IsUnderwater = D.Original.IsUnderwater or AREA.IsUnderwater
+
+function D.IsUnderwater(area)
+	if not on() then return D.Original.IsUnderwater(area) end
+
+	local p = area:GetCenter()
+	local z = navmesh.GetGroundHeight(p)
+	if not z then return false end
+
+	p.z = z + 1
+
+	return bit.band(util.PointContents(p), MASK_WATER) ~= 0
+end
+
+AREA.IsUnderwater = D.IsUnderwater
 
 for _, name in ipairs(NAMES) do
 	navmesh[name] = D[name]
