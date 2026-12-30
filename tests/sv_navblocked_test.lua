@@ -225,6 +225,26 @@ return ({
 			end
 		},
 		{
+			name = "BUG: the floor of an air duct 40 u high is no wall: its ceiling touched the test, so the floor under a grate that is broken stayed red for seconds (gm_born, 3438 5252 -168); a ceiling lower than a crouched body is one",
+			func = function()
+				local was, ceiling = util.TraceHull, nil
+				util.TraceHull = function(t) t.output.StartSolid = t.start.z + t.maxs.z >= ceiling end
+
+				local duct = {IsValid = function() return true end, GetSizeX = function() return 26 end, GetSizeY = function() return 13 end, GetCenter = function() return Vector(3438.5, 5252, -167.97) end}
+				local got = {}
+
+				for i, z in ipairs({-128, -131, -133}) do
+					ceiling = z
+					got[i] = NB.State.Test(duct)
+				end
+
+				util.TraceHull = was
+				expect(got[1]).to.beFalse()
+				expect(got[2]).to.beFalse()
+				expect(got[3]).to.beTrue()
+			end
+		},
+		{
 			name = "the marks of a new mesh are found by our own test, whatever its size; the engine's command, which takes the window of a door for a wall, only when that test is off; a run over the mesh before is stopped",
 			func = function()
 				local asked, started, stopped = {}, {}, 0

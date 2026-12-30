@@ -63,6 +63,7 @@ Boards across a passage, the grate of an air duct, a wall one breaks, a pane, a 
 - Once it is broken they are a way like any other. The floor on its top is gone: its areas are blocked and lose their links.
 - What only the map takes away follows the same rule, read in the outputs of the map (the walls that the antlion guards run through in `d2_prison_03`).
 - A thing that a physgun or an input lets go counts as gone, unless it is frozen again in its place.
+- A thin breakable prop that the mapper did not freeze but wedged between two walls (the grates of `gm_born`) follows the same rule.
 
 The game tells when something breaks: no timer looks. A map cleanup closes all of it again. Limits: a nav ladder that ends in such a place is not cut, a prop that a strong blow knocks loose without breaking it is not noticed. `navmeshng_navbreak 0` makes them walls again.
 
@@ -265,4 +266,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 340 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 342 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

@@ -56,6 +56,7 @@ The mesh is made once. Then it changes with the game, at once, and is right agai
 | **a danger that kills at once** (crusher, pit) | they never go in while it is on; one who is inside can leave | `d2_prison_05`, `ep2_outland_06` |
 | **a train that kills** | its track is "avoid" all the time. Lifts, garage doors and slow trams do not count as such trains | `d1_trainstation_06`, `rp_industrial17_v1` |
 | **boards, vent grates, panes, walls one can break** | they do not go through while it stands; they do once it is broken or taken away | `d1_canals_03`, `gm_fugu_lawson` |
+| **a grate that is only wedged in its hole** (the mapper did not freeze it) | the same: thin, held by a wall on both sides, it shuts the way until it breaks. One that lies about or leans against a wall shuts nothing | `gm_born`, `zs_backrooms` |
 | **walls that an event of the map takes away** | the same | `d2_prison_03`, `ep2_outland_12` |
 | **planks one can break** | they walk on it, and under it; once it is broken, they no longer cross the hole | `d1_canals_05` |
 | **garage doors, sliding gates, locked doors** | they do not go through while it is shut and nobody can open it by hand (locked, or worked by a button); they do as soon as it opens | `rp_downtown_v4c_v2`, `ep2_outland_05` |

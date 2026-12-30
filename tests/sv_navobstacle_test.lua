@@ -244,6 +244,49 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a vent grate that the mapper did not freeze but set in its hole stops a body until it breaks (gm_born, 3439 5248 -148; d1_canals_01, ep1_c17_00): thin, upright, a wall on both sides; not a crate, a grate that lies about, one in the open, one nobody can break",
+			func = function()
+				local walls = {["0 1 0"] = 24, ["0 -1 0"] = 24} -- how far the walls are from its middle, in each direction
+				stub(NO, "Wall", function(from, to)
+					local d = to - from
+					local n = d:GetNormalized()
+
+					return (walls[string.format("%d %d %d", math.Round(n.x), math.Round(n.y), math.Round(n.z))] or 9999) <= d:Length()
+				end)
+
+				local function vent(v)
+					v = table.Merge({lo = Vector(-2, -23, -23), hi = Vector(2, 23, 23), motion = true}, v or {})
+					local e = fake(v.class or "prop_physics", v)
+					function e.GetForward() return v.forward or Vector(1, 0, 0) end
+					function e.GetRight() return v.right or Vector(0, -1, 0) end
+					function e.LocalToWorld(_, p) return p end
+					function e.IsSolid() return true end
+					function e.IsMarkedForDeletion() return false end
+					return e
+				end
+
+				expect(NO.Holds(vent())).to.beTrue()
+				expect(NO.Breaks(vent())).to.beTrue()
+				expect(NO.IsFixed(vent())).to.beFalse()
+				expect(NO.Breaks(vent({takedamage = 0}))).to.beFalse()
+				expect(NO.Breaks(vent({map = false}))).to.beFalse()
+				expect(NO.Breaks(vent({group = COLLISION_GROUP_DEBRIS}))).to.beFalse()
+				expect(NO.Breaks(vent({lo = Vector(-23, -23, -23), hi = Vector(23, 23, 23)}))).to.beFalse() -- a crate
+				expect(NO.Breaks(vent({forward = Vector(0, 0, 1), up = Vector(-1, 0, 0)}))).to.beFalse() -- it lies about
+				expect(NO.Breaks(vent({lo = Vector(-2, -8, -8), hi = Vector(2, 8, 8)}))).to.beFalse() -- a plate
+				walls["1 0 0"] = 4
+				expect(NO.Breaks(vent())).to.beFalse() -- it leans against a wall (gm_boreas, a pallet)
+				walls["1 0 0"] = nil
+				-- over a shaft, held on its four sides (zs_backrooms, 1524 2380 -58)
+				local flat = {forward = Vector(0, 0, -1), up = Vector(1, 0, 0)}
+				expect(NO.Breaks(vent(flat))).to.beFalse()
+				walls["1 0 0"], walls["-1 0 0"] = 24, 24
+				expect(NO.Breaks(vent(flat))).to.beTrue()
+				walls["1 0 0"], walls["-1 0 0"], walls["0 -1 0"] = nil, nil, 60
+				expect(NO.Breaks(vent())).to.beFalse()
+			end
+		},
+		{
 			name = "an ammo crate, a thumper and a headcrab canister the mapper put there landed are walls; not a canister that falls later, nor one of them that something carries or a script made; their tops are no floors",
 			func = function()
 				for class, flags in pairs({item_ammo_crate = 0, prop_thumper = 0, env_headcrabcanister = 4096 + 2}) do

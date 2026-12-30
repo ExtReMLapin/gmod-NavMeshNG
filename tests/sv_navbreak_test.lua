@@ -30,6 +30,11 @@ local function fake(class, v)
 	function e.GetSolid() return v.solid or SOLID_VPHYSICS end
 	function e.IsSolid() return (v.solid or SOLID_VPHYSICS) ~= SOLID_NONE and not v.through end
 	function e.IsMarkedForDeletion() return v.marked == true end
+	function e.OBBMins() return Vector(-20, -20, -20) end -- a crate
+	function e.OBBMaxs() return Vector(20, 20, 20) end
+	function e.GetForward() return Vector(1, 0, 0) end
+	function e.GetRight() return Vector(0, -1, 0) end
+	function e.GetUp() return Vector(0, 0, 1) end
 	function e.GetCollisionGroup() return COLLISION_GROUP_NONE end
 	function e.GetParent() return v.parent or NULL end
 	function e.CreatedByMap() return v.map ~= false end

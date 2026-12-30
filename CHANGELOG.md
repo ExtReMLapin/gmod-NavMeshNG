@@ -8,7 +8,7 @@ Since the Workshop release of 2026-12-28. Each map makes its navmesh again, once
 
 **The mesh now follows the map while you play**
 
-- What one can break (boards, grates, windows, walls, planks) is no longer a wall for ever: the way is closed while it stands and opens when it breaks.
+- What one can break (boards, grates, windows, walls, planks) is no longer a wall for ever: the way is closed while it stands and opens when it breaks. A grate that the mapper only wedged in its hole counts too.
 - Bots no longer go through a garage door, a sliding gate or a locked door that nobody can open by hand, until it opens. Nor up a ladder under a locked hatch. They walk over a shut trapdoor; when it opens, they go round the hole or drop through it.
 - Water that rises: no path leads into it, and a bot caught there finds the way out.
 - Toxic water, live cables, the way of a train that kills: marked "avoid". No path leads into what kills at once.

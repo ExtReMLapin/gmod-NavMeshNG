@@ -11,6 +11,7 @@
 --   No button is a wall (measured 2026-12-30): on gm_chinatown3 the 257 of them stop no way across an area, a body meets them 8 u at most before its place at the wall; the one as large as a door goes away when pressed.
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
+--   A physics prop the mapper did not freeze is one of them too when it is wedged: thin, breakable, a wall on both sides, on all four when it lies over a shaft (isWedged; gm_born, zs_backrooms).
 --   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break, or an output of the map takes away (NO.Fired): no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
 --   NO.DOORS, NO.BRUSH_DOORS                the classes of the doors, for all who ask for them
 --   NO.DoorPlaces(ent) -> shutPos, shutAng, openPos, openAng | nil     where a door is when shut and when open, wherever it is now; from its parent when it has one, as the game keeps them. nil: no door, or not known
@@ -108,6 +109,52 @@ function NO.IsFixed(ent)
 	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
 end
 
+-- does the map itself (its brushes and static props) stop this line
+function NO.Wall(from, to)
+	return util.TraceLine({start = from, endpos = to, mask = MASK_PLAYERSOLID, filter = function() return false end}).Hit
+end
+
+local WEDGE, PLATE, FREE = 6, 24, 16 -- u: a wall this near its edge holds it; narrower or lower than this it shuts nothing; one that leans against a wall has less than this behind it
+
+-- a grate or a board that the mapper did not freeze but set in its hole: thin, a wall at both its sides (gm_born: vent001), and at all four when it lies over a shaft
+-- (zs_backrooms). Nobody goes through it before it breaks
+local function isWedged(ent, class)
+	if not PHYSICS[class] or not ent:CreatedByMap() or ent:GetSolid() == SOLID_NONE or PASSABLE[ent:GetCollisionGroup()] or IsValid(ent:GetParent()) then return false end
+	if ent:Health() <= 0 or ent:GetInternalVariable("m_takedamage") == 0 then return false end
+
+	local lo, hi = ent:OBBMins(), ent:OBBMaxs()
+	local size = hi - lo
+	local axes = {{size.x, ent:GetForward()}, {size.y, ent:GetRight()}, {size.z, ent:GetUp()}}
+	table.sort(axes, function(a, b) return a[1] < b[1] end)
+
+	local thin, up = axes[1], math.abs(axes[1][2].z)
+	local lies = up > 0.95
+
+	if axes[2][1] < PLATE or thin[1] * 3 > axes[2][1] or up > 0.3 and not lies then return false end
+
+	local mid = ent:LocalToWorld((lo + hi) / 2)
+
+	-- the walls on both sides of its middle along an axis, that far past its edge: both, none, or one
+	local function walls(axis, past)
+		local to = axis[2] * (axis[1] / 2 + past)
+
+		return NO.Wall(mid, mid + to), NO.Wall(mid, mid - to)
+	end
+
+	local function held(axis)
+		local a, b = walls(axis, WEDGE)
+
+		return a and b
+	end
+
+	local front, back = walls(thin, FREE)
+
+	if front or back then return false end
+	if lies then return held(axes[2]) and held(axes[3]) end
+
+	return held(math.abs(axes[2][2].z) < math.abs(axes[3][2].z) and axes[2] or axes[3])
+end
+
 -- does it still stand, solid (where: NO.IsAt)
 function NO.Holds(ent)
 	if not IsValid(ent) or not ent:IsSolid() or ent:IsMarkedForDeletion() then return false end -- in the tick in which it breaks it is still there
@@ -116,7 +163,7 @@ function NO.Holds(ent)
 
 	if class == "func_breakable_surf" and ent:GetInternalVariable("m_bIsBroken") == true then return false end
 
-	return (BREAKABLE[class] or TOGGLED[class]) and NO.KindOf(ent) ~= nil or NO.IsFixed(ent)
+	return (BREAKABLE[class] or TOGGLED[class]) and NO.KindOf(ent) ~= nil or NO.IsFixed(ent) or isWedged(ent, class)
 end
 
 local fired -- of the loaded map, read once
