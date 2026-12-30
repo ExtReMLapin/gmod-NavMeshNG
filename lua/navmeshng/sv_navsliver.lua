@@ -16,7 +16,7 @@
 --                inside it still has a path. The generator's own rule (NG.Keep) only drops small CONNECTED GROUPS (under 16 cells), never a sliver beside a big floor; merging two areas is not
 --                done at run time (an engine area is a fixed rectangle: a merge renumbers the links that sv_navbad, sv_navclear, sv_navobstacle and sv_navrepair hold by id).
 -- (2) PERCH (same convar). A link that climbs MORE than a step (18 u) onto an area narrower than the body is a jump onto a ledge, a railing, a thin tread: nobody plans a walk there. The
---     climbing link is taken away (the way back down stays), unless both areas belong to a staircase flight (sv_navstairs.lua: a riser of 6 to 30 u between two treads). The owner's railing:
+--     climbing link is taken away (the way back down stays), unless both areas belong to a staircase flight (sv_navstairs.lua: a riser of 6 to 30 u between two treads), or the ledge is the sill of a window (a hole in a wall: one goes through). The owner's railing:
 --     zone 8547, 13 u wide on the top of a metal rail, linked up from the floor 32 u lower.
 -- (3) STEEP (navmeshng_navsteep, default 1). A link that climbs or drops more than a step over a run shorter than its height (steeper than 45 degrees) where the body, set down inside either
 --     area or half way between them, starts inside the world: the link is taken away BOTH ways. The owner's shore of gm_lakeview (-870 -575 -30): a displacement slope. Drops the path
@@ -27,7 +27,7 @@
 --   NSL.JudgeSteep(f) -> "steep" | nil              f = {dz, gap, solid (the body starts in the world at one of the three places)}                                         (pure)
 --   NSL.Points(A, half) -> {{x, y}, ...}            NSL.WayRound(out, skip, hops, into, gone) -> bool   (pure) every way through `skip` exists without it
 --   NSL.PlanMesh(areas, yield [, {all = true, walks = NSL.Walks(adj, made)}]) -> plan   the plan of a mesh read by NavRepair.Read on the live world (nothing touched; all: the convars are not asked)
---   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ}, opt.stairEdge(a, b), opt.yield
+--   NSL.Plan(areas, opt) -> plan                    (pure over opt.world) {isolate = {i}, precise = {i}, perch = {{a, b}}, steep = {{a, b}}, stats = {...}}   opt.world = {fits, sweep, stand, floorZ, hole}, opt.stairEdge(a, b), opt.yield
 --   NSL.Run(opt) -> res     NSL.Start() -> bool, why     NSL.Undo() -> n     NSL.Marked(id) -> bool     NSL.Links() -> list     NSL.Count() -> n     NSL.Result() -> res     NSL.Line() -> string | nil
 --   NSL.Summary(res) -> string     NSL.Reset()
 -- Test seams: NSL.State.Areas() -> list, .Busy() -> bool, .World() -> {fits, sweep, stand}, .Budget() -> seconds, .Connect(a, b, side), .Disconnect(a, b), .Sides(a, b) -> list, .Print(line), .Repairing() -> bool.
@@ -47,6 +47,7 @@ NSL.LOW = 36.5 -- u: the top of the crouched body, for the areas marked CROUCH (
 NSL.STEP = 18 -- u: a soldier steps up this much
 NSL.RIDGE = 2 -- places of three along a perch that have void on both long sides
 NSL.FEW = 2 -- places of nine: a narrow area the body fits at no more than this many is a sliver
+NSL.LINTEL, NSL.JAMB = 104, 32 -- u: a narrow area with something this near over it, and a wall this near its two ends, is the sill of a window
 NSL.HOPS = 6 -- the way round that lets an isolated area go
 NSL.SIDE = 14 -- u: the perch test looks for floor this far outside the long edges
 NSL.INTO = 12 -- u: the steep test stands the body this far inside each area
@@ -252,6 +253,28 @@ function NSL.Plan(areas, opt)
 		end
 	end
 
+	local holes = {}
+
+	-- the sill of a window: as narrow as a railing, with a floor lower down on both sides too, but one goes through (gm_blighthouse_pr)
+	local function hole(j)
+		if holes[j] == nil then
+			local B = areas[j]
+			holes[j] = W ~= nil and W.hole ~= nil and min(B.x1 - B.x0, B.y1 - B.y0) < NSL.BODY and W.hole(B)
+		end
+
+		return holes[j]
+	end
+
+	-- the strip under a window, where the body stands at the very edge only
+	local function underHole(i)
+		for _, j in ipairs(out[i]) do
+			local d = areas[j]
+			if zAt(d, (d.x0 + d.x1) / 2, (d.y0 + d.y1) / 2) - zAt(areas[i], (areas[i].x0 + areas[i].x1) / 2, (areas[i].y0 + areas[i].y1) / 2) > NSL.STEP and hole(j) then return true end
+		end
+
+		return false
+	end
+
 	-- (1) slivers
 	for i = 1, n do
 		if i % 64 == 0 then yield() end
@@ -296,7 +319,7 @@ function NSL.Plan(areas, opt)
 
 					local verdict = NSL.JudgeArea({w = w, l = l, fit = fit, along = along})
 
-					if verdict == "isolate" and not NSL.WayRound(out, i, NSL.HOPS, into, gone) then
+					if verdict == "isolate" and (underHole(i) or not NSL.WayRound(out, i, NSL.HOPS, into, gone)) then
 						verdict = "precise"
 						st.bridge = st.bridge + 1
 					end
@@ -368,7 +391,7 @@ function NSL.Plan(areas, opt)
 				local perch = false
 
 				if opt.perch ~= false and dz > NSL.STEP and min(B.x1 - B.x0, B.y1 - B.y0) < NSL.BODY and not stair then
-					perch = NSL.JudgePerch({rise = dz, w = B.x1 - B.x0, l = B.y1 - B.y0, stair = stair, ridge = ridge(j)}) == "perch"
+					perch = NSL.JudgePerch({rise = dz, w = B.x1 - B.x0, l = B.y1 - B.y0, stair = stair, ridge = ridge(j)}) == "perch" and not hole(j)
 
 					if perch then
 						plan.perch[#plan.perch + 1] = {i, j}
@@ -502,6 +525,27 @@ NSL.State.World = function()
 			local r = floorTrace.output
 
 			return r.Hit and not r.StartSolid and r.HitPos.z or nil
+		end,
+		-- is the area in a hole of a wall: something over it, and a wall close to its two ends
+		hole = function(A)
+			local x, y = (A.x0 + A.x1) / 2, (A.y0 + A.y1) / 2
+			local z = zAt(A, x, y) + NSL.STEP
+			mins:SetUnpacked(0, 0, 0)
+			maxs:SetUnpacked(0, 0, 0)
+			from:SetUnpacked(x, y, z)
+
+			local function wall(dx, dy, dz)
+				to:SetUnpacked(x + dx, y + dy, z + dz)
+				util.TraceHull(tr)
+
+				return out.Hit
+			end
+
+			if not wall(0, 0, NSL.LINTEL) then return false end
+
+			local rx, ry = (A.x1 - A.x0) / 2 + NSL.JAMB, (A.y1 - A.y0) / 2 + NSL.JAMB
+
+			return wall(rx, 0, 0) and wall(-rx, 0, 0) or wall(0, ry, 0) and wall(0, -ry, 0)
 		end,
 		fits = function(x, y, z, half, low) return hull(x, y, z, x, y, z, half, low) end,
 		sweep = hull,

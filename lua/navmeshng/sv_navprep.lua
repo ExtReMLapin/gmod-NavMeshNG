@@ -343,6 +343,7 @@ function NP.PlanMesh(W, spec, opt)
 	gopt.yield = phased("rectangles", 0, 0.06)
 	if spec.hurt then NG.MarkHurt(G, spec.hurt) end -- the damage zones: areas of their own (sv_navhurt.lua)
 	if spec.things then NavMeshNG.NavBreak.Mark(G, W, spec.things) end -- what one can break: so are its place and its top (sv_navbreak.lua)
+	if spec.traps then NavMeshNG.NavGate.Mark(G, spec.traps.bare, spec.traps.list) end -- the tops of the trapdoors (sv_navgate.lua)
 	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
 
@@ -798,6 +799,7 @@ function NP.Generate(opts)
 		local NW = NavMeshNG.Require("NavWalkway")
 		local list
 		list, ways = NW.Find(W, {yield = opts.tick and function() opts.tick(0, 1, "sampling") end})
+		if #list > 0 then spec.traps = {bare = W, list = NavMeshNG.NavGate.Floors()} end
 		W = NW.World(W, list)
 	end
 

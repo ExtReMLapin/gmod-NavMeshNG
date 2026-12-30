@@ -3046,7 +3046,27 @@ function NG.LiftCorners(W, x0, y0, x1, y1, zNW, zNE, zSE, zSW, opt)
 	if up > 0 and high + up > NG.FLOAT then
 		local a, b, c, d, over = NG.TiltCorners(P, zNW, zNE, zSE, zSW, step, lift)
 
-		if over < high + up then return a, b, c, d, worst end
+		local all = math.min(a - zNW, b - zNE, c - zSE, d - zSW) > NG.BUMP
+		if over < high + up and not (all and not (opt and opt.rims)) then return a, b, c, d, worst end
+
+		-- steps on several sides: the whole floor would float to clear their edges. Those are other floors: where one stands on the rim and not half a cell further in, it raises nothing (gm_homeofphobia)
+		if not (opt and opt.rims) then
+			local inner = {floor = function(x, y, z)
+				local f = floorFn(x, y, z)
+				if f == nil or f - z <= NG.BUMP then return f end
+
+				local ix = x - x0 < 1 and x + half or x1 - x < 1 and x - half or x
+				local iy = y - y0 < 1 and y + half or y1 - y < 1 and y - half or y
+				if ix == x and iy == y then return f end
+
+				local iz = NG.SurfaceZ(x0, y0, x1, y1, zNW, zNE, zSE, zSW, ix, iy)
+				local g = floorFn(ix, iy, iz)
+
+				return (g == nil or f - z - (g - iz) <= NG.BUMP) and f or nil
+			end}
+
+			return NG.LiftCorners(inner, x0, y0, x1, y1, zNW, zNE, zSE, zSW, {lift = lift, step = step, cell = half * 2, rims = true})
+		end
 	end
 
 	return zNW + up, zNE + up, zSE + up, zSW + up, worst

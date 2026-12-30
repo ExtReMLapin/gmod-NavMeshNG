@@ -42,6 +42,60 @@ function GT.CanOpen(ent)
 	return State.ByTouch(ent:GetName())
 end
 
+local function placesOf(ent)
+	local a, b = ent:GetInternalVariable("m_vecPosition1"), ent:GetInternalVariable("m_vecPosition2")
+	if ent:GetClass() == "func_door_rotating" or not isvector(a) or not isvector(b) then return ent:GetPos(), ent:GetPos() end
+
+	return a, b
+end
+
+-- is it a floor while it is shut: a trapdoor, a floor that slides away. A lift goes up and down with who stands on it: it is none
+function GT.Carries(solids, from, to)
+	if math.abs(from.z - to.z) > STEP then return false end
+
+	for _, s in ipairs(solids) do
+		local w = s.z1 - s.z0
+		if w < math.min(s.x1 - s.x0, s.y1 - s.y0) and math.min(s.x1 - s.x0, s.y1 - s.y0) >= 2 * BODY then return true end
+	end
+
+	return false
+end
+
+-- the cells that only the top of a trapdoor carries, those over the gap round it too, are of a kind of their own: the floor beside it does not turn red with it. bare = the world without the moving pieces
+function GT.Mark(G, bare, list)
+	local NG, n, wide = NavMeshNG.Require("NavGen"), 0, NavMeshNG.Require("NavWalkway").LIP
+	G.noMerge = G.noMerge or {}
+
+	for c = 1, G.count do
+		local x, y = NG.CellXY(G, c)
+		local z = G.zv[c]
+
+		for _, t in ipairs(list) do
+			for _, s in ipairs(t.solids) do
+				if x > s.x0 - wide and x < s.x1 + wide and y > s.y0 - wide and y < s.y1 + wide and math.abs(z - s.z1) <= STEP then
+					local under = bare.floor(x, y, z)
+
+					if not under or z - under > STEP then
+						n, G.hurt = n + 1, G.hurt or {}
+						G.hurt[c], G.noMerge[c] = (G.hurt[c] and G.hurt[c] .. "+" or "") .. "over" .. t.id, true
+						break
+					end
+				end
+			end
+		end
+	end
+
+	return n
+end
+
+-- those one walks on, for the generator
+function GT.Floors()
+	local list = {}
+	for _, t in ipairs(State.Gates()) do if t.floor then list[#list + 1] = t end end
+
+	return list
+end
+
 -- where it is shut
 local function shutAt(ent)
 	local swapped = ent:HasSpawnFlags(STARTS_OPEN) and HAND[ent:GetClass()]
@@ -77,7 +131,8 @@ function State.Gates()
 
 	for i, e in ipairs(found) do
 		local pos, ang = shutAt(e)
-		list[i] = {id = e:MapCreationID(), solids = NavMeshNG.NavBreak.Solids(e, brushes, pos, ang), pos = pos, ang = ang}
+		local solids = NavMeshNG.NavBreak.Solids(e, brushes, pos, ang)
+		list[i] = {id = e:MapCreationID(), solids = solids, pos = pos, ang = ang, floor = GT.Carries(solids, placesOf(e))}
 	end
 
 	return list
@@ -179,26 +234,85 @@ local function linksOf(t)
 	return list
 end
 
--- puts back the links that are cut, then cuts those of the hatches that are shut now (whole: none); the cuts of the water lie over ours
-local function cut(whole, told)
-	local S, NW = GT.S, NavMeshNG.NavWater
+-- The ways down that a trapdoor leaves when it opens: from each area beside its top to the one below, as far as the generator lets one fall. The mesh has none, because its top was a floor -> {{high, low, side}, ...}
+local FALL = 200
+
+local function waysOf(on)
 	local list = {}
 
-	for _, p in ipairs(not whole and S.places or {}) do
-		if p.closed then table.Add(list, p.links) end
+	for _, a in pairs(on) do
+		local box = {a:GetCorner(0), a:GetCorner(2)}
+
+		for side = 0, 3 do
+			for _, b in ipairs(a:GetAdjacentAreasAtSide(side)) do
+				if not on[b:GetID()] and math.abs(b:GetCenter().z - a:GetCenter().z) <= STEP * 2 then
+					local c, d = b:GetCorner(0), b:GetCorner(2)
+					local alongX = side == 0 or side == 2
+					local mid = alongX and (math.max(box[1].x, c.x) + math.min(box[2].x, d.x)) / 2 or (math.max(box[1].y, c.y) + math.min(box[2].y, d.y)) / 2
+
+					-- half a body past the edge
+					local across = ({[0] = box[1].y + BODY, box[2].x - BODY, box[2].y - BODY, box[1].x + BODY})[side]
+					local p = Vector(alongX and mid or across, alongX and across or mid, 0)
+					local z = a:GetZ(p)
+					local low
+
+					for _, u in ipairs(navmesh.FindInBox(Vector(p.x - 1, p.y - 1, z - FALL), Vector(p.x + 1, p.y + 1, z - STEP))) do
+						local h = u:GetZ(p)
+						if h < z - STEP and h >= z - FALL and u:IsOverlapping(p, 0) and (not low or h > low:GetZ(p)) then low = u end
+					end
+
+					if low and State.Falls(p, z, low:GetZ(p)) then list[#list + 1] = {b, low, (side + 2) % 4} end
+				end
+			end
+		end
 	end
 
-	if #list == 0 and #(S.cuts or {}) == 0 then return end
+	return list
+end
+
+-- does nothing stand between the two floors but what opens
+function State.Falls(p, high, low)
+	local _, line = NavMeshNG.Require("NavGen").WallFilters(NavMeshNG.Cvar("navmeshng_navgen_entities"))
+
+	return not util.TraceLine({start = Vector(p.x, p.y, high + 2), endpos = Vector(p.x, p.y, low + 2), mask = MASK_NPCSOLID, filter = line}).Hit
+end
+
+-- All that goes through the place of a hatch, by one rule (owner, 2026-12-30): nothing while it is shut and nobody can open it, all of it otherwise. -> {ladders, links (of the mesh), falls (that only its opening makes)}
+local function throughOf(t, on)
+	return {ladders = laddersOf(t), links = linksOf(t), falls = waysOf(on)}
+end
+
+-- puts back the links that are cut, and takes ours away, then cuts those of the hatches that are shut now (whole: none); the cuts of the water lie over ours
+local function cut(whole, told)
+	local S, NW = GT.S, NavMeshNG.NavWater
+	local list, ways = {}, {}
+
+	for _, p in ipairs(not whole and S.places or {}) do
+		table.Add(p.closed and list or ways, p.closed and p.through.links or p.through.falls)
+	end
+
+	if #list + #ways + #(S.cuts or {}) + #(S.made or {}) == 0 then return end
 
 	local wet = next(NW.S.deep) ~= nil
 	if wet then NW.Lift() end
+	for _, l in ipairs(S.made or {}) do
+		if IsValid(l[1]) and IsValid(l[2]) then l[1]:Disconnect(l[2]) end
+	end
+
 	NW.Rejoin(S.cuts or {})
-	S.cuts = {}
+	S.cuts, S.made = {}, {}
 
 	for _, l in ipairs(list) do
 		if IsValid(l[1]) and IsValid(l[2]) then
 			NW.Cut(l[1], l[2], S.cuts)
 			NW.Cut(l[2], l[1], S.cuts)
+		end
+	end
+
+	for _, l in ipairs(ways) do
+		if IsValid(l[1]) and IsValid(l[2]) and not l[1]:IsConnected(l[2]) then
+			NavMeshNG.Require("NavGen").Reconnect(l[1], l[2], l[3])
+			S.made[#S.made + 1] = l
 		end
 	end
 
@@ -209,12 +323,29 @@ function GT.Ladders()
 	local list, seen = {}, {}
 
 	for _, p in ipairs(GT.S.places or {}) do
-		for _, lad in ipairs(p.closed and p.ladders or {}) do
+		for _, lad in ipairs(p.closed and p.through.ladders or {}) do
 			if lad:IsValid() and not seen[lad:GetID()] then seen[lad:GetID()], list[#list + 1] = true, lad end
 		end
 	end
 
 	return list
+end
+
+-- those that have just closed or opened: the falls and the links here, the ladders with those the map turns off (sv_navladderoff.lua)
+local function turn(list, told)
+	local ladders, links = false, false
+
+	for _, p in ipairs(list) do
+		ladders = ladders or #p.through.ladders > 0
+
+		for _, kind in ipairs({"links", "falls"}) do
+			for _, l in ipairs(p.through[kind]) do links, told[#told + 1], told[#told + 2] = true, l[1], l[2] end
+		end
+	end
+
+	if links then cut() end
+	if #told > 0 then State.Changed(told) end
+	if ladders then NavMeshNG.NavLadderOff.Refresh() end
 end
 
 -- red = those that are to be red now; answers what changed
@@ -245,15 +376,18 @@ function GT.Look()
 	local S = GT.S
 	if not S.places then return end
 
-	local red, again, ladders, links = {}, CurTime() < (S.till or 0), false, {}
+	local red, again, turned = {}, CurTime() < (S.till or 0), {}
 
 	for _, p in ipairs(S.places) do
 		local shut, soon = State.Look(p.thing)
 		local closed = shut and not State.Free(p.thing)
 		again = again or soon
-		ladders = ladders or #p.ladders > 0 and closed ~= (p.closed or false)
-		if closed ~= (p.closed or false) then table.Add(links, p.links) end
-		p.closed = closed
+		if closed ~= p.closed then turned[#turned + 1], p.closed = p, closed end
+
+		-- its top, when it is not there
+		if not shut then
+			for id, a in pairs(p.on) do red[id] = a end
+		end
 
 		if closed then
 			for id, a in pairs(p.inside) do red[id] = a end
@@ -261,22 +395,14 @@ function GT.Look()
 	end
 
 	NavMeshNG.NavBlocked.GiveBack()
-	local told = paint(red)
-
-	if #links > 0 then
-		cut()
-		for _, l in ipairs(links) do table.Add(told, l) end
-	end
-
-	if #told > 0 then State.Changed(told) end
-	if ladders then NavMeshNG.NavLadderOff.Refresh() end
+	turn(turned, paint(red))
 	if again then State.Later(0.2, GT.Look) end
 end
 
 function GT.Whole(fn, ...)
 	local S = GT.S
 	local red = S.red or {}
-	if next(red) == nil and #(S.cuts or {}) == 0 then return fn(...) end
+	if next(red) == nil and #(S.cuts or {}) + #(S.made or {}) == 0 then return fn(...) end
 
 	local function off()
 		paint({})
@@ -321,7 +447,8 @@ function GT.Start()
 		GT.S = {places = {}, ids = {}}
 
 		for i, t in ipairs(gates) do
-			GT.S.places[i], GT.S.ids[t.id] = {thing = t, inside = NavMeshNG.NavBreak.Place(t), ladders = laddersOf(t), links = linksOf(t)}, true
+			local inside, on = NavMeshNG.NavBreak.Place(t)
+			GT.S.places[i], GT.S.ids[t.id] = {thing = t, inside = inside, on = on, through = throughOf(t, on)}, true
 		end
 
 		GT.Look()

@@ -50,6 +50,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
 | **a garage door that a button alone opens, a sliding door that is locked** | the way is there, red while the door is shut, and open as soon as the door moves or is unlocked. The game does it by itself for one kind of door only, the locked `prop_door_rotating` | `rp_downtown_v4c_v2`, `rp_littletown` |
 | **a locked hatch**: a door that lies | the floors above and below keep their colour, the way between them is closed: the ladder under it leads nowhere, and nobody drops through its hole. Unlocked, all of it is back at once | `rp_downtown_v2` |
+| **a trapdoor under the feet** (`func_door_rotating`, or a floor that slides away) | its top is an area of its own: shut, one walks over it; open, it is red, and a way down leads from its edges to the floor below when one survives the fall (200 u). One rule with the ladder of a locked hatch: nothing goes through while it is shut and nobody can open it | `gm_homeofphobia` |
 | **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
 | fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |
 | ladders of the Left 4 Dead maps (`func_simpleladder`) | a nav ladder like the others, on the side the map tells | no such map here: `gm_construct` with its ladder changed into one |
@@ -57,6 +58,8 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
 | a floor left under the terrain (the concrete of a canal under its earth) | no mesh: a terrain has one side, what is under its back is the inside of the scenery. A tunnel with a roof of its own keeps its mesh | `d2_coast_12`: 16 448 areas before, 11 666 now |
 | railings along a drop, whose bar is over the knee | no "cliff" mark: the whole body is pushed over the edge, and it must fall | `gm_late` |
+| **the sill of a window**, open or behind a pane one breaks | linked from both sides: it is as narrow as a railing, but one goes through the wall there | `gm_blighthouse_pr`, `rp_city17_build210` |
+| a floor with a step along two of its sides (a door sill, a platform) | lies on the floor: it does not float over all the room to clear the edges of the steps | `gm_homeofphobia` |
 | round pipes | their top is a floor, although each of its faces is only 4 u wide | `d1_canals_05` |
 | rocks, boats, towers, planks made of props | their top is a floor | |
 | a bank too steep to walk on along a floor | no false "no jump" where the edge of the floor passes under its foot | `d1_canals_12` |

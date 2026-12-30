@@ -108,6 +108,34 @@ return ({
 			end
 		},
 		{
+			name = "a door of two leaves that close from both sides (gm_lakeview, basementdoor): green once both are open, red as soon as one is shut, and red again each time it closes",
+			func = function()
+				local list = {area(0, 100, Z, 0, 104), area(100, 126, Z, 0, 104), area(126, 226, Z, 0, 104)}
+				for i = 1, 2 do list[i]:ConnectTo(list[i + 1]) list[i + 1]:ConnectTo(list[i]) end
+				gates = {gate(1, 109, 0, Z, 117, 52, Z + 110), gate(2, 109, 52, Z, 117, 104, Z + 110)}
+				GT.Start()
+				expect(red(list)).to.equal("010")
+
+				for _ = 1, 2 do
+					shut[1] = false
+					GT.Look()
+					expect(red(list)).to.equal("010")
+					shut[2] = false
+					GT.Look()
+					expect(red(list)).to.equal("000")
+					shut[1], shut[2], told = "moves", "moves", {}
+					GT.Look()
+					expect(red(list)).to.equal("010")
+					expect(table.HasValue(told, list[2])).to.beTrue()
+					shut[1], shut[2] = true, true
+					GT.Look()
+					expect(red(list)).to.equal("010")
+				end
+
+				expect(list[1]:IsConnected(list[2]) and list[2]:IsConnected(list[3])).to.beTrue()
+			end
+		},
+		{
 			name = "a save sees none of our red, and it is back after it, also when the save fails",
 			func = function()
 				local list = {area(0, 100), area(100, 126)}
@@ -201,6 +229,99 @@ return ({
 				expect(ways()).to.equal("0011")
 				GT.Pause()
 				expect(ways()).to.equal("1111")
+			end
+		},
+		{
+			name = "a trapdoor under the feet (gm_homeofphobia; owner, 2026-12-30): shut, one walks over it and nothing goes down; open, it is red and one falls to the floor below, not back up; unlocked, the way down is there as it is for a ladder; a save sees nothing of it",
+			func = function()
+				local list = {area(0, 100), area(100, 160), area(160, 260)}
+				local below, far = area(100, 160, Z - 71), area(100, 160, Z - 700, 100, 160)
+				for i = 1, 2 do list[i]:ConnectTo(list[i + 1]) list[i + 1]:ConnectTo(list[i]) end
+
+				local function ways()
+					local s = ""
+					for _, p in ipairs({{list[1], below}, {list[3], below}, {below, list[1]}, {below, list[3]}}) do s = s .. (p[1]:IsConnected(p[2]) and "1" or "0") end
+
+					return red(list) .. " " .. s
+				end
+
+				gates = {gate(1, 100, 0, Z - 6, 160, 60, Z)}
+				gates[1].floor = true
+				GT.Start()
+				expect(ways()).to.equal("000 0000")
+
+				for _ = 1, 2 do
+					shut[1], told = false, {}
+					GT.Look()
+					expect(ways()).to.equal("010 1100")
+					expect(table.HasValue(told, list[1]) and table.HasValue(told, list[2]) and table.HasValue(told, below)).to.beTrue()
+					local seen
+					NavMeshNG.NavHurt.Whole(function() seen = ways() end)
+					expect(seen).to.equal("000 0000")
+					expect(ways()).to.equal("010 1100")
+					shut[1] = true
+					GT.Look()
+					expect(ways()).to.equal("000 0000")
+				end
+
+				free[1] = true
+				GT.Look()
+				expect(ways()).to.equal("000 1100")
+				expect(list[1]:IsConnected(list[2]) and list[2]:IsConnected(list[3])).to.beTrue()
+				GT.Pause()
+				expect(ways()).to.equal("000 0000")
+
+				-- a link of the mesh that goes there too is not ours to take away
+				list[1]:ConnectTo(below)
+				shut[1], free[1] = false, false
+				GT.Start()
+				expect(ways()).to.equal("010 1100")
+				GT.Pause()
+				expect(ways()).to.equal("000 1000")
+			end
+		},
+		{
+			name = "a trapdoor over a pit nobody falls into alive: red once it is open, and no way down",
+			func = function()
+				local list = {area(0, 100), area(100, 160)}
+				local pit = area(100, 160, Z - 700)
+				list[1]:ConnectTo(list[2])
+				list[2]:ConnectTo(list[1])
+				gates = {gate(1, 100, 0, Z - 6, 160, 60, Z)}
+				gates[1].floor = true
+				shut[1] = false
+				GT.Start()
+				expect(red(list)).to.equal("01")
+				expect(list[1]:IsConnected(pit)).to.beFalse()
+			end
+		},
+		{
+			name = "the generator keeps the top of a trapdoor apart: its cells, those over the gap round it too, have a kind of their own; the floor beside it, and one under it, do not",
+			func = function()
+				local NG = NavMeshNG.Require("NavGen")
+				local cells = {{50, 30, Z}, {93, 30, Z}, {106, 30, Z}, {130, 30, Z}, {130, 30, Z - 71}, {80, 30, Z}, {130, 90, Z}}
+				stub(NG, "CellXY", function(_, c) return cells[c][1], cells[c][2] end)
+				local G = {count = #cells, zv = {}}
+				for i, c in ipairs(cells) do G.zv[i] = c[3] end
+
+				-- the floor of the room ends 8 u before the trapdoor
+				local bare = {floor = function(x, _, z) return z > Z - 10 and (x < 92 or x > 168) and Z or z < Z - 60 and Z - 71 or nil end}
+				local t = gate(7, 100, -Y, Z - 6, 160, 60 - Y, Z)
+				expect(GT.Mark(G, bare, {t})).to.equal(3)
+				local s = ""
+				for i = 1, #cells do s = s .. (G.hurt[i] and G.noMerge[i] and "1" or "0") end
+				expect(s).to.equal("0111000")
+			end
+		},
+		{
+			name = "which door is a floor while it is shut: one that lies, wide enough for a body, and that does not go up and down (a lift)",
+			func = function()
+				local flat, tall = gate(1, 0, 0, Z - 6, 60, 60, Z).solids, gate(2, 0, 0, Z, 60, 8, Z + 110).solids
+				expect(GT.Carries(flat, Vector(0, 0, 0), Vector(0, 0, 0))).to.beTrue()
+				expect(GT.Carries(flat, Vector(0, 0, 0), Vector(64, 0, 0))).to.beTrue()
+				expect(GT.Carries(flat, Vector(0, 0, 0), Vector(0, 0, 300))).to.beFalse()
+				expect(GT.Carries(tall, Vector(0, 0, 0), Vector(0, 0, 0))).to.beFalse()
+				expect(GT.Carries(gate(3, 0, 0, Z - 6, 60, 20, Z).solids, Vector(0, 0, 0), Vector(0, 0, 0))).to.beFalse()
 			end
 		},
 		{

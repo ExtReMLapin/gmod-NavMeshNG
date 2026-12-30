@@ -20,7 +20,7 @@ end
 -- a made-up world: every question checks its arguments
 local function world(o)
 	o = o or {}
-	local W = {}
+	local W = {hole = o.hole}
 
 	function W.fits(x, y, z, half)
 		assert(isnumber(x) and isnumber(y) and isnumber(z) and isnumber(half), "fits wants four numbers")
@@ -255,6 +255,29 @@ return ({
 				floorBeside = true
 				plan = NSL.Plan(railAreas(), {world = W})
 				expect(#plan.perch).to.equal(0)
+			end
+		},
+		{
+			name = "Plan: a sill is no railing (gm_blighthouse_pr, a broken pane). The climb onto it stays, from both sides, and so does the strip under it, where the body stands at the very edge, whatever the way round",
+			func = function()
+				-- a corridor, the strip under the window, the sill, the ground outside; the corridor and the ground also meet by a door
+				local wall = {A(1, 0, 0, 100, 100, 0, {[2] = true, [4] = true}), A(2, 20, 100, 80, 107, 0, {[1] = true, [3] = true}), A(3, 40, 112, 53, 125, 29, {[2] = true, [4] = true}), A(4, 0, 130, 100, 230, 0, {[3] = true, [1] = true})}
+				local hole = true
+				local W = world({
+					floorZ = function() return 0 end,
+					fits = function(_, y) return y < 101 or y > 111 end,
+					sweep = function() return false end,
+					hole = function(a) return hole and a.x0 == 40 end
+				})
+				local plan = NSL.Plan(wall, {world = W})
+				expect(#plan.perch).to.equal(0)
+				expect(#plan.isolate).to.equal(0)
+				expect(plan.precise[1]).to.equal(2)
+
+				hole = false -- the same as a railing between the two floors
+				plan = NSL.Plan(wall, {world = W})
+				expect(plan.isolate[1]).to.equal(2)
+				expect(#plan.perch).to.equal(1)
 			end
 		},
 		{

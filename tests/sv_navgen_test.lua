@@ -2690,6 +2690,13 @@ return ({
 				expect(math.min(b, c) >= 12.9).to.beTrue()
 				expect(math.max(a, d) <= 3).to.beTrue()
 
+				-- the owner, 2026-12-30, gm_homeofphobia: a step along two opposite sides (a door sill of 16 u, a platform of 12) raised a floor of 312 x 143 by 14 u, all of it
+				a, b, c, d = corners(function(_, y) return y < 2 and 16 or y > 141 and 12 or 0 end, 312, 143)
+				expect(math.max(a, b, c, d)).to.equal(0)
+				-- what is no rim still raises it: a table across the middle
+				a, b, c, d = corners(function(_, y) return y > 40 and y < 104 and 16 or 0 end, 312, 143)
+				expect(math.min(a, b, c, d) >= 12).to.beTrue()
+
 				-- a small area is not small beside the thing
 				a, b, c, d = corners(function(x) return x > 9 and 15 or 0 end, 13, 13)
 				expect(math.max(b, c) >= 12.9).to.beTrue()
