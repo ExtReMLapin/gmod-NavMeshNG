@@ -119,7 +119,7 @@ function PT.Renewed(name)
 end
 
 hook.Add("NavMeshNG_MeshReady", "navmeshng_navparts", function(info)
-	if info and info.source == "generated" then PT.Renewed("mesh") end
+	if info and info.source == "generated" and not info.trial then PT.Renewed("mesh") end
 end)
 
 return PT

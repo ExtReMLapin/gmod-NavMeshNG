@@ -72,17 +72,20 @@ function D.ClearWalkableSeeds()
 	return D.Original.ClearWalkableSeeds()
 end
 
+-- the engine has just read the .nav of the map
+function D.Loaded()
+	renewed("load")
+
+	if navmesh.GetNavAreaCount() == 0 then return end
+
+	NavMeshNG.NavBoot.PutStairs(NavMeshNG.NavSave.LoadedNav(), navmesh.GetAllNavAreas())
+	NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator")
+end
+
 function D.Load(...)
 	local result = D.Original.Load(...)
 
-	if on() and not working() then
-		renewed("load")
-
-		if navmesh.GetNavAreaCount() > 0 then
-			NavMeshNG.NavBoot.PutStairs(NavMeshNG.NavSave.LoadedNav(), navmesh.GetAllNavAreas())
-			NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator")
-		end
-	end
+	if on() and not working() then D.Loaded() end
 
 	return result
 end

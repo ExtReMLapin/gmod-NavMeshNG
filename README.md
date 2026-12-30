@@ -5,7 +5,7 @@
 A navmesh generator for Garry's Mod, 100 % Lua. A map with no navmesh gets one by itself, so NextBots and bots can find their way, and the known bugs of the engine's generator are avoided. It also tells other addons what is indoors, and where the buildings and their rooms are.
 
 
-A better way to solve this problem would be a native multithreaded generator but we can't really expect people to install a bin module.
+A compiled generator (C++, several threads) would be faster, but we can't really expect people to install a DLL.
 
 ![The navmesh of gm_construct](images/navmesh.jpg)
 
@@ -15,15 +15,15 @@ A better way to solve this problem would be a native multithreaded generator but
 |---|---|
 | **Automatic** | generates at map start when it is needed, saves the mesh in `maps/`, shows a progress bar |
 | **The whole map** | starts from every spawn and from the floor of the map, not from one spawn only |
-| **Made for a player's body** | no area or link that a player-sized body cannot use |
+| **Made for a player's body** | bots as large as a player are never sent where they do not fit |
 | **Large areas** | the floor is cut into large areas rather than thin strips: a bot crosses fewer borders, so it costs less CPU and walks straighter |
 | **Tops of props** | rocks, towers and other large props one can stand on have their area |
 | **Crouch areas** | low passages are in the mesh and marked as such |
-| **Ladders** | joined at the foot, at the top and at each floor between |
-| **Stairs** | marked, the whole flight; folding stairs and drawbridges have their floor in the mesh |
-| **Real walls** | brush entities and props fixed by the map block the way |
-| **It follows the map** | the mesh changes when a grate breaks, water rises, a garage door is unlocked, a cable goes live, a ladder is turned on ([the list](FEATURES.md#a-mesh-that-follows-the-map)) |
-| **Dangers** | toxic water, a live cable, the way of a train that kills: marked "avoid"; no path leads into what kills at once |
+| **Ladders** | bots get on and off at the foot, at the top and at each floor between |
+| **Stairs** | the whole flight is marked, so that a bot walks up and does not jump; folding stairs and drawbridges have their floor in the mesh |
+| **Real walls** | the walls and objects that the map holds in place block the way |
+| **It follows the map** | the mesh changes when a grate breaks, water rises, a garage door opens, an electric cable is switched on ([the list](FEATURES.md#a-mesh-that-follows-the-map)) |
+| **Dangers** | bots are told to go round toxic water, a live cable, the track of a train; no path leads into what kills at once |
 | **No useless areas** | the 3D skybox, deep water and the invisible floors under the map are left out |
 | **Indoors or outdoors** | one fast call for other addons, on the server and on the client |
 | **Buildings and rooms** | rooms, floors, doors, windows and stairs of each building |
@@ -36,7 +36,7 @@ A better way to solve this problem would be a native multithreaded generator but
 
 ### Indoors and outdoors
 
-Red is indoors, green is outdoors.
+In this drawing red is indoors, green is outdoors.
 
 ![The same place: indoors in red, outdoors in green](images/indoors.jpg)
 
@@ -54,6 +54,7 @@ For super admins:
 
 - **Q menu > Utilities > NavMeshNG**: the state of the navmesh, "Generate now", the settings, and the drawings above.
 - **Tool gun > NavMeshNG > Buildings and rooms**: go round what was found, one building or room at a time.
+- **Tool gun > NavMeshNG > Compare navmeshes**: the navmesh that came with the map, then ours ([how](DETAILS.md#the-tool-compare-navmeshes)).
 
 To never generate by itself: untick "Generate automatically on new maps" in the panel, or set `navmeshng_navboot 0`.
 
@@ -72,15 +73,15 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navgen_ladders` | 1 | ladders |
 | `navmeshng_navgen_walkways` | 1 | folding stairs, drawbridges |
 | `navmeshng_navgen_entities` | 2 | the entities of the map that are walls; 0 = all of them, closed doors too |
-| `navmeshng_navbreak` | 1 | the way behind what one can break opens when it breaks; 0 = a wall for good |
-| `navmeshng_navgate` | 1 | a door nobody can open by hand (locked, or opened by a button alone) is red while it is shut |
+| `navmeshng_navbreak` | 1 | the way behind what one can break opens when it breaks; 0 = a wall, even once broken |
+| `navmeshng_navgate` | 1 | bots do not go through a shut door that nobody can open by hand (locked, or worked by a button) |
 | `navmeshng_navwater` | 1 | paths follow the water that moves |
-| `navmeshng_navhurt` | 1 | damage zones cut out and marked "avoid"; one that kills is closed |
+| `navmeshng_navhurt` | 1 | floor that hurts is marked "avoid", floor that kills at once is never entered |
 | `navmeshng_navtrain` | 1 | the way of a train that kills is marked "avoid", all the time |
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
-| `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
+| `navmeshng_navwave` | 1 | a wave of light over the floor, for admins only, when everything is ready |
 
-65 on the server; the others are fine tuning, with their help text in the game.
+The server has 65 in all; the others are fine tuning, with their help text in the game.
 
 ## Commands
 
@@ -101,7 +102,7 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `NavMeshNG_AreasChanged` | some areas opened, closed or became dangerous: compute the paths that cross them again |
 | `NavMeshNG_ZonesReady` | indoors / outdoors can be asked (server and client) |
 | `NavMeshNG_RoomsReady` | the buildings and rooms can be asked |
-| `NavMeshNG_OpeningChanged` | a pane broke or a door was removed |
+| `NavMeshNG_OpeningChanged` | a window broke or a door was removed |
 
 ```lua
 hook.Add("NavMeshNG_RoomsReady", "my_addon", function(info)
@@ -119,7 +120,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: on a dedicated server, 15 s for `gm_construct`, 2 minutes for `gm_white_forest_valley` (34 000 areas). It is done once per map, and again when an update changes the mesh.
 - A NextBot must give `PathFollower:Compute` a cost function, or it takes no ladder and does not see "avoid" ([example](API.md#for-the-authors-of-bots)). The climb itself is up to its code.
-- Tests: 1 325 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 332 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

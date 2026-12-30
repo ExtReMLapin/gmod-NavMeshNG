@@ -139,7 +139,7 @@ local PLATE, INK, LINK = Color(45, 48, 52), Color(50, 50, 50), Color(255, 215, 6
 local ROW, WIDE, HIGH = 24, 40, 20 -- a row of the legend, and the small drawing at its head
 
 -- the rows of the legend for what there is on the map (V.Seen), and its height. The small drawings are made of the lines of the map (Sel.Hatch) on an area of 80 x 40 u; the symbols are in two columns
-local function legendRows(seen)
+function M.LegendRows(seen)
 	local Sel = NavMeshNG.NavShowSel
 	local rows, symbols = {}, {}
 
@@ -173,6 +173,27 @@ local function legendRows(seen)
 	return rows, (first + math.ceil(#symbols / 2)) * ROW
 end
 
+-- the rows of M.LegendRows at x0, y0, w wide
+function M.PaintRows(rows, x0, y0, w, ink)
+	for _, r in ipairs(rows) do
+		local x, y = x0 + math.floor(r.x * w), y0 + r.y
+		surface.SetDrawColor(PLATE)
+		surface.DrawRect(x, y, WIDE, HIGH)
+
+		if r.marks then
+			surface.SetDrawColor(r.color.r, r.color.g, r.color.b, 60)
+			surface.DrawRect(x, y, WIDE, HIGH)
+		end
+
+		for _, l in ipairs(r.lines) do
+			surface.SetDrawColor(l[7] or r.color)
+			surface.DrawLine(x + l[1] / 2, y + HIGH - 1 - l[2] / 2, x + l[4] / 2, y + HIGH - 1 - l[5] / 2)
+		end
+
+		draw.SimpleText(r.text, "DermaDefault", x + WIDE + 8, y + HIGH / 2, ink, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+	end
+end
+
 -- the legend of the navmesh: a row for each thing one can see on THIS map, once its mesh is finished and drawn; before, a line that says so (owner, 2026-12-29)
 function M.Legend(panel)
 	local legend = vgui.Create("DPanel", panel)
@@ -187,7 +208,7 @@ function M.Legend(panel)
 		if now ~= key then
 			local tall = ROW
 			key, rows = now, {}
-			if seen then rows, tall = legendRows(seen) end
+			if seen then rows, tall = M.LegendRows(seen) end
 			self:SetTall(tall)
 		end
 	end
@@ -195,23 +216,7 @@ function M.Legend(panel)
 	function legend:Paint(w)
 		if words then draw.SimpleText(words, "DermaDefault", 0, ROW / 2, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER) end
 
-		for _, r in ipairs(rows) do
-			local x, y = math.floor(r.x * w), r.y
-			surface.SetDrawColor(PLATE)
-			surface.DrawRect(x, y, WIDE, HIGH)
-
-			if r.marks then
-				surface.SetDrawColor(r.color.r, r.color.g, r.color.b, 60)
-				surface.DrawRect(x, y, WIDE, HIGH)
-			end
-
-			for _, l in ipairs(r.lines) do
-				surface.SetDrawColor(l[7] or r.color)
-				surface.DrawLine(x + l[1] / 2, y + HIGH - 1 - l[2] / 2, x + l[4] / 2, y + HIGH - 1 - l[5] / 2)
-			end
-
-			draw.SimpleText(r.text, "DermaDefault", x + WIDE + 8, y + HIGH / 2, INK, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
-		end
+		M.PaintRows(rows, 0, 0, w, INK)
 	end
 
 	panel:AddItem(legend)
@@ -233,6 +238,7 @@ function M.Build(panel)
 
 	local again = panel:Button("Send the mesh again")
 	again.DoClick = function() NavMeshNG.NavShowView.AskMine() end
+	panel:Help("The navmesh that came with the map against ours: the tool \"Compare navmeshes\" of the tool gun.")
 
 	heading(panel, "Drawings: indoors and outdoors")
 	status(panel, NavMeshNG.ZonesView.StatusText)

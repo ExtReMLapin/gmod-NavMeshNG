@@ -1222,7 +1222,7 @@ local function finish(res, why)
 
 	-- O3: the bar ends (green when built, red with the reason when not) and the clients remove it 3 s later
 	if res then res.worstFrameMs, res.worstFramePhase = math.floor(job.worstMs + 0.5), job.worstPhase end
-	if res and NavMeshNG.NavAfter then
+	if res and NavMeshNG.NavAfter and not job.trial then
 		NavMeshNG.NavAfter.Begin(job) -- the save, the in/out map, the rooms: the bar goes on, "done" comes after them
 	else
 		job.progress:Finish(res ~= nil, res and string.format("%d areas in %.0f s", res.areas or 0, res.seconds or 0) or (why == "cancelled" and "cancelled" or tostring(why)))
@@ -1262,7 +1262,7 @@ local function finish(res, why)
 		NP.last.finishedAt = os.time()
 
 		-- the shockwave: every admin sees the fresh mesh (sv_navwave.lua; also for a mesh restored from the cache). It never breaks a generation.
-		if NavMeshNG.NavWave then pcall(NavMeshNG.NavWave.OnGenerated, res) end
+		if NavMeshNG.NavWave and not job.trial then pcall(NavMeshNG.NavWave.OnGenerated, res) end
 
 		-- NAVGUI-1: a generation in place of the loaded mesh: the mesh in memory is no longer the engine's
 		if job.replace then NP.MarkReplaced("generator", res.areas) end
@@ -1279,7 +1279,7 @@ local function finish(res, why)
 	end
 
 	if not booting and not running and navmesh.GetNavAreaCount() > 0 then
-		NavMeshNG.EmitReady(res and (res.fromCache and "cache" or "generated") or "loaded", res ~= nil or NP.MeshOrigin() == "generator")
+		NavMeshNG.EmitReady(res and (res.fromCache and "cache" or "generated") or "loaded", res ~= nil or NP.MeshOrigin() == "generator", nil, res and job.trial)
 	end
 end
 
@@ -1310,9 +1310,9 @@ function NP.Start(opts, onDone)
 	if wantLinks == nil then wantLinks = NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 end
 	if not wantLinks then weights.jumps = nil end
 	if not opts.replace then weights.clearing = nil end
-	if NavMeshNG.Cvar("navmeshng_zones") == 0 then weights.zones = nil end
-	if NavMeshNG.Cvar("navmeshng_rooms") == 0 then weights.rooms = nil end
-	if NavMeshNG.Cvar("navmeshng_navwave") == 0 then weights.sending = nil end
+	if opts.trial or NavMeshNG.Cvar("navmeshng_zones") == 0 then weights.zones = nil end
+	if opts.trial or NavMeshNG.Cvar("navmeshng_rooms") == 0 then weights.rooms = nil end
+	if opts.trial or NavMeshNG.Cvar("navmeshng_navwave") == 0 then weights.sending = nil end
 	if opts.hiding == false or not loadHD().Wanted() then weights.hiding = nil end -- FNAVHIDE: the bar counts the hiding-spot pass only when it will run
 	job.progress = NPG.New(weights)
 	job.progress.newVersion = opts.newVersion == true -- the mesh is made again for a new version of the generator: the bar says so (NPG.Tag), with the version of that mesh and ours
@@ -1320,6 +1320,7 @@ function NP.Start(opts, onDone)
 	job.to = opts.to -- the player who asked (nil: every superadmin)
 	job.everyone = opts.everyone and true or false -- NAVRELEASE1: every connected player sees the bar
 	job.replace = opts.replace and true or false
+	job.trial = opts.trial and true or nil -- made to be drawn, it goes away (sv_navcompare.lua): nothing is computed from it
 	NP.lastFail = nil
 	NP.SendProgress(job, true)
 

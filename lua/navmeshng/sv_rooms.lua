@@ -588,6 +588,8 @@ local function again(force)
 end
 
 hook.Add("NavMeshNG_MeshReady", ID, function(info)
+	if info and info.trial then return end
+
 	local fresh = info and info.source == "generated"
 
 	-- a computation under way holds areas of the mesh before: it starts again. Rooms that are there stay with a backup restored or a repair: the walls did not move

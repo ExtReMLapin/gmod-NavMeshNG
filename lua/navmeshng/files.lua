@@ -49,6 +49,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/cl_zones.lua", -- the in/out map, client half: the answers and the debug drawing
 		"navmeshng/cl_rooms.lua", -- the rooms, client half: the three drawings of a super admin
 		"navmeshng/cl_roomtool.lua", -- the tool "Buildings and rooms" of the tool gun: goes round the buildings and their rooms
+		"navmeshng/cl_navcompare.lua", -- the tool "Compare navmeshes" of the tool gun: draws one of the two, its title, its legend
 		"navmeshng/cl_navmenu.lua", -- the panel of the Q menu for super admins: the status, the settings, generate now, then the drawings
 	},
 	server = {
@@ -83,6 +84,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_rooms.lua", -- the rooms, 3: when they are made, their file, the hooks and the super admins who draw them, navmeshng_rooms
 		"navmeshng/sv_roomplaces.lua", -- the rooms and the mesh: where to stand at an opening, the areas of a room
 		"navmeshng/sv_navdetour.lua", -- navmesh.BeginGeneration, IsGenerating, Load... lead to this addon, navmeshng_detour
+		"navmeshng/sv_navcompare.lua", -- the tool "Compare navmeshes": the mesh of the map and ours, copied for the drawing; nothing is written
 		"navmeshng/sv_navpanel.lua", -- the settings, the status and the generate button of the Q menu panel: navmeshng_set, navmeshng_generate_now
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},

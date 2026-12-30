@@ -140,12 +140,13 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------------------
 -- The plan: what exists, what would happen.
 
+-- "MOD" is the game folder alone (navmesh.Save() writes there), "thirdparty" the .gma files, "BSP" what is packed in the map, "GAME" all of it, the addons that are folders too
+local ORIGINS = {{"game folder", "MOD"}, {"addon", "thirdparty"}, {"map", "BSP"}, {"addon", "GAME"}}
+
 local function origin(W, path)
-	-- "MOD" is the game folder alone; "GAME" adds the mounted addons and .gma files. The engine reads the game folder first, and navmesh.Save() writes there.
-	if W.exists(path, "MOD") then
-		return "game folder", "MOD"
-	elseif W.exists(path, "GAME") then
-		return "addon", "GAME"
+	-- the order of the engine. "GAME" alone gives the one packed in the map before the one of a .gma, the engine loads the other (zs_backrooms: 5 122 areas in the map, 3 786 in the addon that corrects them)
+	for _, from in ipairs(ORIGINS) do
+		if W.exists(path, from[2]) then return from[1], from[2] end
 	end
 
 	return nil

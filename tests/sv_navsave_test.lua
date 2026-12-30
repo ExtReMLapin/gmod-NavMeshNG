@@ -120,12 +120,16 @@ local function fakeWorld(opt)
 
 	local function lookup(path, id)
 		assert(isstring(path), "path must be a string")
-		assert(id == "MOD" or id == "GAME" or id == "DATA", "unknown path id " .. tostring(id))
+		assert(id == "MOD" or id == "thirdparty" or id == "BSP" or id == "GAME" or id == "DATA", "unknown path id " .. tostring(id))
 
 		if id == "MOD" then
 			return files.mod[path]
 		elseif id == "DATA" then
 			return files.data[path]
+		elseif id == "BSP" then
+			return nil
+		elseif id == "thirdparty" then
+			return files.addon[path]
 		end
 
 		return files.addon[path] or files.mod[path]
@@ -394,13 +398,13 @@ return ({
 			end
 		},
 		{
-			name = "guard (b): a file shipped by an addon or .gma is backed up too (read through GAME, origin addon)",
+			name = "guard (b): a file shipped by an addon or .gma is backed up too (origin addon)",
 			func = function()
 				local W = fakeWorld({addon = {["maps/gm_test.nav"] = ORIGINAL}})
 				local plan = NS.Plan(W)
 				expect(plan.exists).to.beTrue()
 				expect(plan.origin).to.equal("addon")
-				expect(plan.pathId).to.equal("GAME")
+				expect(plan.pathId).to.equal("thirdparty") -- "GAME" can give the one packed in the map, which is not the one the engine loaded
 				NS.Command(superAdmin(), "save", {"confirm"}, W)
 				local base = "gm_test_" .. NS.Stamp(1798000000)
 				expect(W.files.data["navmeshng_navbackup/" .. base .. ".nav.dat"] == ORIGINAL).to.beTrue()

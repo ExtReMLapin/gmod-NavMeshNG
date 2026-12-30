@@ -224,6 +224,11 @@ return {
 				expect(NSV.LoadedNav(W)).to.equal("game folder")
 				disk = {GAME = "addon"}
 				expect(NSV.LoadedNav(W)).to.equal("addon")
+				-- BUG (zs_backrooms): the map has one packed in it, an addon brings a better one, which the engine loads; "GAME" gives that of the map
+				disk = {thirdparty = "addon", BSP = "map", GAME = "map"}
+				expect(NSV.LoadedNav(W)).to.equal("addon")
+				disk = {BSP = "map", GAME = "map"}
+				expect(NSV.LoadedNav(W)).to.equal("map")
 				disk = {}
 				expect(NSV.LoadedNav(W)).to.beNil()
 

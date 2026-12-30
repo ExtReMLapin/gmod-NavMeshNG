@@ -17,7 +17,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_GenerationStarted` | `{map, cell, replace}` | a generation starts |
 | `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
 | `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
-| `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored` |
+| `NavMeshNG_MeshReady` | `{map, areas, source, ours, trial}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored`. `trial` is true for a mesh made only to be drawn by the tool "Compare navmeshes": the one of the map comes back a few seconds later, with a `MeshReady` of its own |
 | `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: something broke, a door or a hatch was locked, unlocked or opened, water moved, a danger or a ladder was switched on or off. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |

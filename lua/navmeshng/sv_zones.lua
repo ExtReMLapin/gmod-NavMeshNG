@@ -339,7 +339,7 @@ function S.Start(opts)
 	return true
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() S.Start() end)
+hook.Add("NavMeshNG_MeshReady", ID, function(info) if not (info and info.trial) then S.Start() end end)
 hook.Add("NavMeshNG_GenerationStarted", ID, function() S.Drop() end)
 NavMeshNG.Bridge.OnChanged("zones", function() S.Drop() end)
 

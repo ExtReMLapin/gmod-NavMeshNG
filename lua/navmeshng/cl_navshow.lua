@@ -3,7 +3,7 @@
 -- from the border of an area toward the facing edge of its neighbour (two areas that touch get a small tick on their shared edge), a link one can take one way only is an ARROW. The navmesh exists only on the server, so the areas arrive in the net message "navmeshng_navshow" (asked for when the switch goes on, paced by the server).
 -- The map is cut into blocks (sh_navshowsel.lua). A block is written once into the graphics card, a few of them a frame, and kept while it is near; a frame then only draws the blocks near the player, and they are
 -- chosen again only when the player has moved: standing still costs nothing but the drawing. The draw hook exists only while the switch is on AND a mesh has arrived: nothing is hooked by default.
--- Ported from the 3D view of the old comparison window (one mesh: no before / after, no delta, no legend).
+-- Three meshes can be here at once: the live one, and the two copies of the tool "Compare navmeshes" (cl_navcompare.lua), "before" and "after". Each has its own data and its own blocks (V.In); one is drawn (V.Compare).
 
 NavMeshNG = NavMeshNG or {}
 
@@ -44,6 +44,8 @@ V.drawn = {areas = 0, links = 0, cut = false}
 local hooked = false
 local blocks, near, from, cfg, cfgAt = nil, nil, Vector(1e9, 1e9, 1e9), nil, -1
 local nearLadders, laddersSeen = {}, 0
+local heard = -1 -- when the last message came
+local seen, seenAt = nil, -1 -- V.Seen
 
 -- the meshes of a block, given back to the graphics card
 local function free(b)
@@ -72,6 +74,38 @@ end
 
 resetData()
 
+-- fn(...) with the data of that mesh ("live", "before", "after") in the place of the live one's
+local slots, slot = {}, "live"
+local FAR = Vector(1e9, 1e9, 1e9)
+
+local function take(name)
+	if name == slot then return end
+
+	slots[slot] = {S = V.S, L = V.L, D = V.D, U = V.U, info = V.info, whole = V.whole, blocks = blocks, near = near, from = from, nearLadders = nearLadders, laddersSeen = laddersSeen, heard = heard, seen = seen, seenAt = seenAt}
+	slot = name
+	local k = slots[name]
+
+	if k then
+		V.S, V.L, V.D, V.U, V.info, V.whole = k.S, k.L, k.D, k.U, k.info, k.whole
+		blocks, near, from, nearLadders, laddersSeen, heard, seen, seenAt = k.blocks, k.near, k.from, k.nearLadders, k.laddersSeen, k.heard, k.seen, k.seenAt
+	else
+		V.D, V.U = {}, {}
+		blocks, near, from, nearLadders, laddersSeen, heard, seen, seenAt = nil, nil, FAR, {}, 0, -1, nil, -1
+		resetData()
+	end
+end
+
+function V.In(name, fn, ...)
+	local was = slot
+	take(name)
+	local ok, a, b = pcall(fn, ...)
+	take(was)
+
+	if not ok then error(a, 0) end
+
+	return a, b
+end
+
 -- MY view, the box of the Q menu (cl_navmenu.lua): a switch and settings of this client only, not saved for the switch. The server's switch works as before.
 local mine = CreateClientConVar("navmeshng_view_mesh", "0", false, true, "1 = draw the live navmesh around you (super admins; the Q menu, Utilities, NavMeshNG)")
 CreateClientConVar("navmeshng_view_radius", "2500", true, false, "my navmesh view: how far around me, in units", 500, 20000)
@@ -86,7 +120,7 @@ local function num(name, default)
 end
 
 function V.Cfg()
-	local from = mine:GetBool() and "navmeshng_view_" or "navmeshng_navshow_"
+	local from = (mine:GetBool() or V.compare) and "navmeshng_view_" or "navmeshng_navshow_"
 
 	return {
 		radius = math.Clamp(num(from .. "radius", 2500), 500, 20000),
@@ -345,13 +379,9 @@ end
 -- which blocks are drawn: chosen again only when the player has moved, a setting has changed or more of the mesh has arrived
 local function choose(eye)
 	local now = RealTime()
-	local changed = false
+	if not cfg or now - cfgAt > 0.25 or now < cfgAt then cfg, cfgAt = V.Cfg(), now end
 
-	if not cfg or now - cfgAt > 0.25 or now < cfgAt then
-		local new = V.Cfg()
-		changed = not cfg or new.radius ~= cfg.radius or new.maxDraw ~= cfg.maxDraw
-		cfg, cfgAt = new, now
-	end
+	local changed = near ~= nil and (near.radius ~= cfg.radius or near.maxDraw ~= cfg.maxDraw)
 
 	local size = Sel.SizeFor(cfg.radius)
 
@@ -372,6 +402,7 @@ local function choose(eye)
 	if near and not changed and laddersSeen == #V.D + #V.U and eye:DistToSqr(from) <= MOVED * MOVED then return end
 
 	near, from = Sel.Near(blocks, eye, cfg), Vector(eye.x, eye.y, eye.z)
+	near.radius, near.maxDraw = cfg.radius, cfg.maxDraw
 	V.drawn.areas, V.drawn.links, V.drawn.cut = near.areas, near.links, near.cut
 
 	nearLadders, laddersSeen = {}, #V.D + #V.U
@@ -390,21 +421,8 @@ local function choose(eye)
 	end
 end
 
-local function onDraw(_, skybox)
-	if skybox then return end
-
-	if not V.On() then
-		-- the switch went off (the change callback below does not fire for the host of a listen server): let go of the mesh and of this hook
-		V.LetGo()
-
-		return
-	end
-
-	local ply = LocalPlayer()
-
-	if not IsValid(ply) then return end
-
-	choose(ply:GetPos())
+local function drawOne()
+	choose(LocalPlayer():GetPos())
 
 	if cfg.fast and not V.fastFailed then
 		local ok, err = pcall(drawBlocks)
@@ -423,9 +441,33 @@ local function onDraw(_, skybox)
 	drawImmediate()
 end
 
+-- the copy that is not drawn is written too: the other button shows it at once
+local function prepare()
+	if not V.info or V.fastFailed or not cfg.fast then return end
+
+	choose(LocalPlayer():GetPos())
+	writeSome()
+end
+
+local function onDraw(_, skybox)
+	if skybox then return end
+
+	if not V.compare and not V.On() then
+		-- the switch went off (the change callback below does not fire for the host of a listen server): let go of the mesh and of this hook
+		V.LetGo()
+
+		return
+	end
+
+	if not IsValid(LocalPlayer()) then return end
+
+	V.In(V.compare or "live", drawOne)
+	if V.compare then V.In(V.compare == "before" and "after" or "before", prepare) end
+end
+
 -- the hook exists only while the switch is on and a mesh has arrived
 local function refreshHook()
-	local want = V.On() and V.info ~= nil
+	local want = V.compare ~= nil or V.On() and V.info ~= nil
 
 	if want and not hooked then
 		NavMeshNG.Fault.Hook("PostDrawTranslucentRenderables", HOOK, onDraw)
@@ -439,10 +481,23 @@ end
 
 V.RefreshHook = refreshHook
 
+-- which of the two copies is drawn, in the place of the live mesh; nil: none, and the graphics card gets back what they took
+function V.Compare(which)
+	V.compare = which
+
+	if not which then
+		for _, name in ipairs({"before", "after"}) do V.In(name, freeAll) end
+	end
+
+	refreshHook()
+end
+
+function V.Forget(name)
+	V.In(name, resetData)
+end
+
 -- What there is to explain in the mesh that is drawn, for the legend (cl_navmenu.lua): {marks = the marks of all its areas together, plain = an area has none, ladder, unused = a part of one no bot can use, link, one = a link one way only}, or nil when there is no
 -- whole mesh. Looked at again once a second at most, while somebody asks: the mesh changes
-local seen, seenAt = nil, -1
-
 function V.Seen()
 	if not V.whole then seen = nil return nil end
 	if seen and RealTime() - seenAt < 1 then return seen end
@@ -466,8 +521,6 @@ function V.Seen()
 end
 
 -- Is the mesh still arriving? The server ignores a request during a send, so a drawing turned off and on again meanwhile keeps what it has and waits for the rest.
-local heard = -1
-
 local function arriving()
 	return V.info ~= nil and not V.whole and RealTime() - heard < 2
 end
@@ -544,7 +597,8 @@ function V.AskMine()
 	if pcall(net.Start, "navmeshng_navshow_me") then net.SendToServer() end
 end
 
-net.Receive("navmeshng_navshow", function()
+-- the message under way, for the mesh whose data is in place (V.In)
+local function receive()
 	local kind = net.ReadUInt(3)
 	heard = RealTime()
 
@@ -593,7 +647,9 @@ net.Receive("navmeshng_navshow", function()
 	elseif kind == K_END then
 		V.whole = V.info ~= nil
 
-		if not V.On() then
+		if slot ~= "live" then
+			return
+		elseif not V.On() then
 			resetData()
 		elseif not V.whole then
 			-- the beginning was lost: once more, from the start
@@ -602,8 +658,12 @@ net.Receive("navmeshng_navshow", function()
 		end
 	end
 
-	refreshHook()
-end)
+	if slot == "live" then refreshHook() end
+end
+
+V.Receive = receive
+
+net.Receive("navmeshng_navshow", receive)
 
 -- the switch: replicated, so the client sees it change; on, it asks the server for the mesh; off, it lets go of the mesh and the hook
 cvars.AddChangeCallback("navmeshng_navshow", function(_, _, new)

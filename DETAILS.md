@@ -2,6 +2,8 @@
 
 The long version of the [README](README.md): why the addon exists, what each part does, its limits and its measurements. The calls and hooks for other addons are in [API.md](API.md).
 
+**Area, link, blocked, "avoid", red, pink...**: the words and the colours of the drawing are explained in [FEATURES.md](FEATURES.md#words-and-colours).
+
 ## The problem
 
 A Garry's Mod map without a `.nav` file has no navigation: NextBots and bots cannot path. The engine can build one (`nav_generate`), but its generator has known defects, listed below.
@@ -9,7 +11,7 @@ A Garry's Mod map without a `.nav` file has no navigation: NextBots and bots can
 What goes wrong with the engine's generator:
 
 - **One seed.** It starts from the first `info_player_start` only, and refuses to run on a map that has none. Other spawns, and everything the first spawn cannot reach, are ignored.
-- **Narrow areas that nothing tells apart.** It samples a 25 u grid with a 0.9 u hull, so areas can be 25 u strips flush against walls. A small NextBot can use them, but a player-sized body (26 u) is sent through them too, and nothing in the mesh says that it does not fit. On `gm_construct`, 744 of 2 150 regenerated areas are such strips, 142 links fail a 26 u body sweep, and 25 % of random paths have a bad leg for that body. NavMeshNG makes the other choice: its meshes are for a player-sized body (26 u wide, crouching allowed). A small NextBot can use them, but gets no area in passages that only it could fit through, such as a duct under 39 u high. Half-Life 2 NPCs (`npc_headcrab`...) are not affected: they use the map's node graph, not the navmesh.
+- **Narrow areas that nothing tells apart.** It tests the floor every 25 u with a body almost as thin as a line (0.9 u), so areas can be 25 u strips flush against walls. A small NextBot can use them, but a player-sized body (26 u) is sent through them too, and nothing in the mesh says that it does not fit. On `gm_construct`, 744 of 2 150 regenerated areas are such strips, 142 links fail a 26 u body sweep, and 25 % of random paths have a bad leg for that body. NavMeshNG makes the other choice: its meshes are for a player-sized body (26 u wide, crouching allowed). A small NextBot can use them, but gets no area in passages that only it could fit through, such as a duct under 39 u high. Half-Life 2 NPCs (`npc_headcrab`...) are not affected: they use the map's node graph, not the navmesh.
 - **Paths on the edge.** The engine's path puts a waypoint ON an area edge, so a body grazes the wall.
 - **The sky test.** It reads a stale trace result (present in the shipped binaries; no symptom was measured on `gm_construct`).
 - **Assumed links.** Between nodes less than 50 u apart in height, the way back is assumed walkable with no trace (read in the source, not verified at runtime).
@@ -21,13 +23,13 @@ Each defect found in our own generator while fixing this has a test in `tests/` 
 
 It builds the mesh from the map's real floor, for a body of 26 x 26 x 72 u (36.5 u crouched), and saves it as a normal `maps/<map>.nav`:
 
-1. **Seeds.** Every spawn, every NPC node of the map (read in the `.bsp`: the game writes the `.ain` only after the first start), a lattice over the map, every floor of the map file, the tops of the static props and of the entities that stay where they are.
-2. **Flood.** From each seed the body walks from cell to cell (13 u), as far as it fits.
+1. **Seeds**, the points it starts from. Every spawn, every NPC node of the map (read in the `.bsp`: the game writes the `.ain` only after the first start), a lattice over the map, every floor of the map file, the tops of the static props and of the entities that stay where they are.
+2. **Spreading.** From each seed the body walks from cell to cell (13 u), as far as it fits.
 3. **Rectangles.** The cells become areas. Then each area and its neighbours are cut again when that gives shorter borders: a path has one point per border crossed, and following those points is most of the CPU cost of a bot. On `gm_lakeview` (11 799 areas, then 8 229), following a long trip costs three times less CPU. `navmeshng_navgen_borders 0` turns this off.
 4. **Links**, jumps and falls included; those a body cannot take are removed.
 5. **What is left out**: the 3D skybox (90 % of the areas on `gm_construct` before this rule), deep water, what lies under the back of a terrain, the invisible floors that close a map from below (60 % of the surface on `gm_white_forest_valley`).
 
-An invisible floor (`nodraw`) keeps its mesh when one walks onto it from a visible one, or when a spawn or an NPC node stands on it. A large one (more than 128 x 128 u) with nothing drawn on it needs the spawns or the nodes. The top of a clip is a floor only when a real floor is at most 40 u under it, as the ramps laid over steps.
+An invisible floor (`nodraw`) keeps its mesh when one walks onto it from a visible one, or when a spawn or an NPC node stands on it. A large one (more than 128 x 128 u) with nothing drawn on it needs the spawns or the nodes. The top of a clip (an invisible wall or ramp put by the mapper) is a floor only when a real floor is at most 40 u under it, as the ramps laid over steps.
 
 ### Ladders
 
@@ -45,11 +47,11 @@ For the code of a NextBot: `PathFollower:Compute` without a cost function crosse
 
 A wall is what a body cannot cross and nobody can take away: `func_brush`, `func_wall`, and the solid props that the map itself fixed in place (`prop_dynamic`, a frozen `prop_physics`, an ammo crate, a thumper, a headcrab canister that is there from the start). Props that players or scripts spawned, or that can move, are ignored, so they never end up in a saved mesh. The top of a fixed `prop_dynamic` (a boat, a car) is a floor too, unless it has a name (the map may move it) or can break.
 
-**A door is not a wall, even locked**: somebody may open it. The game reddens the floor of one kind only, a locked `prop_door_rotating`. This addon does the same for the others (`func_door`, `func_door_rotating`, `func_movelinear`, `momentary_door`) while they are shut and nobody can open them by hand: locked, or opened by nothing but a button. The floor under each door is an area of its own, so only that one turns red.
+**A door is not a wall, even locked**: somebody may open it. The game blocks the floor of one kind only, a locked `prop_door_rotating`. This addon does the same for the others (`func_door`, `func_door_rotating`, `func_movelinear`, `momentary_door`) while they are shut and nobody can open them by hand: locked, or opened by nothing but a button. The floor under each door is an area of its own, so only that one is blocked.
 
-- **A door that stands**: its area is red, its links stay.
-- **A hatch** is walked over and under: the areas keep their colour. The ladder and the falls that go through it are closed.
-- **A trapdoor** one walks on is an area of its own. When it opens, that area turns red, and a way down leads from its edges to the floor below, 200 u lower at most.
+- **A door that stands**: its area is blocked, its links stay, so that a bot sees a way to open.
+- **A hatch**, a door in a floor or a ceiling: bots walk over it and under it. Only the ladder and the falls that go through it are closed.
+- **A trapdoor** one walks on is an area of its own. When it opens, that area is blocked (nobody crosses the hole), and a way down leads from its edges to the floor below, 200 u lower at most.
 
 The inputs of a door make the addon look, and look again while it moves; nothing runs otherwise. Limits: a door carried by another thing (that of a lift) is not followed, nor one that a Lua script moves without an input. `navmeshng_navgate 0` turns it off.
 
@@ -57,8 +59,8 @@ The inputs of a door make the addon look, and look again while it moves; nothing
 
 Boards across a passage, the grate of an air duct, a wall one breaks, a pane, a plank: what a player can break and the map holds in place is no wall. The floor in its place is in the mesh, and so is its top when a body can stand there.
 
-- While it stands, the areas in its place are red and carry `NAV_MESH_TRANSIENT`. They keep their links, as behind a locked door.
-- Once it is broken they are a way like any other. The areas of its top turn red and lose their links: there is a hole.
+- While it stands, the areas in its place are blocked and marked "may change" (`NAV_MESH_TRANSIENT`). They keep their links, as behind a locked door.
+- Once it is broken they are a way like any other. The floor on its top is gone: its areas are blocked and lose their links.
 - What only the map takes away follows the same rule, read in the outputs of the map (the walls that the antlion guards run through in `d2_prison_03`).
 - A thing that a physgun or an input lets go counts as gone, unless it is frozen again in its place.
 
@@ -70,7 +72,7 @@ A moving piece that is a way (folding stairs, a drawbridge: a `func_door_rotatin
 
 ### Water that moves
 
-The floor under moving water (`func_water`, `func_water_analog`: a room that floods, `d1_canals_03`) is in the mesh. While it stands more than `navmeshng_navgen_water_depth` (64 u) over an area, the links that lead into that area are cut, those that lead out stay, and the area carries `NAV_MESH_AVOID`. So no path goes through the water, and a bot caught there gets out. The areas are not red: a bot inside would find no way out (23 of 25). It follows the water once a second while it moves. The water of the map itself never moves. `navmeshng_navwater 0` turns it off.
+The floor under moving water (`func_water`, `func_water_analog`: a room that floods, `d1_canals_03`) is in the mesh. While it stands more than `navmeshng_navgen_water_depth` (64 u) over an area, the links that lead into that area are cut, those that lead out stay, and the area carries `NAV_MESH_AVOID`. So no path goes through the water, and a bot caught there gets out. The areas are not blocked: a bot inside would find no way out (`d1_canals_03`: 23 bots of 25 stayed stuck). It follows the water once a second while it moves. The water of the map itself never moves. `navmeshng_navwater 0` turns it off.
 
 ### Dangers
 
@@ -80,13 +82,13 @@ The damage zones of the map (`trigger_hurt`: toxic water, a live cable; `d1_cana
 
 A zone of 200 damage a second or more kills at the first touch (crushers, pits; `d2_prison_05`, `ep2_outland_06`). While it is on, the links that lead into its areas are cut and those that lead out stay, as for the water.
 
-The marks follow the map at the next tick; no timer looks. A zone that goes off keeps its marks 2 s more, because some go off and on again each second (the electric fence of `d1_town_01`). A cable that swings is not followed. Zones that heal, that only push, that a filter keeps for somebody, or that a train, a door or a lift carries are left alone. `navmeshng_navhurt 0` turns it off.
+The marks change at once, and cost nothing while nothing changes. A zone that goes off keeps its marks 2 s more, because some go off and on again each second (the electric fence of `d1_town_01`). A cable that swings is not followed. Zones that heal, that only push, that a filter keeps for somebody, or that a train, a door or a lift carries are left alone. `navmeshng_navhurt 0` turns it off.
 
 No hiding spot (`CNavArea:GetHidingSpots`) is put in a damage zone, on or off, nor on a floor that the moving water reaches: the spots are saved, and the danger comes back.
 
 ### Trains that kill
 
-The way of a train that kills is cut out in the same manner, and marked `NAV_MESH_AVOID` all the time: nothing follows where the train is. The way is read in the chain of `path_track` of each `func_tracktrain` and `func_tanktrain`, not on the rails, which are often only there for the look. A train kills when it takes 100 health at a touch, goes at 150 u/s or more, and has a way of at least 500 u, mostly level. So lifts, garage doors and trams are none. These areas do not answer true to `IsDamaging()`. `navmeshng_navtrain 0` turns it off.
+The way of a train that kills is cut out in the same manner, and marked `NAV_MESH_AVOID` all the time: nothing follows where the train is. The way is read in the chain of `path_track` of each `func_tracktrain` and `func_tanktrain`, not on the rails, which are often only there for the look. A train kills when it takes 100 health at a touch, goes at 150 u/s or more, and has a way of at least 500 u, mostly level. So lifts, garage doors and trams do not count. These areas do not answer true to `IsDamaging()`. `navmeshng_navtrain 0` turns it off.
 
 ### The marks of the mapper
 
@@ -193,13 +195,13 @@ What to expect: on six maps, 85 of 88 rooms marked by hand are found as marked. 
 
 Q menu, Utilities, NavMeshNG, "Settings and drawings", for super admins only. From the top:
 
-- **the navmesh of this map**, a card with a colour: red (none, or not made by NavMeshNG), orange (made by an older version: generate it again), green (up to date), blue (at work, with the progress);
+- **the navmesh of this map**, a card with a colour of its own, not those of the drawing: red (none, or not made by NavMeshNG), orange (made by an older version: generate it again), green (up to date), blue (at work, with the progress);
 - **Generate now**: makes the mesh again and saves it, or stops the generation that runs (not in its last phases, once the old mesh is gone). A stop holds until the next map: another addon cannot start a generation meanwhile, only this button or `navmeshng_nav_prepare generate`;
 - **the settings of the server**, kept from one start to the next: automatic generation, fast generation (off = engine raycasts only, slower, the same mesh), save, progress bar, in/out map, rooms, shockwave.
 
 To play without any generation, untick "Generate automatically on new maps", or type `navmeshng_navboot 0` in the server console.
 
-Below, it draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (indoor boxes in red, outdoor in green, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own drawings on, on their own screen: no `sv_cheats`, nothing changes for the others.
+Below, it draws the live navmesh around you (distance, number of areas, height over the floor) and the in/out map (boxes with colours of their own: red indoors, green outdoors, the one you stand in brighter, a line up to the roof, a text under the crosshair), and the rooms (a floor colour each), their openings (a frame coloured by kind) and the buildings (a box each). Each super admin switches their own drawings on, on their own screen: no `sv_cheats`, nothing changes for the others.
 
 ## The tool "Buildings and rooms"
 
@@ -213,9 +215,19 @@ Only the selection is drawn, through the walls too. When it is out of view, an a
 
 The buildings and the rooms are only a detection that other addons can use: **on its own it changes nothing in the game**. The tool is there to look at the result.
 
+## The tool "Compare navmeshes"
+
+In the tool gun, category NavMeshNG, for super admins: the navmesh that came with the map (BEFORE) against ours (AFTER), as a drawing. The map must have been loaded with the automatic generation off, else ours has already taken the place.
+
+- **Reload (R)**: makes ours. It asks once more first. Bots use ours meanwhile; at the end the navmesh of the map is loaded again from its file. The engine freezes for that: 1.7 s for the 11 835 areas of `gm_lakeview`.
+- **Left click**: draws the one of the map. **Right click**: draws ours. The clicks change the drawing only.
+- At the top right: which one is drawn, the areas, links and ladders of both, and the legend.
+
+Nothing is written on the disk. The two drawings go away when the map changes or gets another navmesh.
+
 ## Seeing the navmesh
 
-One cheat switch draws the live navmesh (ours or the map's) around you. Areas are green; red is blocked, pink is "avoid", violet is "crouch", blue is stairs, orange is beside a deep drop, and the other flags have a white symbol. [The panel](#the-panel) has the legend of what there is on this map. Links are yellow, an arrow when they go one way only. Nav ladders are white, with a line to each floor they join; the part of a ladder that no bot can use is grey. What changes afterwards shows by itself, within a few seconds at most. A super admin can also tick it in the panel, without `sv_cheats`.
+One cheat switch draws the live navmesh (ours or the map's) around you, with [these colours](FEATURES.md#words-and-colours). The other flags have a white symbol; [the panel](#the-panel) has the legend of what there is on this map. A nav ladder has a line to each floor it joins. What changes afterwards shows by itself, within a few seconds at most. A super admin can also tick it in the panel, without `sv_cheats`.
 
 ```
 sv_cheats 1
@@ -251,4 +263,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 325 pass and 26 are skipped because they need another addon or a map of their own. The 33 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 332 pass and 26 are skipped because they need another addon or a map of their own. The 39 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.

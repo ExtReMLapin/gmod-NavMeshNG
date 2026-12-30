@@ -379,26 +379,8 @@ end
 
 NS.WriteArea = writeArea -- shared with the shockwave (sv_navwave.lua): one area, the same bits
 
--- Sends the live mesh to one player, one batch every NS.INTERVAL seconds. Returns true when a send started, false and a reason otherwise.
-function NS.Send(ply)
-	if not IsValid(ply) then return false, "no player" end
-
-	if not allowed(ply) then return false, "sv_cheats is off and the player is not an admin" end
-
-	local name = timerName(ply)
-
-	timer.Remove(name) -- a new request restarts the send (the mesh may have changed)
-	sending[name] = nil
-
-	-- one snapshot for all who draw it: kept up to date by NS.Watch
-	NS.holders[ply] = nil
-	if next(NS.holders) == nil then NS.mesh = nil end
-
-	local snap = NS.mesh or NS.Snapshot()
-	NS.mesh = snap
-	snap.links = flatten(snap)
-	NS.StartWatch()
-
+-- a snapshot to one player, by the timer `name` (NS.Paced); start() begins each message
+function NS.Stream(ply, name, snap, sending, start)
 	local ladders = table.Add(table.Add({}, snap.ladders), snap.unused) -- a nav ladder that changes meanwhile is sent again after the end
 	local plan, cut = NS.Plan(snap.n, snap.links.n, #ladders)
 
@@ -406,11 +388,9 @@ function NS.Send(ply)
 		print("[navmeshng] navshow: the mesh has " .. snap.n .. " areas, only the first " .. NS.MAX_AREAS .. " are sent")
 	end
 
-	NS.holders[ply] = {list = {}, set = {}, since = CurTime()} -- what changed since and is still to be sent to them
-
 	NS.Paced(ply, name, #plan, sending, function(step)
 		local b = plan[step]
-		net.Start("navmeshng_navshow")
+		start()
 
 		if step == 1 then
 			-- the client forgets the old mesh at the begin
@@ -451,6 +431,31 @@ function NS.Send(ply)
 
 		net.Send(ply)
 	end)
+end
+
+-- Sends the live mesh to one player, one batch every NS.INTERVAL seconds. Returns true when a send started, false and a reason otherwise.
+function NS.Send(ply)
+	if not IsValid(ply) then return false, "no player" end
+
+	if not allowed(ply) then return false, "sv_cheats is off and the player is not an admin" end
+
+	local name = timerName(ply)
+
+	timer.Remove(name) -- a new request restarts the send (the mesh may have changed)
+	sending[name] = nil
+
+	-- one snapshot for all who draw it: kept up to date by NS.Watch
+	NS.holders[ply] = nil
+	if next(NS.holders) == nil then NS.mesh = nil end
+
+	local snap = NS.mesh or NS.Snapshot()
+	NS.mesh = snap
+	snap.links = flatten(snap)
+	NS.StartWatch()
+
+	NS.holders[ply] = {list = {}, set = {}, since = CurTime()} -- what changed since and is still to be sent to them
+
+	NS.Stream(ply, name, snap, sending, function() net.Start("navmeshng_navshow") end)
 
 	return true
 end

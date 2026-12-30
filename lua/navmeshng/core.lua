@@ -512,6 +512,7 @@ end
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
 --   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
 --                                            ("loaded": the repair and narrow-area passes may still change links some seconds later, OnMeshLoaded)
+--                                            trial = true: made only to be drawn beside the one of the map (sv_navcompare.lua), which comes back in a moment: nothing is computed from it
 --   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (something broke, a door, a hatch or a ladder, water that moves, a danger switched on or off)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
 --   NavMeshNG.MeshBusy() -> bool             is the mesh being made: a generation runs, or the boot flow is about to replace, save or reload it. MeshReady comes after it when there is a mesh
@@ -535,8 +536,8 @@ if SERVER then
 		G.Emit("NavMeshNG_GenerationStarted", info)
 	end
 
-	function G.EmitReady(source, ours, areas)
-		ready = {map = game.GetMap(), areas = areas or navmesh.GetNavAreaCount(), source = source, ours = ours and true or false}
+	function G.EmitReady(source, ours, areas, trial)
+		ready = {map = game.GetMap(), areas = areas or navmesh.GetNavAreaCount(), source = source, ours = ours and true or false, trial = trial or nil}
 		G.Emit("NavMeshNG_MeshReady", ready)
 	end
 

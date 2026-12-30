@@ -77,7 +77,7 @@ return ({
 	end,
 	cases = {
 		{
-			name = "the server listens to FOUR messages of the addon, navmeshng_navshow, navmeshng_navshow_me, navmeshng_rooms_want and navmeshng_zones_want: the shockwave and the progress bar only go to the clients",
+			name = "the server listens to FIVE messages of the addon, navmeshng_navcompare_ask, navmeshng_navshow, navmeshng_navshow_me, navmeshng_rooms_want and navmeshng_zones_want: the shockwave and the progress bar only go to the clients",
 			func = function()
 				local list = {}
 
@@ -86,7 +86,7 @@ return ({
 				end
 
 				table.sort(list)
-				expect(table.concat(list, " ")).to.equal("navmeshng_navshow navmeshng_navshow_me navmeshng_rooms_want navmeshng_zones_want")
+				expect(table.concat(list, " ")).to.equal("navmeshng_navcompare_ask navmeshng_navshow navmeshng_navshow_me navmeshng_rooms_want navmeshng_zones_want")
 				expect(util.NetworkStringToID("navmeshng_navwave") > 0).to.beTrue()
 				expect(util.NetworkStringToID("navmeshng_navprep_progress") > 0).to.beTrue()
 			end
