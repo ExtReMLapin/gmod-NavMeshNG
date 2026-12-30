@@ -61,12 +61,13 @@ NavMeshNG.LISTS = {
 		"NavLadder", -- the ladders of the map (func_useableladder, ladder brushes) as nav ladders, navmeshng_navgen_ladders
 		"NavWalkway", -- the floor of the moving pieces one walks on (folding stairs, a drawbridge, a hatch), navmeshng_navgen_walkways
 		"NavCarry", -- NAV-PARITY NM-3/4/5: places, mapper marks and ladders carried over a replacement
-		"navmeshng/sv_navladderoff.lua", -- the ladders the map turns on and off: one that is off leads nowhere
-		"navmeshng/sv_navgate.lua", -- the doors nobody can open by hand (locked, or opened by a button): red while they are shut
-		"navmeshng/sv_navbreak.lua", -- what a player can break: no wall, its top a floor, and links that follow it
-		"navmeshng/sv_navwater.lua", -- the water that moves: no path into the areas it covers, only out of them
-		"navmeshng/sv_navtrain.lua", -- the way of the trains that kill: a zone of sv_navhurt.lua that is always on
-		"navmeshng/sv_navhurt.lua", -- the damage zones: areas of their own, marked "avoid" while they are on
+		"navmeshng/live/sv_live.lua", -- what changes while one plays: how the files of this folder hear of the game, and what they all do
+		"navmeshng/live/sv_navladderoff.lua", -- the ladders the map turns on and off: one that is off leads nowhere
+		"navmeshng/live/sv_navgate.lua", -- the doors nobody can open by hand (locked, or opened by a button): red while they are shut
+		"navmeshng/live/sv_navbreak.lua", -- what a player can break: no wall, its top a floor, and links that follow it
+		"navmeshng/live/sv_navwater.lua", -- the water that moves: no path into the areas it covers, only out of them
+		"navmeshng/live/sv_navtrain.lua", -- the way of the trains that kill: a zone of sv_navhurt.lua that is always on
+		"navmeshng/live/sv_navhurt.lua", -- the damage zones: areas of their own, marked "avoid" while they are on
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",
 		"navmeshng/sv_navsnap.lua", -- NAVSNAP1: the identity of the map (its hash) and the boot check of the mesh

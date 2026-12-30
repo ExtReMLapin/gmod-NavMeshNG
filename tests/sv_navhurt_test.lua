@@ -1,4 +1,4 @@
--- THE DAMAGE ZONES (lua/navmeshng/sv_navhurt.lua; owner, 2026-12-29, d1_canals_05: a toxic pool, an electric cable): the mesh is cut along the edge of every trigger_hurt, and the areas inside one that is on
+-- THE DAMAGE ZONES (lua/navmeshng/live/sv_navhurt.lua; owner, 2026-12-29, d1_canals_05: a toxic pool, an electric cable): the mesh is cut along the edge of every trigger_hurt, and the areas inside one that is on
 -- carry NAV_MESH_AVOID as long as it is. A small danger never marks a large area. The mark is of the moment: no save holds it.
 -- GLuaTest format, server realm, one frame. The plans are pure (a made-up room); the marks are on real engine areas high over the map, the zones are made up (NH.State). The real map: tests/jobs/navhurt_job.lua.
 

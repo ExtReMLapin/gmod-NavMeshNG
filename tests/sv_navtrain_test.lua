@@ -1,4 +1,4 @@
--- THE WAY OF THE TRAINS THAT KILL (lua/navmeshng/sv_navtrain.lua; owner, 2026-12-30, rp_industrial17_v1: a train that passes now and then): its way has areas of its own that carry AVOID all the time; nobody follows
+-- THE WAY OF THE TRAINS THAT KILL (lua/navmeshng/live/sv_navtrain.lua; owner, 2026-12-30, rp_industrial17_v1: a train that passes now and then): its way has areas of its own that carry AVOID all the time; nobody follows
 -- where the train is. A lift, a garage door or a tram on foot speed are made with the same entity: they are none.
 -- GLuaTest format, server realm, one frame. The trains are tables, the areas real, high over the map.
 

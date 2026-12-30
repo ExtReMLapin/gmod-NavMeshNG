@@ -17,11 +17,7 @@ local BESIDE = 16 -- u: the line a climber follows is in front of its nav ladder
 local REACH = Vector(256, 256, 256) -- the areas at the ends of a ladder are this near its line
 
 LO.S = LO.S or {} -- {ladder, top (its place: after another mesh the number is another ladder's), ends = {[end] = {id, at}}}
-LO.State = {}
-
-function LO.State.Changed(areas)
-	NavMeshNG.EmitChanged(areas)
-end
+LO.State = NavMeshNG.Live.State(ID)
 
 local function areaOf(e)
 	local a = navmesh.GetNavAreaByID(e.id)
@@ -153,18 +149,10 @@ end
 function LO.Whole(fn, ...)
 	if #LO.S == 0 then return fn(...) end
 
-	LO.Lift()
-	local r = {pcall(fn, ...)}
-	put()
-
-	if not r[1] then error(r[2], 0) end
-
-	return unpack(r, 2, table.maxn(r))
+	return NavMeshNG.Live.Aside(LO.Lift, put, fn, ...)
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() LO.Refresh() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function() LO.Lift() end)
-hook.Add("PostCleanupMap", ID, function() LO.Refresh() end)
+NavMeshNG.Live.Follow(ID, {start = function() LO.Refresh() end, started = function() LO.Lift() end})
 
 -- the hook runs before the entity has obeyed: looked at in the next frame, once for all the inputs of this one. While the mesh is being renewed nothing is done: MeshReady comes
 hook.Add("AcceptInput", ID, function(ent, input)

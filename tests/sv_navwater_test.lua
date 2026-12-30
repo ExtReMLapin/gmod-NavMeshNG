@@ -1,4 +1,4 @@
--- THE MOVING WATER (lua/navmeshng/sv_navwater.lua; owner, 2026-12-29): the mesh is made as if the water that moves were not there; while it stands over an area, the links that lead into it are cut, those that lead
+-- THE MOVING WATER (lua/navmeshng/live/sv_navwater.lua; owner, 2026-12-29): the mesh is made as if the water that moves were not there; while it stands over an area, the links that lead into it are cut, those that lead
 -- out stay, and the links inside lead towards the way out only. The mesh that is saved is always the whole one.
 -- GLuaTest format, server realm, one frame. The areas are real engine areas high over the map, the water is made up (NW.State). The real water of d1_canals_03: tests/jobs/navwater_job.lua.
 

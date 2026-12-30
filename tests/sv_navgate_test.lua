@@ -1,4 +1,4 @@
--- THE DOORS NOBODY CAN OPEN BY HAND (lua/navmeshng/sv_navgate.lua; owner, 2026-12-30): one that is locked, or that a button alone opens. The mesh is there; it is red while the door is shut, and a ladder under a shut hatch leads
+-- THE DOORS NOBODY CAN OPEN BY HAND (lua/navmeshng/live/sv_navgate.lua; owner, 2026-12-30): one that is locked, or that a button alone opens. The mesh is there; it is red while the door is shut, and a ladder under a shut hatch leads
 -- nowhere. GLuaTest format, server realm, one frame. The areas and the ladder are real, high over the map; the doors are tables.
 
 local GT, NL, LO, NW

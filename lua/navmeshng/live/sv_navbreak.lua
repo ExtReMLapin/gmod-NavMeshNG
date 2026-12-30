@@ -40,7 +40,7 @@ local floor, ceil, abs, max, min = math.floor, math.ceil, math.abs, math.max, ma
 function NK.New() return {cuts = {}, marks = {}, closed = {}, places = nil, listening = false} end
 
 NK.S = NK.S or NK.New()
-NK.State = {}
+NK.State = NavMeshNG.Live.State(ID)
 
 local State = NK.State
 
@@ -307,17 +307,8 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The links
 
-function State.Busy() return NavMeshNG.NavWater.State.Busy() end
-
 -- was this mesh cut along these things: ours is
 function State.Ours() return NavMeshNG.NavPrep.MeshOrigin() == "generator" end
-
-function State.Later(delay, fn) NavMeshNG.Fault.SafeTimer(ID .. "_later", delay, 1, fn) end -- one at a time: the last one asked
-
-function State.Changed(areas)
-	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
-	NavMeshNG.EmitChanged(areas)
-end
 
 -- does it stand; is it still there for this tick only: a map cleanup has made the new one, or is about to
 function State.Stands(t)
@@ -463,37 +454,30 @@ function NK.Whole(fn, ...)
 	local closed, inside = S.closed, {}
 	for id, m in pairs(S.marks) do inside[id] = m.inside end
 
-	NavMeshNG.NavBlocked.GiveBack()
-	open()
-	local r = {pcall(fn, ...)}
-	local live = {}
-	for id, a in pairs(closed) do if IsValid(a) then live[id] = a end end
-	close(live, inside)
+	local function off()
+		NavMeshNG.NavBlocked.GiveBack()
+		open()
+	end
 
-	if not r[1] then error(r[2], 0) end
+	local function on()
+		local live = {}
+		for id, a in pairs(closed) do if IsValid(a) then live[id] = a end end
+		close(live, inside)
+	end
 
-	return unpack(r, 2, table.maxn(r))
+	return NavMeshNG.Live.Aside(off, on, fn, ...)
 end
 
--- the hooks of the game that say something happened to one of them; which argument is the entity
-local HOOKS = {EntityRemoved = 1, AcceptInput = 1, PostEntityTakeDamage = 1, OnPhysgunPickup = 2, GravGunOnPickedUp = 2, GravGunPunt = 2}
+-- what else happens to one of them; which argument is the entity
+local HOOKS = {PostEntityTakeDamage = 1, OnPhysgunPickup = 2, GravGunOnPickedUp = 2, GravGunPunt = 2}
 
 function NK.Listen(on)
 	NK.S.listening = on
 
-	for name, arg in pairs(HOOKS) do
-		if on then
-			hook.Add(name, ID, function(a, b)
-				local e = arg == 1 and a or b
-				local ids = NK.S.ids
-
-				-- told before it is done: looked at in the next tick, once for all those of a tick. In that of a map cleanup they stand again
-				if ids and e ~= nil and ids[e:MapCreationID()] then State.Later(0, NK.Look) end
-			end)
-		else
-			hook.Remove(name, ID)
-		end
-	end
+	NavMeshNG.Live.Listen(ID, on, function(e)
+		-- told before it is done: looked at in the next tick, once for all those of a tick. In that of a map cleanup they stand again
+		if NavMeshNG.Live.IsOne(NK.S.ids, e) then State.Later(0, NK.Look) end
+	end, HOOKS)
 end
 
 function NK.Pause()
@@ -531,19 +515,7 @@ function NK.Start()
 	if had and next(NK.S.closed) == nil and not State.Busy() then NavMeshNG.NavWater.Pass() end -- its cuts went with ours
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() NK.Start() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function()
-	local had = NK.S.listening
-	NK.Pause()
-	if had then State.Later(1, function() NK.Again() end) end -- one that ends without a new mesh
-end)
-
--- after a generation that was given up
-function NK.Again()
-	if State.Busy() then return State.Later(1, NK.Again) end
-	if not NK.S.places then NK.Start() end
-end
-
-cvars.AddChangeCallback("navmeshng_navbreak", function() if NavMeshNG.ReadyInfo() then NK.Start() end end, ID)
+-- a map cleanup removes them first: heard as any other removal
+NavMeshNG.Live.Follow(ID, {start = function() NK.Start() end, started = NavMeshNG.Live.Resumes(NK), cleanup = false, cvar = "navmeshng_navbreak"})
 
 return NK

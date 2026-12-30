@@ -1,4 +1,4 @@
--- WHAT A PLAYER CAN BREAK (lua/navmeshng/sv_navbreak.lua; owner, 2026-12-30: boards, vent grates, a wall one breaks, a pane): it is no wall for the generator, its top is a floor and so is what lies under it; the areas
+-- WHAT A PLAYER CAN BREAK (lua/navmeshng/live/sv_navbreak.lua; owner, 2026-12-30: boards, vent grates, a wall one breaks, a pane): it is no wall for the generator, its top is a floor and so is what lies under it; the areas
 -- in its place are closed while it stands, those on its top once it is gone. Nothing is generated at the moment it breaks.
 -- GLuaTest format, server realm, one frame. The plans are pure (a made-up room); the links are on real engine areas high over the map, the things are made up (NK.State). The real maps: tests/jobs/navbreak_job.lua.
 

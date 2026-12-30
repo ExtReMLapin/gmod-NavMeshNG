@@ -1,4 +1,4 @@
--- THE LADDERS THAT ARE NONE, AND THOSE THE MAP TURNS ON AND OFF (lua/navmeshng/navgen/sv_navladder.lua, lua/navmeshng/sv_navladderoff.lua; owner, 2026-12-30). A func_useableladder with the spawnflag 1
+-- THE LADDERS THAT ARE NONE, AND THOSE THE MAP TURNS ON AND OFF (lua/navmeshng/navgen/sv_navladder.lua, lua/navmeshng/live/sv_navladderoff.lua; owner, 2026-12-30). A func_useableladder with the spawnflag 1
 -- only tells the map that somebody touched it (the seat of the crane, d2_coast_04): nobody ever gets on it. One with StartDisabled is a real ladder the scenario turns on: it has its nav ladder, that leads nowhere while it is off.
 -- GLuaTest format, server realm, one frame. The entities are real, the areas are real engine areas high over the map.
 

@@ -39,21 +39,13 @@ local CARRIERS = {func_tracktrain = true, func_tanktrain = true, func_train = tr
 function NH.New() return {marks = {}, damaging = {}, hit = {}, deadly = {}, till = {}, placed = {}} end
 
 NH.S = NH.S or NH.New()
-NH.State = {}
+NH.State = NavMeshNG.Live.State(ID)
 
 local State = NH.State
 
 local function wanted() return NavMeshNG.Cvar("navmeshng_navhurt") == 1 end
 
-function State.Busy() return NavMeshNG.NavWater.State.Busy() end
-
 function State.Now() return CurTime() end
-function State.Later(delay, fn) NavMeshNG.Fault.SafeTimer(ID .. "_later", delay, 1, fn) end -- one at a time: the last one asked
-
-function State.Changed(areas)
-	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
-	NavMeshNG.EmitChanged(areas)
-end
 
 function State.Triggers() return ents.FindByClass("trigger_hurt") end
 function State.Brushes(models) return NavMeshNG.Require("NavBsp").MapBrushes({models = models}) end
@@ -329,15 +321,9 @@ function NH.Pass(list)
 end
 
 local function unmarked(fn, ...)
-	for _, m in pairs(NH.S.marks) do clear(m) end
+	local function all(put) return function() for _, m in pairs(NH.S.marks) do put(m) end end end
 
-	local r = {pcall(fn, ...)}
-
-	for _, m in pairs(NH.S.marks) do set(m) end
-
-	if not r[1] then error(r[2], 0) end
-
-	return unpack(r, 2, table.maxn(r))
+	return NavMeshNG.Live.Aside(all(clear), all(set), fn, ...)
 end
 
 -- ours are back before the water looks again: it leaves an area that has AVOID alone
@@ -384,10 +370,7 @@ end
 
 function NH.Listen(on)
 	NH.S.listening = on
-
-	for _, name in ipairs({"AcceptInput", "EntityRemoved"}) do
-		if on then hook.Add(name, ID, soon) else hook.Remove(name, ID) end
-	end
+	NavMeshNG.Live.Listen(ID, on, soon)
 end
 
 function NH.Pause()
@@ -417,20 +400,19 @@ function NH.Start()
 	if lifted and next(NH.S.deadly) == nil and not State.Busy() then NavMeshNG.NavWater.Pass() end -- the cuts of the moving water went with ours
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() NH.Start() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function()
-	NH.Pause()
-	if NH.S.listening then State.Later(1, NH.Watch) end -- one that ends without a new mesh
-end)
-hook.Add("PostCleanupMap", ID, function() NH.Start() end)
-
--- one made later, also on a map that had none
-hook.Add("OnEntityCreated", ID, function(e)
-	if isZone(e) and NavMeshNG.ReadyInfo() then
-		State.Later(0, function() if NH.S.listening then NH.Watch() else NH.Start() end end)
-	end
-end)
-
-cvars.AddChangeCallback("navmeshng_navhurt", function() if NavMeshNG.ReadyInfo() then NH.Start() end end, ID)
+NavMeshNG.Live.Follow(ID, {
+	start = function() NH.Start() end,
+	started = function()
+		NH.Pause()
+		if NH.S.listening then State.Later(1, NH.Watch) end -- one that ends without a new mesh
+	end,
+	-- one made later, also on a map that had none
+	created = function(e)
+		if isZone(e) and NavMeshNG.ReadyInfo() then
+			State.Later(0, function() if NH.S.listening then NH.Watch() else NH.Start() end end)
+		end
+	end,
+	cvar = "navmeshng_navhurt"
+})
 
 return NH

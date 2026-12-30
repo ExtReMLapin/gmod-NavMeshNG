@@ -23,17 +23,9 @@ local CLASSES = {"func_door", "func_door_rotating", "func_movelinear", "momentar
 local CLIMBER, STEP, BODY = 8, 18, 13 -- u: half of the line of a ladder, as thick as an arm; where it begins over the floor; half a body
 
 GT.S = GT.S or {} -- places = {{thing, inside = {[id] = area}, ladders = {...}, links = {{high, low}, ...}, closed}, ...}, ids = {[MapCreationID] = true}, red = {[id] = area}, cuts
-GT.State = {}
+GT.State = NavMeshNG.Live.State(ID)
 
 local State = GT.State
-
-function State.Busy() return NavMeshNG.NavWater.State.Busy() end
-function State.Later(delay, fn) NavMeshNG.Fault.SafeTimer(ID .. "_later", delay, 1, fn) end -- one at a time: the last one asked
-
-function State.Changed(areas)
-	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
-	NavMeshNG.EmitChanged(areas)
-end
 
 local byTouch -- of the loaded map, read once
 
@@ -286,29 +278,29 @@ function GT.Whole(fn, ...)
 	local red = S.red or {}
 	if next(red) == nil and #(S.cuts or {}) == 0 then return fn(...) end
 
-	paint({})
-	cut(true)
-	local r = {pcall(fn, ...)}
-	paint(red)
-	cut()
+	local function off()
+		paint({})
+		cut(true)
+	end
 
-	if not r[1] then error(r[2], 0) end
+	local function on()
+		paint(red)
+		cut()
+	end
 
-	return unpack(r, 2, table.maxn(r))
+	return NavMeshNG.Live.Aside(off, on, fn, ...)
 end
 
 function GT.Listen(on)
 	-- before the door has obeyed, or is gone (the remover of the tool gun): looked at in the next tick, once for all of this one
 	local function told(ent)
-		if not IsValid(ent) or not GT.S.ids or not GT.S.ids[ent:MapCreationID()] then return end
+		if not NavMeshNG.Live.IsOne(GT.S.ids, ent) then return end
 
 		GT.S.till = CurTime() + 1 -- it begins to move a little after
 		State.Later(0, GT.Look)
 	end
 
-	for _, name in ipairs({"AcceptInput", "EntityRemoved"}) do
-		if on then hook.Add(name, ID, told) else hook.Remove(name, ID) end
-	end
+	NavMeshNG.Live.Listen(ID, on, told)
 end
 
 function GT.Pause()
@@ -338,19 +330,11 @@ function GT.Start()
 	end
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() GT.Start() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function()
-	local had = GT.S.places ~= nil
-	GT.Pause()
-	if had then State.Later(1, function() GT.Again() end) end -- one that ends without a new mesh
-end)
-hook.Add("PostCleanupMap", ID, function() if GT.S.places then State.Later(0.1, GT.Look) end end)
-
-function GT.Again()
-	if State.Busy() then return State.Later(1, GT.Again) end
-	if not GT.S.places then GT.Start() end
-end
-
-cvars.AddChangeCallback("navmeshng_navgate", function() if NavMeshNG.ReadyInfo() then GT.Start() end end, ID)
+NavMeshNG.Live.Follow(ID, {
+	start = function() GT.Start() end,
+	started = NavMeshNG.Live.Resumes(GT),
+	cleanup = function() if GT.S.places then State.Later(0.1, GT.Look) end end,
+	cvar = "navmeshng_navgate"
+})
 
 return GT

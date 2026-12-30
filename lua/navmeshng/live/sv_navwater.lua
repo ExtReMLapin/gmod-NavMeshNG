@@ -29,22 +29,11 @@ local CLASSES = {func_water_analog = true, func_water = true}
 
 NW.LADDER = 100000 -- u: what a ladder costs as a way out: taken only where one cannot walk out (a nextbot does not climb by itself)
 NW.S = NW.S or {cuts = {}, marks = {}, ladders = {}, deep = {}}
-NW.State = {}
+NW.State = NavMeshNG.Live.State(ID)
 
 local State = NW.State
 
-function State.Busy()
-	local NP, NB = NavMeshNG.NavPrep, NavMeshNG.NavBoot
-
-	return NP and NP.Busy() or NB and NB.Working() or false
-end
-
 function State.Areas() return navmesh.GetAllNavAreas() end
-
-function State.Changed(areas)
-	if NavMeshNG.NavShow then NavMeshNG.NavShow.Touch(areas) end
-	NavMeshNG.EmitChanged(areas)
-end
 
 -- the entities of water that moves
 function NW.Entities()
@@ -397,13 +386,7 @@ function NW.Whole(fn, ...)
 
 	if next(NW.S.deep) == nil then return gates(breaks, ladders, fn, ...) end
 
-	NW.Lift()
-	local r = {pcall(gates, breaks, ladders, fn, ...)}
-	NW.Pass()
-
-	if not r[1] then error(r[2], 0) end
-
-	return unpack(r, 2, table.maxn(r))
+	return NavMeshNG.Live.Aside(NW.Lift, NW.Pass, gates, breaks, ladders, fn, ...)
 end
 
 function NW.Watch()
@@ -438,10 +421,7 @@ end
 
 function NW.Listen(on)
 	NW.S.listening = on
-
-	for _, name in ipairs({"AcceptInput", "EntityRemoved"}) do
-		if on then hook.Add(name, ID, told) else hook.Remove(name, ID) end
-	end
+	NavMeshNG.Live.Listen(ID, on, told)
 end
 
 function NW.Pause()
@@ -464,18 +444,17 @@ function NW.Start()
 	follow()
 end
 
-hook.Add("NavMeshNG_MeshReady", ID, function() NW.Start() end)
-hook.Add("NavMeshNG_GenerationStarted", ID, function()
-	NW.Pause()
-	if NW.S.listening then follow() end -- one that ends without a new mesh
-end)
-hook.Add("PostCleanupMap", ID, function() NW.Start() end)
-
--- one that a script makes
-hook.Add("OnEntityCreated", ID, function(e)
-	if CLASSES[e:GetClass()] and NavMeshNG.ReadyInfo() then NavMeshNG.Fault.SafeTimer(ID .. "_new", 0, 1, NW.Start) end
-end)
-
-cvars.AddChangeCallback("navmeshng_navwater", function() if NavMeshNG.ReadyInfo() then NW.Start() end end, ID)
+NavMeshNG.Live.Follow(ID, {
+	start = function() NW.Start() end,
+	started = function()
+		NW.Pause()
+		if NW.S.listening then follow() end -- one that ends without a new mesh
+	end,
+	-- one that a script makes
+	created = function(e)
+		if CLASSES[e:GetClass()] and NavMeshNG.ReadyInfo() then NavMeshNG.Fault.SafeTimer(ID .. "_new", 0, 1, NW.Start) end
+	end,
+	cvar = "navmeshng_navwater"
+})
 
 return NW
