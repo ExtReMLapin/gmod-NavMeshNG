@@ -12,6 +12,9 @@
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
 --   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break, or an output of the map takes away (NO.Fired): no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
+--   NO.DOORS, NO.BRUSH_DOORS                the classes of the doors, for all who ask for them
+--   NO.DoorPlaces(ent) -> shutPos, shutAng, openPos, openAng | nil     where a door is when shut and when open, wherever it is now; from its parent when it has one, as the game keeps them. nil: no door, or not known
+--   NO.IsAt(ent, pos, ang) -> bool          is it there, to a unit or two
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
 local NO = {}
@@ -19,8 +22,8 @@ NavMeshNG.NavObstacle = NO
 
 local BRUSH = {func_wall = true, func_wall_toggle = true, func_brush = true, func_reflective_glass = true, func_monitor = true, func_lod = true, func_conveyor = true}
 local BREAKABLE = {func_breakable = true, func_breakable_surf = true}
--- the lists: the inputs that take one away
-local TOGGLED = {func_brush = true, func_wall_toggle = true, "disable", "toggle", "kill"}
+-- the lists: the inputs that take one away; a class that knows only some of them has its own
+local TOGGLED = {func_brush = true, func_wall_toggle = true, func_lod = {"kill"}, "disable", "toggle", "kill"}
 local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true, "break", "disablecollision", "kill"}
 -- the spawn flag "motion disabled" of each: the mapper froze it
 local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768, "break", "enablemotion", "kill"}
@@ -30,6 +33,44 @@ local STANDS = {item_ammo_crate = true, prop_thumper = true, env_headcrabcaniste
 local PASSABLE = {[COLLISION_GROUP_DEBRIS] = true, [COLLISION_GROUP_DEBRIS_TRIGGER] = true, [COLLISION_GROUP_INTERACTIVE_DEBRIS] = true, [COLLISION_GROUP_PASSABLE_DOOR] = true, [COLLISION_GROUP_PUSHAWAY] = true,
 	[COLLISION_GROUP_WEAPON] = true, [COLLISION_GROUP_DISSOLVING] = true, [COLLISION_GROUP_WORLD] = true}
 local GLASS, HARD_GLASS = 0, 7 -- m_Material of a func_breakable (7 = unbreakable glass)
+
+-- the doors made of brushes, in the order in which they are looked for (momentary_door is func_movelinear under another name), and all of them, as a list and by name. The rooms know three of them only (sv_roomscan.lua)
+NO.BRUSH_DOORS = {"func_door_rotating", "func_door", "func_movelinear", "momentary_door"}
+NO.DOORS = {"func_door_rotating", "func_door", "func_movelinear", "momentary_door", "prop_door_rotating"}
+for _, class in ipairs(NO.DOORS) do NO.DOORS[class] = true end
+
+local SLIDES = {func_door = true, func_movelinear = true, momentary_door = true}
+local STARTS_OPEN = 1 -- spawn flag of the old doors
+
+-- "Starts open" (measured): the game swaps the two angles of a func_door_rotating; a func_door keeps its two places and just stands at the second (d2_coast_10, d2_prison_07)
+function NO.DoorPlaces(ent)
+	local class = ent:GetClass()
+	if not NO.DOORS[class] then return nil end
+
+	local pos, ang = ent:GetLocalPos(), ent:GetLocalAngles()
+
+	if SLIDES[class] then
+		local shut, open = ent:GetInternalVariable("m_vecPosition1"), ent:GetInternalVariable("m_vecPosition2")
+		if not isvector(shut) or not isvector(open) then return nil end
+
+		return shut, ang, open, ang
+	end
+
+	local keys = class == "prop_door_rotating" and {"m_angRotationClosed", "m_angRotationOpenForward"} or ent:HasSpawnFlags(STARTS_OPEN) and {"m_vecAngle2", "m_vecAngle1"} or {"m_vecAngle1", "m_vecAngle2"}
+	local shut, open = ent:GetInternalVariable(keys[1]), ent:GetInternalVariable(keys[2])
+	if not shut then return nil end
+
+	open = open or ang
+
+	-- saved as angles, read as a vector or an angle
+	return pos, Angle(shut[1], shut[2], shut[3]), pos, Angle(open[1], open[2], open[3])
+end
+
+function NO.IsAt(ent, pos, ang)
+	local a = ent:GetAngles()
+
+	return ent:GetPos():DistToSqr(pos) < 4 and math.max(math.abs(math.AngleDifference(a.p, ang.p)), math.abs(math.AngleDifference(a.y, ang.y)), math.abs(math.AngleDifference(a.r, ang.r))) < 2
+end
 
 local function breaks(ent, class)
 	return (class == "func_breakable_surf" or ent:GetInternalVariable("m_Material") == GLASS) and ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0 and ent:GetName() == ""
@@ -67,7 +108,7 @@ function NO.IsFixed(ent)
 	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
 end
 
--- is it still where the map put it, and solid
+-- does it still stand, solid (where: NO.IsAt)
 function NO.Holds(ent)
 	if not IsValid(ent) or not ent:IsSolid() or ent:IsMarkedForDeletion() then return false end -- in the tick in which it breaks it is still there
 
@@ -95,7 +136,9 @@ local function isTaken(ent, class)
 
 	local inputs = NO.Fired(name)
 
-	for _, input in ipairs(TOGGLED[class] and TOGGLED or DYNAMIC[class] and DYNAMIC or PHYSICS) do
+	local list = TOGGLED[class] and TOGGLED or DYNAMIC[class] and DYNAMIC or PHYSICS
+
+	for _, input in ipairs(istable(list[class]) and list[class] or list) do
 		if inputs[input] then return true end
 	end
 

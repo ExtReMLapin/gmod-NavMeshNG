@@ -143,6 +143,7 @@ local function entity(class, more)
 	e.MapCreationID = function() return 1000 + id end
 	e.GetPos = function() return e.pos end
 	e.GetAngles = function() return Angle(0, e.yaw, 0) end
+	e.GetLocalPos, e.GetLocalAngles = e.GetPos, e.GetAngles
 	e.OBBMins = function() return e.lo end
 	e.OBBMaxs = function() return e.hi end
 	e.GetParent = function() return e.parent or NULL end

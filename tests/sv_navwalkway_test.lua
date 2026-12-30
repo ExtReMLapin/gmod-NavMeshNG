@@ -150,6 +150,9 @@ local function mover(class, vars, pos)
 	return {
 		GetClass = function() return class end,
 		GetPos = function() return pos or Vector(0, 0, 0) end,
+		GetLocalPos = function() return pos or Vector(0, 0, 0) end,
+		GetLocalAngles = function() return Angle(0, 0, 0) end,
+		HasSpawnFlags = function() return false end,
 		GetInternalVariable = function(_, k) return vars[k] end,
 	}
 end
@@ -252,6 +255,7 @@ return ({
 				expect(#NW.Poses(mover("func_door", {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 0, 300)}))).to.equal(0)
 				expect(#NW.Poses(mover("func_door", {m_bLocked = true, m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(2)
 				expect(#NW.Poses(mover("func_tracktrain", {}))).to.equal(0)
+				expect(#NW.Poses(mover("momentary_door", {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(2) -- a func_movelinear under another name
 			end
 		},
 		{

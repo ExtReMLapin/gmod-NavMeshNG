@@ -179,6 +179,7 @@ local function row()
 end
 
 local things, stand, told, later
+local standsNow -- NK.State.Stands, which the cases replace
 
 return ({
 	groupName = "NavMeshNG what one can break: no wall, two floors, links that follow (server)",
@@ -192,6 +193,7 @@ return ({
 		stub(NavMeshNG.NavWater.State, "Changed", function() end)
 		stub(NK, "S", NK.New())
 		stub(NK.State, "Things", function() return things end)
+		standsNow = NK.State.Stands
 		stub(NK.State, "Stands", function(t) return stand[t.id] ~= false end)
 		stub(NK.State, "Floor", function() return nil end)
 		stub(NK.State, "Busy", function() return false end)
@@ -240,6 +242,51 @@ return ({
 				expect(NO.Holds(fake("func_breakable"))).to.beTrue()
 				expect(NO.Holds(fake("func_breakable", {through = true}))).to.beFalse()
 				expect(NO.Holds(fake("prop_physics", {flags = 8, marked = true}))).to.beFalse()
+			end
+		},
+		{
+			name = "a board that somebody takes with a physgun and freezes elsewhere stands no more: its place is a way; put back, to a unit or two, it closes it again",
+			func = function()
+				local e = fake("prop_physics", {flags = 8, id = 71})
+				local pos, ang = Vector(100, 200, 300), Angle(0, 90, 0)
+				function e.GetPos() return pos end
+				function e.GetAngles() return ang end
+				function e.GetModel() return "models/x.mdl" end
+				stub(ents, "FindByClass", function(class) return class == "prop_physics" and {e} or {} end)
+				stub(NK, "known", {})
+				stub(NavMeshNG.Require("NavSolid"), "EntityBrushes", function() return {box(0, 0, 0, 10, 10, 10)} end)
+				function e.GetModelScale() return 1 end
+				local t = NK.Things()[1]
+				t.ent = e
+				expect((standsNow(t))).to.beTrue()
+				pos = Vector(100, 260, 300)
+				expect((standsNow(t))).to.beFalse()
+				pos = Vector(101, 200, 300.5)
+				expect((standsNow(t))).to.beTrue()
+				ang = Angle(0, 45, 0)
+				expect((standsNow(t))).to.beFalse()
+			end
+		},
+		{
+			name = "a func_lod that an output of the map kills (the sawmill, the cabin and the lodge of ep2_outland_12) is one of them; it has no other input: 'disable' takes none away",
+			func = function()
+				stub(NO, "Fired", function(name) return ({sawmill_lods = {kill = true}, off = {disable = true, toggle = true}})[name] or {} end)
+				local e = fake("func_lod", {health = 0, takedamage = 0, name = "sawmill_lods", id = 72})
+				expect(NO.Breaks(e)).to.beTrue()
+				expect(NO.Breaks(fake("func_lod", {health = 0, takedamage = 0, name = "off"}))).to.beFalse()
+				expect(NO.Breaks(fake("func_lod", {health = 0, takedamage = 0}))).to.beFalse()
+				e.GetBrushSurfaces = function() return {1} end
+				expect(NO.BreaksFloor(e)).to.beTrue()
+
+				function e.GetPos() return Vector(0, 0, 0) end
+				function e.GetAngles() return Angle(0, 0, 0) end
+				function e.GetModel() return "*72" end
+				stub(ents, "FindByClass", function(class) return class == "func_lod" and {e} or {} end)
+				stub(NK, "known", {})
+				stub(NK.State, "Brushes", function() return {[72] = {{{1, 0, 0, 5}, {-1, 0, 0, 5}, {0, 1, 0, 5}, {0, -1, 0, 5}, {0, 0, 1, 5}, {0, 0, -1, 5}}}} end)
+				local list = NK.Things()
+				expect(list ~= nil and #list).to.equal(1)
+				expect(list[1].floor).to.beTrue()
 			end
 		},
 		{

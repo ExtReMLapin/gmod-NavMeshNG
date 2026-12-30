@@ -644,6 +644,51 @@ return ({
 			end
 		},
 		{
+			name = "the boxes of the doors are those of the shut doors, wherever they are during the generation: the doorway has its area all the same; a door on a carrier is shut where the carrier holds it",
+			func = function()
+				local function door(class, pos, ang, vars, parent)
+					local e = {GetClass = function() return class end, HasSpawnFlags = function() return false end, GetParent = function() return parent or NULL end, GetInternalVariable = function(_, k) return vars[k] end}
+					function e.GetPos() return pos end
+					function e.GetAngles() return ang end
+					function e.GetLocalPos() return parent and pos - parent.GetPos() or pos end
+					e.GetLocalAngles = e.GetAngles
+					function e.OBBMins() return Vector(0, -2, 0) end
+					function e.OBBMaxs() return Vector(48, 2, 100) end
+					-- turned by a quarter or not at all
+					function e.WorldSpaceAABB() if ang.y == 0 then return pos + e.OBBMins(), pos + e.OBBMaxs() end return pos + Vector(-2, 0, 0), pos + Vector(2, 48, 100) end
+
+					return e
+				end
+
+				local function boxes(...)
+					local list = {...}
+					stub(ents, "GetAll", function() return list end)
+					local out = {}
+					for i, b in ipairs(NP.DoorBoxes()) do for k = 1, 6 do b[k] = math.Round(b[k]) end out[i] = table.concat(b, " ") end
+
+					return table.concat(out, ", ")
+				end
+
+				local slide = {m_vecPosition1 = Vector(100, 0, 0), m_vecPosition2 = Vector(100, 0, 110)}
+				local shut = "100 -2 0 148 2 100"
+
+				for _, class in ipairs({"func_door", "func_movelinear", "momentary_door"}) do
+					expect(boxes(door(class, Vector(100, 0, 0), Angle(0, 0, 0), slide))).to.equal(shut)
+					expect(boxes(door(class, Vector(100, 0, 110), Angle(0, 0, 0), slide))).to.equal(shut)
+				end
+
+				for class, vars in pairs({func_door_rotating = {m_vecAngle1 = Vector(0, 0, 0), m_vecAngle2 = Vector(0, 90, 0)}, prop_door_rotating = {m_angRotationClosed = Vector(0, 0, 0), m_angRotationOpenForward = Vector(0, 90, 0)}}) do
+					expect(boxes(door(class, Vector(100, 0, 0), Angle(0, 0, 0), vars))).to.equal(shut)
+					expect(boxes(door(class, Vector(100, 0, 0), Angle(0, 90, 0), vars))).to.equal(shut)
+				end
+
+				local lift = {IsValid = function() return true end, GetPos = function() return Vector(100, 0, 500) end, GetAngles = function() return Angle(0, 0, 0) end}
+				expect(boxes(door("func_door", Vector(160, 0, 500), Angle(0, 0, 0), {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(60, 0, 0)}, lift))).to.equal("100 -2 500 148 2 600")
+				-- its places are not known: where it is
+				expect(boxes(door("prop_door_rotating", Vector(100, 0, 0), Angle(0, 90, 0), {}), door("func_brush", Vector(0, 0, 0), Angle(0, 0, 0), {}))).to.equal("98 0 0 102 48 100")
+			end
+		},
+		{
 			name = "N-3 the lattice finds the room when no spawn is in it (bounds only)",
 			func = function()
 				local plan = NP.PlanMesh(room(520), {bounds = {x0 = -200, y0 = -200, x1 = 720, y1 = 720, top = 500}, spacing = 200}, {})
