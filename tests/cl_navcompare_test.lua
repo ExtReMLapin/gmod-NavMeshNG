@@ -109,6 +109,23 @@ return ({
 			end
 		},
 		{
+			name = "the question of R is shown in large while the server waits, on the screen and on the tool gun, and goes with the next answer",
+			func = function()
+				local real, texts = draw.SimpleText, {}
+				local rect = surface.DrawRect
+				draw.SimpleText, surface.DrawRect = function(t) texts[#texts + 1] = t end, function() end
+				T.OnState({}, "", 6)
+				local asking = T.Asking()
+				local ok, err = pcall(T.DrawScreen, 256, 256)
+				draw.SimpleText, surface.DrawRect = real, rect
+				expect(ok and "" or tostring(err)).to.equal("")
+				expect(asking).to.beGreaterThan(0.9)
+				expect(texts[1]).to.equal("R AGAIN")
+				T.OnState({}, "", 0)
+				expect(T.Asking()).to.beNil()
+			end
+		},
+		{
 			name = "a long message is cut into lines, a long word alone keeps its line",
 			func = function()
 				expect(table.concat(T.Wrap("one two three", 7, string.len), "|")).to.equal("one two|three")

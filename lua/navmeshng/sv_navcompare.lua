@@ -17,7 +17,7 @@ NavMeshNG = NavMeshNG or {}
 local CM = NavMeshNG.NavCompare or {}
 NavMeshNG.NavCompare = CM
 
-CM.CONFIRM = 5 -- s: the second press counts
+CM.CONFIRM = 6 -- s: the second press counts
 CM.QUIET = 2 -- s after the end of the generation: the marks of the moment are there
 CM.MANY = 10000 -- areas: the engine freezes while it loads so many again (issue 7201; gm_lakeview, 11 835 areas: 1.7 s)
 
@@ -89,6 +89,7 @@ function W.tell(ply, text)
 	net.WriteString(CM.source or "")
 	net.WriteString(text or "")
 	net.WriteUInt(NavMeshNG.NavPrep.GEN_VERSION, 16)
+	net.WriteFloat(CM.Asking(ply))
 
 	for _, which in ipairs({"before", "after"}) do
 		local s = CM[which]
@@ -167,7 +168,7 @@ end
 
 function CM.Start(ply)
 	local w = CM.World
-	CM.working, CM.asked = true, nil
+	CM.working, CM.asked, CM.askedBy = true, nil, nil
 	CM.before, CM.after, CM.source = copy(), nil, w.source()
 	local n = CM.before.n
 	w.tell(nil, "Making our navmesh. The one of the map comes back at the end.")
@@ -180,6 +181,13 @@ function CM.Start(ply)
 	end)
 end
 
+-- the seconds left to press once more, 0: nothing is asked of that player
+function CM.Asking(ply)
+	if not CM.asked or CM.askedBy ~= ply then return 0 end
+
+	return math.max(0, CM.CONFIRM - (CM.World.now() - CM.asked))
+end
+
 function CM.Press(ply)
 	local w = CM.World
 
@@ -190,15 +198,15 @@ function CM.Press(ply)
 
 	if trouble then return trouble end
 
-	if CM.asked and w.now() - CM.asked <= CM.CONFIRM then
+	if CM.Asking(ply) > 0 then
 		CM.Start(ply)
 
 		return
 	end
 
-	CM.asked = w.now()
+	CM.asked, CM.askedBy = w.now(), ply
 
-	return "Press R again to make our navmesh. Bots use it until it is done, then the one of the map comes back." .. (w.areas() > CM.MANY and " This one is large: the game may freeze for a while at the end." or "")
+	return "Our navmesh will be made. Bots use it until it is done, then the one of the map comes back." .. (w.areas() > CM.MANY and " This one is large: the game may freeze for a while at the end." or "")
 end
 
 function CM.Drop()

@@ -18,9 +18,11 @@ T.state = T.state or {}
 
 local ID = "navmeshng_navcompare"
 local WHITE, GREY, BACK, MESSAGE = Color(255, 255, 255), Color(170, 178, 190), Color(16, 19, 24, 225), Color(255, 230, 120)
+local ASK = Color(255, 90, 70)
 T.COLORS = {before = Color(255, 160, 50), after = Color(80, 170, 255)}
 
 local said, saidAt = "", -100
+local untilThen, whole = 0, 1 -- the server waits for the second press until then
 local fonts -- the scale they were made for
 surface.CreateFont("NavMeshNGCompareTool", {font = "Roboto Bk", size = 52, weight = 900})
 
@@ -32,6 +34,13 @@ end
 
 function T.Said()
 	return RealTime() - saidAt < T.SAY and said or nil
+end
+
+-- how much of the time to press R once more is left, 1 to 0; nil: nothing is asked
+function T.Asking()
+	local left = untilThen - RealTime()
+
+	return left > 0 and left / whole or nil
 end
 
 function T.Show(which)
@@ -99,12 +108,31 @@ function T.Wrap(text, wide, measure)
 	return lines
 end
 
+-- the question in large, in the middle: a text that changes in a corner is not seen
+local function drawQuestion(k)
+	local left = T.Asking()
+
+	if not left then return end
+
+	local w, h = 760 * k, 170 * k
+	local x, y = (ScrW() - w) / 2, ScrH() * 0.2
+	local beat = math.abs(math.sin(RealTime() * 5))
+	draw.RoundedBox(h / 2, x, y, w, h, Color(200 + 45 * beat, 50, 40))
+	draw.RoundedBox(h / 2 - 6 * k, x + 6 * k, y + 6 * k, w - 12 * k, h - 12 * k, BACK)
+	draw.SimpleText("PRESS R AGAIN", "NavMeshNGCompareTitle", x + w / 2, y + 60 * k, ASK, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	draw.SimpleText("to confirm: make our navmesh", "NavMeshNGCompareText", x + w / 2, y + 112 * k, WHITE, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+	surface.SetDrawColor(ASK)
+	surface.DrawRect(x + (w - 420 * k * left) / 2, y + 134 * k, 420 * k * left, 6 * k)
+end
+
 function T.DrawHUD()
 	T.Activate()
 
 	if not LocalPlayer():IsSuperAdmin() then return end
 
 	local k = makeFonts()
+	drawQuestion(k)
+
 	local title, color, sub, rows = T.Lines()
 	local w, pad, step = T.WIDE * k, 18 * k, 24 * k
 	local x, y = ScrW() - w - 20 * k, 20 * k
@@ -156,6 +184,15 @@ function T.DrawHUD()
 end
 
 function T.DrawScreen(w, h)
+	if T.Asking() then
+		surface.SetDrawColor(210, 40, 30, 255)
+		surface.DrawRect(0, 0, w, h)
+		draw.SimpleText("R AGAIN", "NavMeshNGCompareTool", w / 2, h / 2 - 24, WHITE, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+		draw.SimpleText("to confirm", "DermaLarge", w / 2, h / 2 + 30, WHITE, TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
+
+		return
+	end
+
 	surface.SetDrawColor(18, 22, 28, 255)
 	surface.DrawRect(0, 0, w, h)
 	draw.SimpleText(string.upper(T.shown), "NavMeshNGCompareTool", w / 2, h / 2 - 30, T.COLORS[T.shown], TEXT_ALIGN_CENTER, TEXT_ALIGN_CENTER)
@@ -196,7 +233,9 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- What the server sends
 
-function T.OnState(s, text)
+function T.OnState(s, text, left)
+	if left and left > 0 then surface.PlaySound("buttons/button17.wav") end
+	untilThen, whole = RealTime() + (left or 0), math.max(left or 0, 0.01)
 	local had = T.state.after
 	T.state = s
 
@@ -214,12 +253,13 @@ net.Receive(ID .. "_state", function()
 	local s = {working = net.ReadBool(), source = net.ReadString()}
 	local text = net.ReadString()
 	s.version = net.ReadUInt(16)
+	local left = net.ReadFloat()
 
 	for _, which in ipairs({"before", "after"}) do
 		if net.ReadBool() then s[which] = {areas = net.ReadUInt(32), links = net.ReadUInt(32), ladders = net.ReadUInt(16)} end
 	end
 
-	T.OnState(s, text)
+	T.OnState(s, text, left)
 end)
 
 net.Receive(ID, function()

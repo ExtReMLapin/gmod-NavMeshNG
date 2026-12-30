@@ -85,6 +85,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_roomplaces.lua", -- the rooms and the mesh: where to stand at an opening, the areas of a room
 		"navmeshng/sv_navdetour.lua", -- navmesh.BeginGeneration, IsGenerating, Load... lead to this addon, navmeshng_detour
 		"navmeshng/sv_navcompare.lua", -- the tool "Compare navmeshes": the mesh of the map and ours, copied for the drawing; nothing is written
+		"navmeshng/sv_navtools.lua", -- the buttons of our two tools of the tool gun, which work when one aims at nothing too
 		"navmeshng/sv_navpanel.lua", -- the settings, the status and the generate button of the Q menu panel: navmeshng_set, navmeshng_generate_now
 		"navmeshng/sv_navboot.lua", -- NAVRELEASE1: the boot flow of the public release (check, generate, save, end message) and the server-only rule of the commands; LAST: it wraps the commands the files above registered
 	},

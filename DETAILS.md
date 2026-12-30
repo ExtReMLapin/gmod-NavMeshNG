@@ -219,7 +219,7 @@ The buildings and the rooms are only a detection that other addons can use: **on
 
 In the tool gun, category NavMeshNG, for super admins: the navmesh that came with the map (BEFORE) against ours (AFTER), as a drawing. The map must have been loaded with the automatic generation off, else ours has already taken the place.
 
-- **Reload (R)**: makes ours. It asks once more first. Bots use ours meanwhile; at the end the navmesh of the map is loaded again from its file. The engine freezes for that: 1.7 s for the 11 835 areas of `gm_lakeview`.
+- **Reload (R)**: makes ours. It asks once more first, in large on the screen and on the tool gun. Bots use ours meanwhile; at the end the navmesh of the map is loaded again from its file. The engine freezes for that: 1.7 s for the 11 835 areas of `gm_lakeview`.
 - **Left click**: draws the one of the map. **Right click**: draws ours. The clicks change the drawing only.
 - At the top right: which one is drawn, the areas, links and ladders of both, and the legend.
 

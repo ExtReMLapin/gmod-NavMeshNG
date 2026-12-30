@@ -36,7 +36,7 @@ return {
 			tell = function(p, text) sent[#sent + 1] = text or "state" end
 		})
 
-		for _, k in ipairs({"before", "after", "working", "asked", "source"}) do stub(CM, k, nil) end
+		for _, k in ipairs({"before", "after", "working", "asked", "askedBy", "source"}) do stub(CM, k, nil) end
 	end,
 	afterEach = function()
 		for i = #undo, 1, -1 do undo[i]() end
@@ -45,13 +45,20 @@ return {
 		{
 			name = "the button asks once more before it starts, and forgets the question after a few seconds",
 			func = function()
-				expect(CM.Press(ply)).to.contain("Press R again")
+				CM.Press(ply)
+				expect(CM.Asking(ply)).to.equal(CM.CONFIRM) -- the client shows it in large, with the time left
 				expect(said()).to.equal("")
 				clock = clock + CM.CONFIRM + 1
-				expect(CM.Press(ply)).to.contain("Press R again")
+				expect(CM.Asking(ply)).to.equal(0)
+				CM.Press(ply)
+				expect(said()).to.equal("")
+				CM.Press({}) -- somebody else: their own first press
+				expect(said()).to.equal("")
+				CM.Press(ply)
 				expect(said()).to.equal("")
 				clock = clock + 1
 				CM.Press(ply)
+				expect(CM.Asking(ply)).to.equal(0)
 				expect(said()).to.equal("copy:theirs generate")
 			end
 		},

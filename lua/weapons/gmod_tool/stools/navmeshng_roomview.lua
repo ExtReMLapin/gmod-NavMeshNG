@@ -1,4 +1,4 @@
--- The tool "Buildings and rooms" (Main, NavMeshNG): what it does is in lua/navmeshng/cl_roomtool.lua. Here only the clicks: they run on the server, which tells the client of the player.
+-- The tool "Buildings and rooms" (Main, NavMeshNG): what it does is in lua/navmeshng/cl_roomtool.lua. Here only what the tool gun asks of a tool.
 
 TOOL.Category = "NavMeshNG"
 TOOL.Name = "#tool.navmeshng_roomview.name"
@@ -15,31 +15,10 @@ if CLIENT then
 	language.Add("tool.navmeshng_roomview.reload", "See the rooms of this building")
 	language.Add("tool.navmeshng_roomview.reload_back", "Back to the buildings")
 	language.Add("tool.navmeshng_roomview.info_back", "Hold the run key to go back in the list")
-else
-	util.AddNetworkString("navmeshng_roomtool")
 end
 
--- always false: true would fire the tool gun (its beam and its sound)
-local function tell(tool, action)
-	if CLIENT then return false end
-
-	local ply = tool:GetOwner()
-
-	if not IsValid(ply) or not ply:IsSuperAdmin() then return false end
-
-	net.Start("navmeshng_roomtool")
-	net.WriteUInt(action, 2)
-	net.WriteBool(ply:KeyDown(IN_SPEED))
-	net.Send(ply)
-
-	return false
-end
-
-function TOOL:LeftClick() return tell(self, 0) end
-
-function TOOL:RightClick() return tell(self, 1) end
-
-function TOOL:Reload() return tell(self, 2) end
+-- the buttons: lua/navmeshng/sv_navtools.lua. The one of the base clears objects that these tools do not have
+function TOOL:Reload() return false end
 
 function TOOL:DrawHUD() NavMeshNG.RoomTool.DrawHUD(self) end
 
