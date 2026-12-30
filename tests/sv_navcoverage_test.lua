@@ -126,7 +126,8 @@ local function reader(s)
 end
 
 -- faces: {verts = {{x, y, z}, ...}, normal = {nx, ny, nz}, dist, side, flags, disp}; disps: {start, power, verts = {{vx, vy, vz, dist}, ...}}
-local function makeBsp(faces, disps)
+-- own: how many of the last faces are not the world's but those of model 1, a brush entity
+local function makeBsp(faces, disps, own)
 	local planes, verts, edges, surf, texinfo, flist, dinfo, dverts = {}, {}, {i32(0)}, {}, {}, {}, {}, {}
 	local nv, ne = 0, 1
 
@@ -160,7 +161,9 @@ local function makeBsp(faces, disps)
 	end
 
 	local L = NB.LUMP
-	local model = string.rep("\0", 36) .. i32(0) .. i32(0) .. i32(#faces)
+	own = own or 0
+	local model = string.rep("\0", 36) .. i32(0) .. i32(0) .. i32(#faces - own)
+	if own > 0 then model = model .. string.rep("\0", 36) .. i32(0) .. i32(#faces - own) .. i32(own) end
 
 	return bspFile({[L.PLANES] = table.concat(planes), [L.VERTEXES] = table.concat(verts), [L.EDGES] = table.concat(edges), [L.SURFEDGES] = table.concat(surf),
 		[L.TEXINFO] = table.concat(texinfo), [L.FACES] = table.concat(flist), [L.MODELS] = model, [L.DISPINFO] = table.concat(dinfo), [L.DISP_VERTS] = table.concat(dverts)})
@@ -421,6 +424,144 @@ return ({
 
 				expect("floor " .. floor .. ", ramp " .. ramp .. ", ceiling " .. ceiling .. ", under " .. under).to.equal("floor 10, ramp 7, ceiling 0, under 0")
 				expect(st.floorFaces).to.equal(2)
+			end
+		},
+		{
+			name = "BUG: a catwalk that is a func_brush gave no seed (d1_canals_01, 668 -995 208): the faces of the brush entities asked for give theirs, where the entity stands and as it is turned; not a face nobody sees",
+			func = function()
+				local s = makeBsp({
+					{verts = square(0, 0, 256, 256, 64), normal = {0, 0, 1}, dist = 64}, -- the world
+					{verts = square(0, 0, 200, 60, 8), normal = {0, 0, 1}, dist = 8}, -- the catwalk, around its own origin
+					{verts = square(0, 0, 200, 60, 0), normal = {0, 0, -1}, dist = 0}, -- its underside
+					{verts = square(500, 0, 700, 60, 8), normal = {0, 0, 1}, dist = 8, flags = 0x80} -- nodraw
+				}, nil, 3)
+
+				local function points(at)
+					local pts, st = NB.BrushPoints(NB.Parse(reader(s), {brushes = at}), at, {})
+					local t = {}
+					for _, p in ipairs(pts) do t[#t + 1] = string.format("%d %d %d", math.Round(p[1]), math.Round(p[2]), math.Round(p[3])) end
+
+					return table.concat(t, ", "), st
+				end
+
+				expect(#NB.FloorPoints(NB.Parse(reader(s)), {})).to.equal(10) -- the world alone, as before
+				expect(#NB.FloorPoints(NB.Parse(reader(s), {brushes = {{model = 1, pos = Vector(), ang = Angle()}}}), {})).to.equal(10)
+
+				-- its centre, and the points of the world's grid of 128 u that are on it
+				expect((points({{model = 1, pos = Vector(1000, 2000, 300), ang = Angle()}}))).to.equal("1100 2030 310, 1024 2048 310, 1152 2048 310")
+				expect((points({{model = 1, pos = Vector(1000, 2000, 300), ang = Angle(0, 90, 0)}}))).to.equal("970 2100 310")
+				expect((points({{model = 1, pos = Vector(1000, 2000, 300), ang = Angle(90, 0, 0)}}))).to.equal("") -- on its side: its top is a wall
+				expect((points({{model = 1, pos = Vector(1000, 2000, 300), ang = Angle(0, 0, 180)}}))).to.equal("1100 1970 302") -- upside down: its underside is its top
+				expect((points({{model = 1, pos = Vector(), ang = Angle()}, {model = 1, pos = Vector(0, 0, 100), ang = Angle()}}))).to.equal("100 30 10, 0 0 10, 128 0 10, 100 30 110, 0 0 110, 128 0 110")
+				expect((points({{model = 7, pos = Vector(), ang = Angle()}}))).to.equal("") -- no such model
+			end
+		},
+		{
+			name = "NavBsp.BrushPoints: a railing, a beam or a truss (func_wall, func_brush) gives no seed however long it is and however it lies; a floor as wide as a body does, aslant too. The same beam in the world gives one, as before",
+			func = function()
+				local function count(verts)
+					local face = {verts = verts, normal = {0, 0, 1}, dist = 64}
+					local at = {{model = 1, pos = Vector(), ang = Angle()}}
+					local world = #NB.FloorPoints(NB.Parse(reader(makeBsp({face}))), {})
+
+					return #NB.BrushPoints(NB.Parse(reader(makeBsp({face}, nil, 1)), {brushes = at}), at, {}), world
+				end
+
+				local function strip(long, wide) return {{8, 8, 64}, {8 + long, 8, 64}, {8 + long, 8 + wide, 64}, {8, 8 + wide, 64}} end
+
+				-- the same, turned by 45 degrees
+				local function aslant(long, wide)
+					local t = strip(long, wide)
+					for _, v in ipairs(t) do v[1], v[2] = (v[1] - v[2]) * math.sqrt(0.5), (v[1] + v[2]) * math.sqrt(0.5) end
+
+					return t
+				end
+
+				for _, wide in ipairs({1, 8, 13, 20, 24}) do
+					for _, shape in ipairs({strip, aslant}) do
+						local brush, world = count(shape(496, wide))
+						expect(wide .. ": " .. brush).to.equal(wide .. ": 0")
+						expect(world > 0).to.beTrue()
+					end
+				end
+
+				for _, size in ipairs({{28, 28}, {60, 40}, {256, 60}, {1000, 26}, {26, 1000}}) do
+					expect((count(strip(size[1], size[2]))) > 0).to.beTrue()
+					expect((count(aslant(size[1], size[2]))) > 0).to.beTrue()
+				end
+			end
+		},
+		{
+			name = "NavBsp.FixedBrushes: the brush entities that stay where they are and that one sees; not a door, a pane, a prop, a brush that is switched off, that is carried by a lift, nor an invisible one",
+			func = function()
+				local function fake(class, t)
+					t = t or {}
+
+					return {name = t.name, IsValid = function() return true end, GetClass = function() return class end, GetParent = function() return t.parent end, GetModel = function() return t.model or "*3" end,
+						GetPos = function() return Vector(1, 2, 3) end, GetAngles = function() return Angle(0, 90, 0) end, GetNoDraw = function() return t.off == true end, IsSolid = function() return not t.off end,
+						GetRenderMode = function() return t.mode or RENDERMODE_NORMAL end, GetColor = function() return Color(255, 255, 255, t.alpha or 255) end, GetInternalVariable = function() return 0 end, Health = function() return 1 end,
+						GetName = function() return "" end}
+				end
+
+				local was, list = ents.GetAll, {
+					fake("func_brush"), fake("func_wall", {model = "*12"}), fake("func_brush", {mode = RENDERMODE_TRANSCOLOR, alpha = 120}),
+					fake("func_door"), fake("func_breakable"), fake("prop_dynamic", {model = "models/a.mdl"}), fake("func_brush", {model = "models/a.mdl"}), fake("func_brush", {off = true}),
+					fake("func_brush", {parent = fake("func_tracktrain")}), fake("func_brush", {mode = RENDERMODE_NONE}), fake("func_brush", {mode = RENDERMODE_TRANSTEXTURE, alpha = 0})
+				}
+				ents.GetAll = function() return list end
+				local ok, found = pcall(NB.FixedBrushes)
+				ents.GetAll = was
+				if not ok then error(found, 0) end
+
+				expect(#found).to.equal(3)
+				expect(found[1].model).to.equal(3)
+				expect(found[2].model).to.equal(12)
+				expect(found[1].pos == Vector(1, 2, 3) and found[1].ang == Angle(0, 90, 0)).to.beTrue()
+			end
+		},
+		{
+			name = "a generation of the loaded map starts from the tops of its fixed brush entities too, one that hangs in the air included; not with navmeshng_navgen_entities 0",
+			func = function()
+				local slab
+
+				for _, e in ipairs(ents.GetAll()) do
+					local m = string.match(e:GetModel() or "", "^%*%d+$")
+					local size = m and e:OBBMaxs() - e:OBBMins()
+					if m and size.x >= 60 and size.y >= 60 and #NB.BrushPoints(NB.WithMap(NB.Parse, {brushes = {{model = tonumber(m:sub(2)), pos = Vector(), ang = Angle()}}}), {{model = tonumber(m:sub(2)), pos = Vector(), ang = Angle()}}, {}) > 0 then slab = m break end
+				end
+
+				if not slab then return end -- a map with no large brush that one sees
+
+				local spawn = ents.FindByClass("info_player_start")[1]:GetPos()
+				local e = ents.Create("func_brush")
+				e:SetModel(slab)
+				e:Spawn()
+				e:SetPos(e:GetPos() + spawn + Vector(0, 0, 5000) - e:WorldSpaceCenter())
+				local a, b = e:WorldSpaceAABB()
+				local cvar = NavMeshNG.Cvar
+				local entities = 2
+				NavMeshNG.Cvar = function(name) if name == "navmeshng_navgen_entities" then return entities end return cvar(name) end
+
+				local function count()
+					local n = 0
+					for _, p in ipairs((NP.CollectSpec({bspSeeds = true, noAin = true, skybox = false}).floorSource())) do
+						if p[1] >= a.x and p[1] <= b.x and p[2] >= a.y and p[2] <= b.y and p[3] >= a.z and p[3] <= b.z + 3 then n = n + 1 end
+					end
+
+					return n
+				end
+
+				local ok, on, off = pcall(function()
+					local n = count()
+					entities = 0
+
+					return n, count()
+				end)
+				NavMeshNG.Cvar = cvar
+				e:Remove()
+				if not ok then error(on, 0) end
+				expect(on > 0).to.beTrue()
+				expect(off).to.equal(0)
 			end
 		},
 		{

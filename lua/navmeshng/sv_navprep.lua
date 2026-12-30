@@ -611,7 +611,8 @@ function NP.CollectSpec(opts)
 
 	if bsp then
 		spec.floorSource = NB and function(yield)
-			local pts, st = NB.MapPoints({yield = yield and function() yield(0, 1) end})
+			-- and the tops of the brush entities that stay where they are (a catwalk made of a func_brush: d1_canals_01)
+			local pts, st = NB.MapPoints({yield = yield and function() yield(0, 1) end, brushes = NavMeshNG.Cvar("navmeshng_navgen_entities") ~= 0 and NB.FixedBrushes() or nil})
 
 			if not pts then return nil, {error = st} end
 

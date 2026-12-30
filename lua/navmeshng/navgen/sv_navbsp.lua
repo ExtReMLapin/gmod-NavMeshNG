@@ -9,7 +9,8 @@
 -- Pure over a byte string (the tests build a small BSP in memory); the file is read once, lump by lump; the parse hands the frame back through opt.yield.
 --   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
 --   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
---   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
+--   NavMeshNG.NavBsp.BrushPoints(bsp, list, opt) -> points                                    the same, of brush entities {{model, pos, ang}, ...} (bsp parsed with opt.brushes = list); FixedBrushes() -> those of the map
+--   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too); opt.brushes: their points too
 --   NavMeshNG.NavBsp.GroundNodes(read) / MapNodes(opt) -> {{x, y, z}, ...} | nil, why      the NPC nodes that the mapper put on the ground (lump ENTITIES 0)
 --   NavMeshNG.NavBsp.Header(read) -> the header, its lumps in the usual order | nil, why
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19), and those of the
@@ -29,6 +30,7 @@ NavMeshNG.NavBsp = NB
 NB.SPACING = 128 -- u between two seeds on one face (aligned on the world grid, so a face split in pieces gives the same points); every face also gives its centre
 NB.MIN_AREA = 26 * 26 -- a face smaller than a body gives no seed (a window sill, a step's tread split by the BSP still has its neighbours)
 NB.LONG = 64 -- u: one at least this long gives its centre all the same: the top of a round pipe is made of faces 4 u wide, and has no larger neighbour
+NB.WIDE = 26 -- u: a face of a brush entity gives a seed when it is as wide as a body: not a railing, a beam nor a truss, of which these entities are full
 NB.SLOPE = 0.7 -- nav_slope_limit
 NB.DISP_STEP = 2 -- every 2nd vertex of a displacement (a power-3 displacement has 9 x 9 vertices over its face)
 NB.MAX_POINTS = 400000
@@ -157,7 +159,7 @@ function NB.GroundNodes(read)
 	return nodes
 end
 
--- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
+-- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records. opt.brushes = {{model = n}, ...}: the faces of these models too, in bsp.models[n].
 function NB.Parse(read, opt)
 	local yield = opt and opt.yield
 	local header, whyNot = headerOf(read)
@@ -202,37 +204,47 @@ function NB.Parse(read, opt)
 		texFlags[k] = i32(s, k * 72 + 65)
 	end
 
-	-- the world is model 0: its faces are [firstface, firstface + numfaces); the other models are brush entities (doors, func_brush...): not floor
-	s = raw.MODELS
-	local first, count = 0, floor(#raw.FACES / 56)
-
-	if #s >= 48 then first, count = i32(s, 41), i32(s, 45) end
-
-	local faces = {}
 	s = raw.FACES
 
-	for k = first, first + count - 1 do
-		local o = k * 56 + 1
+	local function facesOf(first, count)
+		local faces = {}
 
-		if o + 55 <= #s then
-			local pl = u16(s, o)
-			local fe, ne = i32(s, o + 4), i16(s, o + 8)
-			local ti, di = i16(s, o + 10), i16(s, o + 12)
-			local poly = {}
+		for k = first, first + count - 1 do
+			local o = k * 56 + 1
 
-			for e = fe, fe + ne - 1 do
-				local se = i32(surf, e * 4 + 1)
-				local v
+			if o + 55 <= #s then
+				local pl = u16(s, o)
+				local fe, ne = i32(s, o + 4), i16(s, o + 8)
+				local ti, di = i16(s, o + 10), i16(s, o + 12)
+				local poly = {}
 
-				if se >= 0 then v = u16(edges, se * 4 + 1) else v = u16(edges, -se * 4 + 3) end
+				for e = fe, fe + ne - 1 do
+					local se = i32(surf, e * 4 + 1)
+					local v
 
-				poly[#poly + 1] = v
+					if se >= 0 then v = u16(edges, se * 4 + 1) else v = u16(edges, -se * 4 + 3) end
+
+					poly[#poly + 1] = v
+				end
+
+				faces[#faces + 1] = {plane = pl, poly = poly, flags = ti >= 0 and texFlags[ti] or 0, disp = di}
 			end
 
-			faces[#faces + 1] = {plane = pl, poly = poly, flags = ti >= 0 and texFlags[ti] or 0, disp = di}
+			tick(k)
 		end
 
-		tick(k)
+		return faces
+	end
+
+	-- the world is model 0: its faces are [firstface, firstface + numfaces); the other models are brush entities (doors, func_brush...): floor for those that stay where they are (opt.brushes)
+	local models = raw.MODELS
+	local faces = #models >= 48 and facesOf(i32(models, 41), i32(models, 45)) or facesOf(0, floor(#s / 56))
+	bsp.models = {}
+
+	for _, b in ipairs(opt and opt.brushes or {}) do
+		local o = b.model * 48
+
+		if not bsp.models[b.model] and #models >= o + 48 then bsp.models[b.model] = facesOf(i32(models, o + 41), i32(models, o + 45)) end
 	end
 
 	-- displacements: start position, first vertex, power
@@ -247,6 +259,25 @@ function NB.Parse(read, opt)
 	bsp.planes, bsp.vx, bsp.vy, bsp.vz, bsp.faces, bsp.disp, bsp.dispVerts = planes, vx, vy, vz, faces, disp, raw.DISP_VERTS
 
 	return bsp
+end
+
+-- the width of the convex polygon (xs, ys) seen from above: the least room between one of its sides and the corner the furthest from it
+local function widthOf(xs, ys, n)
+	local width = huge
+
+	for i = 1, n do
+		local j = i % n + 1
+		local dx, dy = xs[j] - xs[i], ys[j] - ys[i]
+		local long, far = math.sqrt(dx * dx + dy * dy), 0
+
+		if long > 0.1 then
+			for k = 1, n do far = math.max(far, math.abs(dx * (ys[k] - ys[i]) - dy * (xs[k] - xs[i])) / long) end
+
+			width = math.min(width, far)
+		end
+	end
+
+	return width
 end
 
 -- is (x, y) inside the convex polygon (xs, ys) projected on the floor (either winding)
@@ -316,7 +347,7 @@ function NB.DispGrid(bsp, f)
 end
 
 -- The floor points of a parsed BSP: on every up-facing world face, the grid points every opt.spacing u inside it and its centre; on every displacement every
--- NB.DISP_STEP-th vertex. Each point is 2 u above the surface. stats.surface = the floor surface of the up-facing faces (u^2, projected).
+-- NB.DISP_STEP-th vertex. opt.wide: only the faces at least that wide (NB.WIDE). Each point is 2 u above the surface. stats.surface = the floor surface of the up-facing faces (u^2, projected).
 function NB.FloorPoints(bsp, opt)
 	local spacing = (opt and opt.spacing) or NB.SPACING
 	local slope = (opt and opt.slope) or NB.SLOPE
@@ -373,7 +404,9 @@ function NB.FloorPoints(bsp, opt)
 
 				for i = m + 1, #xs do xs[i], ys[i] = nil, nil end
 
-				if math.abs(area) >= minArea or math.abs(area) > 1 and math.max(x1 - x0, y1 - y0) >= NB.LONG then
+				local enough = math.abs(area) >= minArea or math.abs(area) > 1 and math.max(x1 - x0, y1 - y0) >= NB.LONG
+
+				if enough and (not opt or not opt.wide or widthOf(xs, ys, m) >= opt.wide - 0.1) then
 					st.floorFaces = st.floorFaces + 1
 					st.surface = st.surface + math.abs(area)
 					cx, cy = cx / (6 * area), cy / (6 * area)
@@ -397,6 +430,55 @@ function NB.FloorPoints(bsp, opt)
 	st.capped = #pts >= maxPoints
 
 	return pts, st
+end
+
+-- The floor points of brush entities, list = {{model, pos, ang}, ...}: the file keeps their faces around the origin of the entity. A face nobody sees (nodraw) gives none, so an invisible lid gives no seed, nor does a narrow one
+function NB.BrushPoints(bsp, list, opt)
+	local pts = {}
+	opt = setmetatable({wide = NB.WIDE}, {__index = opt})
+
+	for _, b in ipairs(list) do
+		local at = {planes = {}, vx = {}, vy = {}, vz = {}, disp = {}, faces = bsp.models[b.model] or {}}
+
+		for _, f in ipairs(at.faces) do
+			local pl = bsp.planes[f.plane]
+
+			if pl and not at.planes[f.plane] then
+				local n = Vector(pl[1], pl[2], pl[3])
+				n:Rotate(b.ang)
+				at.planes[f.plane] = {n.x, n.y, n.z, pl[4] + n:Dot(b.pos)}
+			end
+
+			for _, v in ipairs(f.poly) do
+				if not at.vx[v] then
+					local p = Vector(bsp.vx[v], bsp.vy[v], bsp.vz[v])
+					p:Rotate(b.ang)
+					at.vx[v], at.vy[v], at.vz[v] = p.x + b.pos.x, p.y + b.pos.y, p.z + b.pos.z
+				end
+			end
+		end
+
+		for _, p in ipairs((NB.FloorPoints(at, opt))) do pts[#pts + 1] = p end
+	end
+
+	return pts
+end
+
+-- the brush entities of the map that stay where they are (a catwalk, a floor made of a func_brush: NO.KindOf) and that one sees: {{model, pos, ang}, ...}
+function NB.FixedBrushes()
+	local list = {}
+
+	for _, e in ipairs(ents.GetAll()) do
+		local m = tonumber(string.match(e:GetModel() or "", "^%*(%d+)$"))
+
+		if m and e:IsSolid() and NavMeshNG.Bridge.ObstacleKind(e) == "fixed" then
+			local mode = e:GetRenderMode()
+			local unseen = e:GetNoDraw() or mode == RENDERMODE_NONE or mode ~= RENDERMODE_NORMAL and e:GetColor().a == 0
+			if not unseen then list[#list + 1] = {model = m, pos = e:GetPos(), ang = e:GetAngles()} end
+		end
+	end
+
+	return list
 end
 
 -- the brushes of the brush entities (the models but the world, 0; world = true: those of the world), as {brush index = its model}, or nil and why: a model's tree of NODES ends in LEAFS (written as -1 - leaf),
@@ -852,7 +934,7 @@ function NB.MapBrushes(opt)
 	return NB.WithMap(NB.ModelBrushes, opt)
 end
 
--- The loaded map's floor points. opt as FloorPoints, plus opt.yield.
+-- The loaded map's floor points. opt as FloorPoints, plus opt.yield and opt.brushes (NB.FixedBrushes: the tops of the brush entities, after the floors of the world).
 function NB.MapPoints(opt)
 	local t0 = SysTime()
 	local bsp, why = NB.WithMap(NB.Parse, opt)
@@ -860,6 +942,13 @@ function NB.MapPoints(opt)
 	if not bsp then return nil, why end
 
 	local pts, st = NB.FloorPoints(bsp, opt)
+
+	if opt and opt.brushes then
+		local more = NB.BrushPoints(bsp, opt.brushes, opt)
+		for _, p in ipairs(more) do pts[#pts + 1] = p end
+		st.brushes, st.brushPoints, st.points = #opt.brushes, #more, #pts
+	end
+
 	st.version = bsp.version
 	st.ms = math.floor((SysTime() - t0) * 1000)
 
