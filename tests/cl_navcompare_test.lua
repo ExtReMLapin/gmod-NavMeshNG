@@ -83,6 +83,10 @@ return ({
 				expect(other).to.equal("AFTER")
 				expect(by).to.contain("version 40")
 				expect(color ~= blue).to.beTrue()
+				-- somebody broke a window and wondered why it stays red (owner, 2026-12-30)
+				expect(T.Note()).to.contain("does not change")
+				T.shown = "before"
+				expect(T.Note()).to.beNil()
 			end
 		},
 		{

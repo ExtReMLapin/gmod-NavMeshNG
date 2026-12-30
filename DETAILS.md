@@ -223,6 +223,8 @@ In the tool gun, category NavMeshNG, for super admins: the navmesh that came wit
 - **Left click**: draws the one of the map. **Right click**: draws ours. The clicks change the drawing only.
 - At the top right: which one is drawn, where the one of the map comes from (which addon, the map itself, a file of the server), the areas, links and ladders of both, and the legend.
 
+Both drawings are pictures taken once: break a window or open a door, they do not change. The mesh in real use follows the map.
+
 Nothing is written on the disk. The two drawings go away when the map changes or gets another navmesh.
 
 ## Seeing the navmesh

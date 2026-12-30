@@ -69,6 +69,11 @@ function T.Lines()
 	return string.upper(T.shown), T.COLORS[T.shown], T.shown == "before" and "The navmesh the game uses, " .. (s.source or "") or "NavMeshNG, version " .. (s.version or ""), rows
 end
 
+-- ours is a picture taken when it was made: nothing follows the map in it (owner, 2026-12-30: he broke a window, its floor stayed red)
+function T.Note()
+	if T.shown == "after" then return "A frozen picture: bots do not use this navmesh. Break a window or open a door, the drawing does not change. In real use it does." end
+end
+
 -- what to do next
 function T.Hint()
 	if T.state.working then return "Making our navmesh, see the bar at the top." end
@@ -143,11 +148,13 @@ function T.DrawHUD()
 	local text = T.Said() or T.Hint()
 	local words = text and T.Wrap(text, w - 2 * pad, measure) or {}
 	local under = T.Wrap(sub, w - 2 * pad, measure)
+	local note = T.Note()
+	note = note and T.Wrap(note, w - 2 * pad, measure) or {}
 	local seen = T.state[T.shown] and view().In(T.shown, view().Seen)
 	local legend, tall = {}, 0
 	if seen then legend, tall = NavMeshNG.Menu.LegendRows(seen) end
 
-	local h = 84 * k + (#under + #rows + 1 + #words) * step + (words[1] and 8 * k or 0) + (tall > 0 and (tall + 8) * k or 0) + 14 * k
+	local h = 84 * k + (#under + #note + #rows + 1 + #words) * step + (words[1] and 8 * k or 0) + (tall > 0 and (tall + 8) * k or 0) + 14 * k
 	draw.RoundedBox(6, x, y, w, h, BACK)
 	surface.SetDrawColor(color)
 	surface.DrawRect(x, y, 8 * k, h)
@@ -160,6 +167,7 @@ function T.DrawHUD()
 	end
 
 	for _, l in ipairs(under) do line(l, WHITE) end
+	for _, l in ipairs(note) do line(l, MESSAGE) end
 
 	y = y + 6 * k
 
