@@ -23,13 +23,14 @@ return ({
 	end,
 	beforeEach = function()
 		ORIG = table.Copy(D.Original)
-		saved = {cvar = NavMeshNG.Cvar, busy = NP.Busy, working = NB.Working, rebuild = NB.Rebuild, seeds = D.seeds}
+		saved = {cvar = NavMeshNG.Cvar, busy = NP.Busy, working = NB.Working, rebuild = NB.Rebuild, put = NB.PutStairs, seeds = D.seeds}
+		NB.PutStairs = function() return 0 end -- nothing is loaded here: the marks of maps/<map>.nav are not for the mesh in memory
 		D.seeds = {}
 	end,
 	afterEach = function()
 		for k, v in pairs(ORIG) do D.Original[k] = v end
 
-		NavMeshNG.Cvar, NP.Busy, NB.Working, NB.Rebuild, D.seeds = saved.cvar, saved.busy, saved.working, saved.rebuild, saved.seeds
+		NavMeshNG.Cvar, NP.Busy, NB.Working, NB.Rebuild, NB.PutStairs, D.seeds = saved.cvar, saved.busy, saved.working, saved.rebuild, saved.put, saved.seeds
 		hook.Remove("NavMeshNG_MeshReady", "navmeshng_test_detour")
 	end,
 	cases = {
@@ -121,6 +122,30 @@ return ({
 				navmesh.Load()
 				expect(engine.count).to.equal(2)
 				expect(got).to.equal(nil)
+			end
+		},
+		{
+			name = "Load: the marks of the file are back on the areas (the engine takes some off) before MeshReady; not during our own work, nor with the switch off",
+			func = function()
+				local log = {}
+				D.Original.Load = function() log[#log + 1] = "load" end
+				NB.PutStairs = function(data, areas)
+					log[#log + 1] = "marks"
+					expect(data).to.equal(file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"))
+					expect(#areas).to.equal(navmesh.GetNavAreaCount())
+				end
+				hook.Add("NavMeshNG_MeshReady", "navmeshng_test_detour", function() log[#log + 1] = "ready" end)
+				NP.Busy, NB.Working = function() return false end, function() return false end
+				setCvar(1)
+				navmesh.Load()
+				expect(table.concat(log, " ")).to.equal("load marks ready")
+				log = {}
+				NP.Busy = function() return true end
+				navmesh.Load()
+				NP.Busy = function() return false end
+				setCvar(0)
+				navmesh.Load()
+				expect(table.concat(log, " ")).to.equal("load load")
 			end
 		},
 		{

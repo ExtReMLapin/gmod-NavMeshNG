@@ -10,7 +10,7 @@
 --   NB.Schedule()                             arms the run (the first tick after the map's start, a timer that removes itself; called by NavMeshNG.MapReady at the load)
 --   NB.Working() -> bool                      a run is building, saving or reloading the mesh (from the decision to the end message): the other passes of the map's start leave the mesh alone
 --   NB.SaveMesh(NSW) -> ok, result | false, why    the existing writer of sv_navsave.lua (backup first, verified, then navmesh.Save, read back) over its own world seam NSW
---   NB.PutStairs(data, areas, yield) -> n     the STAIRS marks of the file on the areas the engine loaded from it (the engine drops those it does not find itself)
+--   NB.PutStairs(data, areas, yield) -> n     the marks of the file on the areas the engine loaded from it (its own test of the stairs takes some off)
 --   NB.Announce(code) -> text                 the end message: on the console, a net message with the code to every player (navmeshng_navboot_progress)
 --   NB.Allowed(ply, serverOnly) / NB.Wrap(name) / NB.WrapAll() / NB.COMMANDS     the server-only rule for the console commands
 --
@@ -207,7 +207,11 @@ local function afterBuild(W, plan, res, why)
 	end
 end
 
--- the bytes of the .nav and the areas the engine made of it: at the load the engine puts the STAIRS mark (4096) by its own test and takes ours away (gm_construct: 21 of 25). Returns the areas changed.
+-- the marks a person or a generator puts: CROUCH (1) to CLIFF (32768). Those above are the game's, of the moment (NAV_MESH_FUNC_COST, NAV_MESH_NAV_BLOCKER...)
+local MARKS = 65535
+
+-- the bytes of the .nav and the areas the engine made of it: at the load the engine puts the STAIRS mark (4096) by its own test, takes ours away (gm_construct: 21 of 25), and takes EVERY other mark off the areas
+-- it finds to be stairs (rp_downtown_v4c_v2: 46 areas lost CROUCH, PRECISE or CLIFF). A mark put since the load stays. Returns the areas changed.
 function NB.PutStairs(data, areas, yield)
 	local attrs = NavMeshNG.NavRead.Attributes(data, yield)
 	local n = 0
@@ -217,7 +221,7 @@ function NB.PutStairs(data, areas, yield)
 
 		if want then
 			local at = a:GetAttributes()
-			local new = bit.bor(bit.band(at, bit.bnot(4096)), bit.band(want, 4096))
+			local new = bit.bor(bit.band(at, bit.bnot(4096)), bit.band(want, MARKS))
 
 			if new ~= at then
 				a:SetAttributes(new)
@@ -296,8 +300,11 @@ function NB.Run(W)
 	local inp = NB.Gather(W)
 	local plan = NB.Plan(inp)
 
-	-- with the flow off the mesh the engine loaded is still announced
-	if plan.act == "off" and liveAreas(W) > 0 then NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator", liveAreas(W)) end
+	-- with the flow off the mesh the engine loaded still gets its marks back, and is announced
+	if plan.act == "off" and liveAreas(W) > 0 then
+		if W.stairs then W.stairs() end
+		NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator", liveAreas(W))
+	end
 
 	if plan.act == "off" or plan.act == "done" or plan.act == "busy" then return plan end
 
@@ -320,7 +327,7 @@ function NB.Run(W)
 
 		local changed, right = renewLadders(W, inp)
 
-		-- the file is written once the stairs marks are back on the areas, else it would lose them. A generation that began meanwhile saves its own mesh
+		-- the file is written once its marks are back on the areas, else it would lose them. A generation that began meanwhile saves its own mesh
 		local function marked(ok)
 			if not (changed and ok and inp.save) or W.busy() then return end
 
@@ -385,7 +392,7 @@ function NB.RealWorld()
 		local data, areas = file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas()
 
 		overFrames("navmeshng_navboot_stairs", function(yield) return NB.PutStairs(data, areas, yield) end, function(_, why)
-			if why then MsgN("[NavMeshNG] the stairs marks of the mesh could not be put back: " .. why) end
+			if why then MsgN("[NavMeshNG] the marks of the mesh could not be put back: " .. why) end
 			if done then done(data ~= nil and why == nil) end
 		end)
 	end
@@ -411,7 +418,10 @@ function NB.RealWorld()
 			return o
 		end
 
-		NP.StartFineThenCoarse(NP.FallbackCell(), opts, done)
+		local function start() NP.StartFineThenCoarse(NP.FallbackCell(), opts, done) end
+
+		-- at the start of a map the new mesh takes a person's marks from the one just loaded: it has to have them
+		if fresh then start() else W.stairs(start) end
 	end
 
 	function W.save() return NB.SaveMesh() end

@@ -611,6 +611,64 @@ return ({
 			end
 		},
 		{
+			name = "an area the engine takes for stairs loses EVERY other mark when it loads a .nav (rp_downtown_v4c_v2: 46 areas): all those of the file come back, ours and a person's, those of the game stay as they are now",
+			func = function()
+				-- {the file, after the load, wanted}
+				local COST, BLOCKER = 536870912, 2147483648 -- NAV_MESH_FUNC_COST, NAV_MESH_NAV_BLOCKER
+				local all = {
+					{4096 + 4 + 32768, 4096, 4096 + 4 + 32768}, -- our stairs, precise and at a drop
+					{1 + 8 + 128 + 512, 4096, 1 + 8 + 128 + 512}, -- not stairs for us: crouch, no jump, and "avoid" and "do not hide" of a person
+					{4096 + 1, 4096 + 128, 4096 + 1 + 128}, -- a damage zone was turned on meanwhile
+					{4 + COST + BLOCKER, 4096, 4}, -- what a brush of the map did on the day of the save
+					{4, 4 + COST, 4 + COST}, -- and what one does today
+				}
+				local attr, list, now = {}, {}, {}
+
+				for i, c in ipairs(all) do
+					attr[i], now[i] = c[1], c[2]
+					list[i] = {IsValid = function() return true end, GetID = function() return i end, GetAttributes = function() return now[i] end, SetAttributes = function(_, v) now[i] = v end}
+				end
+
+				expect(NB.PutStairs(navFile(5, 0, attr), list)).to.equal(4)
+				for i, c in ipairs(all) do expect(i .. ": " .. now[i]).to.equal(i .. ": " .. c[3]) end
+			end
+		},
+		{
+			name = "the marks of the file come back with the boot flow off too, when there is a mesh",
+			func = function()
+				for _, areas in ipairs({0, 5}) do
+					local asked = 0
+					NB.ranFor = nil
+					local plan = NB.Run({map = function() return MAP end, cvar = function() return 0 end, busy = function() return false end, liveAreas = function() return areas end, stairs = function() asked = asked + 1 end})
+					expect(plan.act).to.equal("off")
+					expect(areas .. " " .. asked).to.equal(areas .. " " .. (areas > 0 and 1 or 0))
+				end
+			end
+		},
+		{
+			name = "a loaded mesh that is made again has the marks of its file back before the new one takes a person's from it; a mesh made again by hand is taken as it is",
+			func = function()
+				local saved = {start = NP.StartFineThenCoarse, put = NB.PutStairs, timer = NavMeshNG.SafeTimer}
+				local log, tick = {}, nil
+
+				local ok, why = pcall(function()
+					NP.StartFineThenCoarse = function() log[#log + 1] = "generate" end
+					NB.PutStairs = function() log[#log + 1] = "marks" return 0 end
+					NavMeshNG.SafeTimer = function(_, _, _, fn) tick = fn end
+					local W = NB.RealWorld()
+					W.generate(function() end, true)
+					if tick then tick() end
+					expect(table.concat(log, " ")).to.equal("marks generate")
+					log, tick = {}, nil
+					W.generate(function() end, true, true)
+					expect(table.concat(log, " ")).to.equal("generate")
+				end)
+
+				NP.StartFineThenCoarse, NB.PutStairs, NavMeshNG.SafeTimer = saved.start, saved.put, saved.timer
+				if not ok then error(why, 0) end
+			end
+		},
+		{
 			name = "the mesh cache is for ONE version of the map: a map updated to another geometry with the same file size does not get the mesh of the old one back",
 			func = function()
 				-- the check (NavSnap.MapHash) sees such an update and asks for a new mesh; the build then reads data/navmeshng_nav/<map>_cache.json when its signature fits

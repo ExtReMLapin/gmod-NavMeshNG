@@ -66,7 +66,7 @@ Every `NAV_MESH_` flag of Garry's Mod, and what this addon does with it. **yes**
 | `NAV_MESH_DONT_HIDE` | 512 | no hiding spot there | kept | the choice of a mapper |
 | `NAV_MESH_STAND` | 1024 | who hides there stays standing | kept | the choice of a mapper |
 | `NAV_MESH_NO_HOSTAGES` | 2048 | not for hostages | kept | the choice of a mapper |
-| `NAV_MESH_STAIRS` | 4096 | stairs: walk up, do not jump | yes | a rise of more than 18 u made of steps (a ramp is not one), and the steps of a flight cut into one area each (`navmeshng_navgen_stairs_flights`). The engine puts its own marks when it loads a file: those of our saved mesh are put back |
+| `NAV_MESH_STAIRS` | 4096 | stairs: walk up, do not jump | yes | a rise of more than 18 u made of steps (a ramp is not one), and the steps of a flight cut into one area each (`navmeshng_navgen_stairs_flights`). The engine puts its own marks when it loads a file, and takes every other mark off the areas it finds to be stairs: all those of the file are put back |
 | `NAV_MESH_NO_MERGE` | 8192 | do not join it with the areas beside | no | for the engine's own generator; ours joins the floor before the areas exist |
 | `NAV_MESH_OBSTACLE_TOP` | 16384 | the top of an obstacle one climbs on | no | for the engine's own generator; here the top of an obstacle is a floor like any other |
 | `NAV_MESH_CLIFF` | 32768 | beside a deep drop | yes | 32 u past an edge, a fall of 300 u or more, or nothing at all, with no wall and no railing that holds a body back |

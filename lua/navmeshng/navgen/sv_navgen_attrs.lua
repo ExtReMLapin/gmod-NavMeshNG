@@ -10,8 +10,8 @@
 --   NO_JUMP  a ceiling so low that even a jump of one step hits it: less than 72 + 18 u of headroom at the centre and the middle of two edges.
 --   PRECISE  a strip at most 3 cells (39 u of body centres) wide whose two long sides are walls along 80 % of their length (NG.PreciseRect): a corridor the body
 --            barely fits; the engine's path follower does not side-step other bots there.
--- The engine CLEARS the STAIRS bit and the blocked mark when it loads a .nav (bm1, nsave1: sv_navsave.lua writes, navmesh.Load reads), so a mesh saved then loaded
--- loses STAIRS; the attributes live in memory on the mesh NG.ToNavMesh builds (opt.attributes), and NP.Generate asks for them with navmeshng_navgen_attributes.
+-- The engine CLEARS the STAIRS bit and the blocked mark when it loads a .nav, and every other mark of an area it finds to be stairs itself (bm1, nsave1: sv_navsave.lua writes, navmesh.Load
+-- reads): NB.PutStairs (sv_navboot.lua) puts those of the file back. The attributes live in memory on the mesh NG.ToNavMesh builds (opt.attributes), and NP.Generate asks for them with navmeshng_navgen_attributes.
 --   NG.ATTR, NG.StairsProfile(zs, step, minStep), NG.AreaAttributes(W, a, opt), NG.PreciseRect(G, R, i)
 
 local NG = NavMeshNG.NavGen

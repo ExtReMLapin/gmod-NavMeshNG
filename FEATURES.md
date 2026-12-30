@@ -14,6 +14,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | takes the window of a door for a wall: a red area under an unlocked door, at map load and after a cleanup | the red is taken off |
 | a locked `prop_door_rotating` is marked blocked only when its lock turns or after a cleanup | marked on a new mesh and at map load too; every change of it is told to the other addons and to the live view at once |
 | a `func_nav_avoid` or `func_nav_prefer` takes every other mark (crouch, stairs, avoid...) off the areas under it, each time one is made, switched or removed | put back in the same frame; a `func_nav_blocker` that shares its place with one keeps its red too |
+| tests the stairs again each time it loads a saved mesh: a stair area it does not find loses its mark, one it finds loses every other mark (crouch, precise, cliff, those of a person). `rp_downtown_v4c_v2`: 68 areas | the marks of the file are put back, at map load and after `navmesh.Load()`, and before a new mesh takes over those of a person |
 | `navmesh.BeginGeneration()` gives the engine's mesh | gives this one |
 
 ## What the engine's generator forgets

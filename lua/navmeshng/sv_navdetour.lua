@@ -2,7 +2,7 @@
 --   BeginGeneration   our generation, saved as the boot flow does (NavMeshNG.NavBoot.Rebuild)
 --   IsGenerating      ours is running, or the engine's (someone who loaded before this addon may hold the original)
 --   AddWalkableSeed, ClearWalkableSeeds   kept as seeds of our generator (Lua cannot read the engine's list), and still given to the engine
---   Load, Reset       the engine's, then the hooks and caches are told the mesh is another one (not during our own work, which calls them)
+--   Load, Reset       the engine's, then the hooks and caches are told the mesh is another one (not during our own work, which calls them); after Load the marks the engine took off are put back (NB.PutStairs)
 --   Save              the engine's, on the whole mesh: the links the moving water cuts are given back meanwhile (sv_navwater.lua), and the marks of the damage zones are off (sv_navhurt.lua)
 --   IsLoaded          also true once a mesh is ready (the engine only looks at the load of the map)
 -- navmesh.GetPlayerSpawnName needs no detour (the generator reads it). The console command nav_generate is the engine's: Lua cannot take it.
@@ -82,6 +82,7 @@ function D.Load(...)
 		renewed("load")
 
 		if navmesh.GetNavAreaCount() > 0 then
+			NavMeshNG.NavBoot.PutStairs(file.Read("maps/" .. game.GetMap() .. ".nav", "MOD"), navmesh.GetAllNavAreas())
 			NavMeshNG.EmitReady("loaded", NavMeshNG.NavPrep.MeshOrigin() == "generator")
 		end
 	end
