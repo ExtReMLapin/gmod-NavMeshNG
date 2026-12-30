@@ -112,6 +112,11 @@ return ({
 				for _, t in ipairs(list) do expect(t.id .. tostring((real.Look(t)))).to.equal(t.id .. "false") end
 				slide.at, turn.ang = Vector(0, 0, 0), Angle(0, 0, 0)
 				for _, t in ipairs(list) do expect(t.id .. tostring((real.Look(t)))).to.equal(t.id .. "true") end
+
+				-- the gates that slide are followed too, under both names
+				local gate = {func_movelinear = 3, momentary_door = 4}
+				stub(ents, "FindByClass", function(class) return gate[class] and {fake(class, gate[class], Vector(0, 0, 0), Angle(0, 0, 0), {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 158, 0)})} or {} end)
+				expect(#real.Gates()).to.equal(2)
 			end
 		},
 		{
