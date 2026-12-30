@@ -145,7 +145,14 @@ return ({
 				expect(a).to.equal("In/out map: unknown here (no box), counts as outdoors")
 				expect(b).to.equal(nil)
 				W.OnData(0, 0, "")
-				expect((W.HudLines(Vector(64, 64, 0)))).to.equal("In/out map: the server has none")
+				local running = NavMeshNG.NavProgressView.Running
+				NavMeshNG.NavProgressView.Running = function() return true end
+				local busy = W.HudLines(Vector(64, 64, 0))
+				NavMeshNG.NavProgressView.Running = function() return false end
+				local idle = W.HudLines(Vector(64, 64, 0))
+				NavMeshNG.NavProgressView.Running = running
+				expect(busy).to.equal("In/out map: not ready yet, see the bar at the top of the screen")
+				expect(idle).to.equal("In/out map: the server has none")
 			end
 		},
 		{

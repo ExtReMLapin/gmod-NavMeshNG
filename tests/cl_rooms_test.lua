@@ -217,8 +217,15 @@ return ({
 		{
 			name = "the line on the screen: room, building and level; a link; no room; nothing received",
 			func = function()
+				local running = NavMeshNG.NavProgressView.Running
+				NavMeshNG.NavProgressView.Running = function() return true end
 				wire(function() switch({true}) end)
-				expect(V.HudLine(Vector(20, 20, 0))).to.equal("Rooms: waiting for the server")
+				local busy = V.HudLine(Vector(20, 20, 0))
+				NavMeshNG.NavProgressView.Running = function() return false end
+				local idle = V.HudLine(Vector(20, 20, 0))
+				NavMeshNG.NavProgressView.Running = running
+				expect(busy).to.equal("Rooms: not ready yet, see the bar at the top of the screen")
+				expect(idle).to.equal("Rooms: waiting for the server")
 				V.OnData(0, 0, "")
 				expect(V.HudLine(Vector(20, 20, 0))).to.equal("Rooms: the server has none yet")
 				receive(level(2, 1, 2))
@@ -267,7 +274,7 @@ return ({
 				V.MayDraw = function() return false end
 				expect(wire(function() switch({true}) end)).to.equal("")
 				local commands = {}
-				local panel = {Help = function() return {} end, CheckBox = function() return {SetChecked = function() end} end, NumSlider = function() return {} end}
+				local panel = {Help = function() return {} end, CheckBox = function() return {SetChecked = function() end} end, NumSlider = function() return {} end, ControlHelp = function() return {} end}
 				function panel:Button(_, command) commands[#commands + 1] = command return {} end
 				function panel:AddItem(item) item:Remove() end
 				local create = vgui.Create -- it wants a real parent: the labels and the card are made without one
