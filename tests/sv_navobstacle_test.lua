@@ -191,6 +191,30 @@ return ({
 			end
 		},
 		{
+			name = "an ammo crate, a thumper and a headcrab canister the mapper put there landed are walls; not a canister that falls later, nor one of them that something carries or a script made; their tops are no floors",
+			func = function()
+				for class, flags in pairs({item_ammo_crate = 0, prop_thumper = 0, env_headcrabcanister = 4096 + 2}) do
+					expect(NO.IsFixed(fake(class, {flags = flags}))).to.beTrue()
+					expect(NO.IsFixed(fake(class, {flags = flags, parent = fake("func_tracktrain")}))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {flags = flags, solid = SOLID_NONE}))).to.beFalse()
+					expect(NO.IsFixed(fake(class, {flags = flags, map = false}))).to.beFalse()
+					expect(NO.IsFloor(fake(class, {flags = flags}))).to.beFalse()
+				end
+
+				expect(NO.IsFixed(fake("env_headcrabcanister", {flags = 2}))).to.beFalse()
+				expect(NO.IsFixed(fake("item_item_crate"))).to.beFalse() -- a box of supplies: it is pushed and it breaks
+			end
+		},
+		{
+			name = "a button is no wall: on a wall it stops a body less than a step before the wall does, and one as large as a door is taken away when it is pressed (gm_chinatown3: 257 buttons, no way through one)",
+			func = function()
+				for _, class in ipairs({"func_button", "func_rot_button", "momentary_rot_button"}) do
+					expect(NO.KindOf(fake(class, {flags = 1025}))).to.equal(nil)
+					expect(NO.IsFixed(fake(class, {flags = 1025}))).to.beFalse()
+				end
+			end
+		},
+		{
 			name = "what players and scripts spawned is never a wall, frozen or not: a regeneration would bake their contraptions into the mesh",
 			func = function()
 				expect(NO.IsFixed(fake("prop_dynamic", {map = false}))).to.beFalse()

@@ -6,8 +6,9 @@
 --        glass      a pane a shot breaks (navmeshng_navgen_entities 1 lets a body through)      breakable  any other func_breakable: a named window, wood, unbreakable glass
 --        fixed      a func_wall, func_brush, mirror, monitor...: a brush that stays where it is
 --        nil        no wall: a door, locked or not (a lock is a state: a key, a button or the scenario opens it; the way behind it is in the mesh, and what to do there is the NPC's affair; owner, 2026-12-29), a mover, a player, a prop (below)
---   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze. Never one that a player or a script spawned
---        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
+--   NO.IsFixed(ent) -> bool   a solid prop that THE MAP made and nobody moves: a prop_dynamic no door or lift carries, a prop_physics or func_physbox the mapper froze, an ammo crate, a thumper, a headcrab canister that is
+--        there from the start. Never one that a player or a script spawned or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
+--   No button is a wall (measured 2026-12-30): on gm_chinatown3 the 257 of them stop no way across an area, a body meets them 8 u at most before its place at the wall; the one as large as a door goes away when pressed.
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
 --   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break: no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
@@ -21,6 +22,8 @@ local BREAKABLE = {func_breakable = true, func_breakable_surf = true}
 local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true}
 -- the spawn flag "motion disabled" of each: the mapper froze it
 local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768}
+-- what stands on the ground for good: true, or the spawn flag it needs. The canister: "already landed"; one that falls later would leave its hole in the saved mesh before it is there
+local STANDS = {item_ammo_crate = true, prop_thumper = true, env_headcrabcanister = 4096}
 -- the collision groups a walking body goes through or pushes away
 local PASSABLE = {[COLLISION_GROUP_DEBRIS] = true, [COLLISION_GROUP_DEBRIS_TRIGGER] = true, [COLLISION_GROUP_INTERACTIVE_DEBRIS] = true, [COLLISION_GROUP_PASSABLE_DOOR] = true, [COLLISION_GROUP_PUSHAWAY] = true,
 	[COLLISION_GROUP_WEAPON] = true, [COLLISION_GROUP_DISSOLVING] = true, [COLLISION_GROUP_WORLD] = true}
@@ -52,9 +55,10 @@ function NO.IsFixed(ent)
 
 	local class = ent:GetClass()
 
-	if not (DYNAMIC[class] or PHYSICS[class]) then return false end
+	if not (DYNAMIC[class] or PHYSICS[class] or STANDS[class]) then return false end
 	if not ent:CreatedByMap() or ent:GetSolid() == SOLID_NONE or PASSABLE[ent:GetCollisionGroup()] or IsValid(ent:GetParent()) then return false end
-	if DYNAMIC[class] then return true end
+	if DYNAMIC[class] or STANDS[class] == true then return true end
+	if STANDS[class] then return ent:HasSpawnFlags(STANDS[class]) end
 
 	local phys = ent:GetPhysicsObject()
 

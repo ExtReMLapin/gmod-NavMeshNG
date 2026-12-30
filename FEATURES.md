@@ -43,6 +43,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | walls made of entities: `func_brush`, props fixed in place, what nobody can break | the way is closed | `rp_downtown_v4c_v2` |
 | **what a player can break and the map holds in place**: boards across a passage, the grate of an air duct, a wall, a pane | the way behind it is in the mesh. No path goes through while it stands, the way opens as soon as it is broken, and closes again after a map cleanup | `d1_canals_03`, `d1_canals_01`, `gm_lakeview` |
 | **planks one walks on and can break** | their top is a floor, and so is what lies under them. Once they are gone, no path goes over the hole. Over a toxic pool, their top is no danger | `d1_canals_05`, `d1_canals_03` |
+| things that stand on the ground for good: an ammo crate, a thumper, a headcrab canister that is there from the start | the mesh goes round them; a canister that falls later is no wall | `d1_canals_05`, `gm_white_forest_valley` |
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
 | **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
 | fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |

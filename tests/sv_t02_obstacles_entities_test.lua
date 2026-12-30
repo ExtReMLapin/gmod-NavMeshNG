@@ -263,6 +263,25 @@ return ({
 			end
 		},
 		{
+			name = "BUG: an ammo crate, a thumper and a canister already landed stop a player, and the traces of the generator with him; a canister that has not come down yet stops neither",
+			func = function()
+				byTheMap()
+
+				for class, v in pairs({item_ammo_crate = {"models/items/ammocrate_smg1.mdl", {AmmoType = "1"}}, prop_thumper = {"models/props_combine/combinethumper002.mdl", {}},
+					env_headcrabcanister = {"models/props_combine/headcrabcannister01b.mdl", {spawnflags = "4096"}}}) do
+					local e = make(class, v[1], v[2])
+					expect(class .. " " .. tostring(stops(e))).to.equal(class .. " true")
+					expect(class .. " " .. tostring(fits(e, 2))).to.equal(class .. " false")
+					expect(class .. " " .. tostring(fits(e, 1))).to.equal(class .. " false")
+					away(e)
+				end
+
+				local above = make("env_headcrabcanister", "models/props_combine/headcrabcannister01b.mdl")
+				expect(stops(above)).to.beFalse()
+				expect(NO.IsFixed(above)).to.beFalse()
+			end
+		},
+		{
 			name = "a prop_physics of the map: a wall when the mapper froze it (flag 8), not once EnableMotion let it go, not when a player froze one that was free, not when it is debris too (8 + 4)",
 			func = function()
 				byTheMap()
