@@ -34,6 +34,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | Trick | What is done | Seen on |
 |---|---|---|
 | **toxic water, a live cable** (`trigger_hurt`) | areas of their own, cut along the danger (every place where the body of a player is hurt), marked "avoid" and "damaging" while it is on; the marks follow each on and off of the map at once | `d1_canals_05`, `d1_town_01` |
+| **the way of a train that kills**: a train that passes now and then, those of Half-Life 2 | areas of their own, as wide as the train, marked "avoid" all the time, whether it is there or not; one crosses them when there is no other way. A lift, a garage door or a slow tram, made with the same entity, is none | `d1_trainstation_06`, `d1_canals_01`, `d2_coast_08`, `rp_industrial17_v1` |
 | **a danger that kills at once** (a crusher, a pit, 200 damage a second or more) | no path leads in while it is on, and the ways out stay | `d2_prison_05`, `ep2_outland_06` |
 | **water that rises or falls** | the floor under it is in the mesh; while it is covered no path leads in, and the ways out stay | `d1_canals_03` |
 | a hiding spot in one of these two dangers, where the engine puts them too | none there, whatever the state of the danger: toxic water that is off comes back, a dry floor gets flooded | `d1_canals_05`: 203 of 1 250 spots; `d1_canals_03`: 67 of 763 |

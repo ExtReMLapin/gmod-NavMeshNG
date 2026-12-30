@@ -2,7 +2,7 @@
 -- the floor in its place is red (blocked), as the game does it by itself for a locked prop_door_rotating and for no other door. A hatch is a door that lies: the floors above and below it stay as they are, the way from one
 -- to the other is closed: a ladder that goes up through it leads nowhere (rp_downtown_v2), the links down its hole are cut. A flap that lies at the height of the belt is in the way of who walks: red. It opens, or
 -- somebody unlocks it: all is a way again, in the same moment. A door that opens at use or at a touch, or that a trigger opens for whoever comes near, is never red.
--- Looked at when a mesh is ready, after a map cleanup, at each input one of them gets, and while one moves or will shut by itself. IN MEMORY ONLY: a save, by anybody, sees no red of ours (GT.Whole).
+-- Looked at when a mesh is ready, after a map cleanup, at each input one of them gets, when one is taken away, and while one moves or will shut by itself. IN MEMORY ONLY: a save, by anybody, sees no red of ours (GT.Whole).
 --   GT.CanOpen(ent) -> bool            can who stands before it open it now
 --   GT.Look()                          puts the areas and the ladders in the state of the doors
 --   GT.Ladders() -> {ladder, ...}      those that a shut one closes, for NavLadderOff
@@ -298,15 +298,17 @@ function GT.Whole(fn, ...)
 end
 
 function GT.Listen(on)
-	if not on then return hook.Remove("AcceptInput", ID) end
-
-	-- before the door has obeyed: looked at in the next tick, once for all the inputs of this one
-	hook.Add("AcceptInput", ID, function(ent)
+	-- before the door has obeyed, or is gone (the remover of the tool gun): looked at in the next tick, once for all of this one
+	local function told(ent)
 		if not IsValid(ent) or not GT.S.ids or not GT.S.ids[ent:MapCreationID()] then return end
 
 		GT.S.till = CurTime() + 1 -- it begins to move a little after
 		State.Later(0, GT.Look)
-	end)
+	end
+
+	for _, name in ipairs({"AcceptInput", "EntityRemoved"}) do
+		if on then hook.Add(name, ID, told) else hook.Remove(name, ID) end
+	end
 end
 
 function GT.Pause()

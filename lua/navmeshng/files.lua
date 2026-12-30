@@ -65,6 +65,7 @@ NavMeshNG.LISTS = {
 		"navmeshng/sv_navgate.lua", -- the doors nobody can open by hand (locked, or opened by a button): red while they are shut
 		"navmeshng/sv_navbreak.lua", -- what a player can break: no wall, its top a floor, and links that follow it
 		"navmeshng/sv_navwater.lua", -- the water that moves: no path into the areas it covers, only out of them
+		"navmeshng/sv_navtrain.lua", -- the way of the trains that kill: a zone of sv_navhurt.lua that is always on
 		"navmeshng/sv_navhurt.lua", -- the damage zones: areas of their own, marked "avoid" while they are on
 		"navmeshng/sv_navread.lua",
 		"navmeshng/sv_navsave.lua",

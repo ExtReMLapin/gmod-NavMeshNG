@@ -158,7 +158,7 @@ function State.Zones()
 		S.placed[z.key], z.solids = {model = z.model, pos = z.pos, ang = z.ang, solids = solids}, solids
 	end
 
-	return list
+	return table.Add(list, NavMeshNG.NavTrain.Zones())
 end
 
 function NH.Touches(s, x, y, z, more)
@@ -268,7 +268,7 @@ end
 function NH.Pass(list)
 	NavMeshNG.NavBlocked.GiveBack()
 	local S = NH.S
-	local hit, told, all, kill = {}, {}, {}, {}
+	local hit, told, all, kill, hurts = {}, {}, {}, {}, {}
 
 	for _, z in ipairs(list or State.Zones()) do
 		if list and z.live or not list and z.on then
@@ -277,6 +277,7 @@ function NH.Pass(list)
 			hit[z.key] = {solids = z.solids, areas = areas}
 			all[#all + 1] = areas
 			if z.deadly then kill[#kill + 1] = areas end
+			if not z.always then hurts[#hurts + 1] = areas end -- the way of a train: nothing hurts there most of the time
 		end
 	end
 
@@ -303,14 +304,16 @@ function NH.Pass(list)
 		end
 	end
 
+	local hurting = within(hurts)
+
 	for id, m in pairs(S.damaging) do
-		if not want[id] then
+		if not hurting[id] then
 			damaging(m, false)
 			S.damaging[id] = nil
 		end
 	end
 
-	for id, a in pairs(want) do
+	for id, a in pairs(hurting) do
 		if not S.damaging[id] and not a:IsDamaging() then -- marked by another addon: its own affair
 			S.damaging[id] = {id = id, area = a, at = a:GetCenter()}
 			damaging(S.damaging[id], true)

@@ -231,6 +231,13 @@ return ({
 				expect(later).to.equal(0)
 				expect(fn(e(7), "Unlock") == nil).to.beTrue()
 				expect(later).to.equal(1)
+				-- it is not opened but taken away: the remover of the tool gun, a script (rp_city17transitblock_v6 has one that takes itself away)
+				local gone = hook.GetTable().EntityRemoved["navmeshng_navgate"]
+				later = 0
+				expect(gone(e(8)) == nil).to.beTrue()
+				expect(later).to.equal(0)
+				expect(gone(e(7)) == nil).to.beTrue()
+				expect(later).to.equal(1)
 				-- it has not begun to move when it is looked at just after the order: again, for a second (rp_downtown_v2: the garage was open and red)
 				later = 0
 				GT.Look()
