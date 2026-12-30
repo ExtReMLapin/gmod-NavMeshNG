@@ -277,16 +277,15 @@ return ({
 		},
 		{
 			name = "fnavred: an orphan is about the mesh it was found on: NR.Orphan is false while the mesh has another area count (a generated mesh numbers its areas again), true when it is back",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
 			func = function()
 				local list = mesh({{1, 0, 0, 100, 100, 0, links = {2}}, {2, 100, 0, 200, 100, 0, links = {1}}, {9, 5000, 5000, 5050, 5025, 0}})
 				NR.State.Areas = function() return list end
 
-				local NB = NavMeshNG.NavBad
-				local realMark, realKey = NB.Mark, NR.State.Key -- roomkey1: the orphans key on the identity of the mesh (NavMeshNG.Nav.Key), the seam is State.Key
+				local NB = NavMeshNG.Bridge
+				local realMark, realKey = NB.MarkBad, NR.State.Key -- roomkey1: the orphans key on the identity of the mesh (NavMeshNG.Nav.Key), the seam is State.Key
 				local count = 2271
 
-				NB.Mark = function() end
+				NB.MarkBad = function() end
 				NR.State.Key = function() return "map:" .. count end
 
 				local ok, err = pcall(function()
@@ -298,25 +297,24 @@ return ({
 					expect(NR.Orphan(9)).to.beTrue()
 				end)
 
-				NB.Mark, NR.State.Key = realMark, realKey
+				NB.MarkBad, NR.State.Key = realMark, realKey
 				NR.Undo()
 
 				if not ok then error(err, 0) end
 			end
 		},
 		{
-			name = "NM-18 run: the orphans are marked unusable for goals in NavMeshNG.NavBad (reason orphan), NR.Orphan says which, and undo forgets them",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "NM-18 run: the orphans are marked unusable for goals through the bridge (reason orphan), NR.Orphan says which, and undo forgets them",
 			func = function()
 				local list = mesh({{1, 0, 0, 100, 100, 0, links = {2}}, {2, 100, 0, 200, 100, 0, links = {1}}, {9, 5000, 5000, 5050, 5025, 0}})
 				NR.State.Areas = function() return list end
 
-				local NB = NavMeshNG.NavBad
-				local realMark = NB.Mark
+				local NB = NavMeshNG.Bridge
+				local realMark = NB.MarkBad
 				local marked = {}
 
-				NB.Mark = function(id, reason)
-					assert(isnumber(id) and isstring(reason), "NavBad.Mark wants an id and a reason")
+				NB.MarkBad = function(id, reason)
+					assert(isnumber(id) and isstring(reason), "MarkBad wants an id and a reason")
 					marked[#marked + 1] = id .. ":" .. reason
 				end
 
@@ -331,7 +329,7 @@ return ({
 					expect(NR.Orphan(9)).to.beFalse()
 				end)
 
-				NB.Mark = realMark
+				NB.MarkBad = realMark
 
 				if not ok then error(err, 0) end
 			end
@@ -515,13 +513,12 @@ return ({
 		},
 		{
 			name = "NM-18 run: the soldiers' memory of unreachable places is wiped when links were added (a place behind a repaired pair is reachable now), and not when none was",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
 			func = function()
-				local PM = NavMeshNG.PlaceMemory
-				local realReset = PM.Reset
+				local PM = NavMeshNG.Bridge
+				local realReset = PM.ForgetPlaces
 				local resets = 0
 
-				PM.Reset = function() resets = resets + 1 end
+				PM.ForgetPlaces = function() resets = resets + 1 end
 
 				local ok, err = pcall(function()
 					local list = threeSquares()
@@ -534,7 +531,7 @@ return ({
 					expect(resets).to.equal(2)
 				end)
 
-				PM.Reset = realReset
+				PM.ForgetPlaces = realReset
 
 				if not ok then error(err, 0) end
 			end

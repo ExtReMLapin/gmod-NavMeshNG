@@ -3,7 +3,7 @@
 -- stuck in a displacement slope at (-870 -575 -30) (3). GLuaTest format, server realm, one frame. Pure: made-up areas (the lint's shape), a made-up world (fits / sweep / stand / floorZ,
 -- every argument checked) and fake CNavAreas. The real mesh is in tests/jobs/mesh_slivers_job.lua.
 
-local NSL, NR, NB
+local NSL, NR
 local saved = {}
 
 local function setConvar(name, value)
@@ -125,7 +125,7 @@ return ({
 		NavMeshNG.Include("navmeshng/navgen/sv_navlint.lua")
 		NSL = NavMeshNG.NavSliver
 		NR = NavMeshNG.NavRepair
-		NB = NavMeshNG.NavBad
+		real.Mark, real.Unmark = NavMeshNG.Bridge.MarkBad, NavMeshNG.Bridge.UnmarkBad
 
 		if NSL then
 			real.Areas, real.Busy, real.Budget, real.World, real.Repairing = NSL.State.Areas, NSL.State.Busy, NSL.State.Budget, NSL.State.World, NSL.State.Repairing
@@ -143,8 +143,7 @@ return ({
 		for i = #saved, 1, -1 do saved[i][1]:SetString(saved[i][2]) end
 
 		saved = {}
-
-		if NB then NB.Reset() end
+		NavMeshNG.Bridge.MarkBad, NavMeshNG.Bridge.UnmarkBad = real.Mark, real.Unmark
 	end,
 	cases = {
 		{
@@ -477,8 +476,7 @@ return ({
 			end
 		},
 		{
-			name = "Run: a steep pair is cut both ways; a sliver pocket loses every link to it and is marked in the bad set of sv_navbad.lua; Undo unmarks it",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "Run: a steep pair is cut both ways; a sliver pocket loses every link to it and is told to the bridge as bad; Undo takes it back",
 			func = function()
 				-- 1 and 2: the shore pair, steep; 3, 4, 5 in a row on the flat, 4 a pocket the body fits nowhere in with 3 - 5 linked as a way round
 				local list, byId = mesh({
@@ -495,7 +493,9 @@ return ({
 					})
 				end
 
-				NB.Reset()
+				local bad = {}
+				NavMeshNG.Bridge.MarkBad = function(id, why) bad[id] = why end
+				NavMeshNG.Bridge.UnmarkBad = function(id, why) if bad[id] == why then bad[id] = nil end end
 
 				local res = NSL.Run({})
 
@@ -508,19 +508,18 @@ return ({
 				expect(byId[4].to[3]).to.beNil()
 				expect(byId[3].to[5]).to.beTrue() -- the way round is untouched
 				expect(NSL.Marked(4)).to.beTrue()
-				expect(NB.IsBad(4)).to.equal("sliver")
+				expect(bad[4]).to.equal("sliver")
 
 				NSL.Undo()
 				expect(byId[1].to[2]).to.beTrue()
 				expect(byId[2].to[1]).to.beTrue()
 				expect(byId[4].to[3]).to.beTrue()
 				expect(NSL.Marked(4)).to.beFalse()
-				expect(NB.IsBad(4)).to.beNil()
+				expect(bad[4]).to.beNil()
 			end
 		},
 		{
-			name = "Run: a mesh judged again by the bad-area pass keeps the sliver marks (NavBad asks NavSliver.Marked), and the convars at 0 do nothing at all",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "Run: the only bridge between two areas is marked, not cut, and the convars at 0 do nothing at all",
 			func = function()
 				local list = mesh({{1, 0, 0, 100, 100, 0, links = {2}}, {2, 100, 0, 113, 100, 0, links = {1, 3}}, {3, 113, 0, 213, 100, 0, links = {2}}})
 
@@ -531,23 +530,7 @@ return ({
 				NSL.Run({}) -- 2 is the only bridge: precise, marked
 
 				expect(NSL.Marked(2)).to.beTrue()
-
-				local realAreas, realSolid, realFits = NB.State.Areas, NB.State.Solid, NB.State.Fits
-
-				NB.State.Areas = function() return list end
-				NB.State.Solid = function() return false end
-				NB.State.Fits = function() return true end
-
-				local ok, err = pcall(function()
-					NB.Reset()
-					NB.Scan()
-				end)
-
-				NB.State.Areas, NB.State.Solid, NB.State.Fits = realAreas, realSolid, realFits
-
-				assert(ok, err)
-				expect(NB.IsBad(2)).to.equal("sliver")
-				expect(NB.IsBad(1)).to.beNil()
+				expect(NSL.Marked(1)).to.beFalse()
 
 				NSL.Reset()
 				setConvar("navmeshng_navsliver", 0)

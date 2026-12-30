@@ -441,34 +441,6 @@ return ({
 			end
 		},
 		{
-			name = "the node-graph fallback (NF.Ensure) gives the mesh it built its spots too",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				local reasons = {}
-				stub(HD, "Schedule", function(why) reasons[#reasons + 1] = why return true end)
-				stub(NF, "HasMesh", function() return false end)
-				local realExists = file.Exists
-				stub(file, "Exists", function(path, where)
-					if tostring(path):find("%.nav$") then return false end
-
-					return realExists(path, where)
-				end)
-				stub(file, "Open", function() return {Close = function() end} end)
-				stub(NF, "ParseAin", function() return {nodes = {}} end)
-				stub(NF, "PlanTiles", function() return {tiles = {}, edges = {}} end)
-				stub(NF, "Build", function() return 7 end)
-				setCvar("navmeshng_ladders", 0)
-				setCvar("navmeshng_navfallback", 1)
-				stub(_G, "print", function() end)
-				local savedNF = {NF.builtFor, NF.lastBuild}
-				local built = NF.Ensure({nocache = true})
-				NF.builtFor, NF.lastBuild = savedNF[1], savedNF[2]
-				expect(built).to.beTrue()
-				expect(#reasons).to.equal(1)
-				expect(reasons[1]).to.equal("node graph")
-			end
-		},
-		{
 			name = "navmeshng_nav_restore: a backup with no hiding spot (a mesh of ours) is given spots after the write; one that has spots, and a plain save, are left alone",
 			func = function()
 				expect(NS.AfterRestore).to.exist()
@@ -497,33 +469,11 @@ return ({
 			end
 		},
 		{
-			name = "Brain.HidingNear keeps a list per area id for ever: the end of the pass (and a new mesh) drops it, or the soldiers would never see the spots (they would still get the area centres)",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "the soldier's geometry spots never join the engine-rule ones on a mesh: the engine rule is the source, with both on only the engine rule runs; with the engine rule off the geometry spots are added as before",
 			func = function()
-				local B = NavMeshNG.Brain
-				expect(B.ResetHidingSpots).to.exist()
-				stubCompute()
-				local a = fakeArea(77)
-				stub(navmesh, "Find", function(pos, radius) assert(isvector(pos) and isnumber(radius)) return {a} end)
-				B.ResetHidingSpots()
-				local before = B.HidingNear(Vector(0, 0, 0), 300)
-				expect(#before).to.equal(1)
-				expect(before[1]).to.equal(a:GetCenter()) -- no spot: the centre of the area
-				HD.Start({a}, {clock = fakeClock(), every = 1}, nil)
-				drain()
-				local after = B.HidingNear(Vector(0, 0, 0), 300)
-				expect(#after).to.equal(1)
-				expect(after[1]).to.equal(Vector(77, 0, 0)) -- the spot the pass added, not the stale centre
-				B.ResetHidingSpots()
-			end
-		},
-		{
-			name = "fhide's geometry spots (navmeshng_navgen_hidespots) never join the engine-rule ones on a mesh: the engine rule is the source (default 0 for the geometry), with both at 1 only the engine rule runs; with the engine rule at 0 the geometry spots are added as before",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				expect(GetConVar("navmeshng_navgen_hidespots"):GetDefault()).to.equal("0")
-				if not NavMeshNG.NavGen then NavMeshNG.Include("navmeshng/navgen/sv_navgen.lua") end
-				local NG = NavMeshNG.NavGen
+				local wanted = true -- the switch is the soldier's: the bridge answers
+				stub(NavMeshNG.Bridge, "GeometrySpotsWanted", function() return wanted end)
+				local NG = NavMeshNG.Require("NavGen")
 				stubCompute()
 				local list = fakeAreas(4)
 				local got = {}
@@ -532,30 +482,24 @@ return ({
 				stub(navmesh, "GetAllNavAreas", function() return list end)
 				stub(navmesh, "GetNavAreaCount", function() return #list end)
 				local function opts() return {replace = true, spec = {spawns = {{260, 260, 0}}}, provider = "trace", cell = 26, links = false, attributes = false} end
-				setCvar("navmeshng_navgen_hidespots", 1)
 				setCvar("navmeshng_navgen_hiding_spots", 1)
 				expect(NP.Generate(opts())).to.exist()
 				expect(got[1]).to.beFalse() -- both on: the engine rule alone
 				setCvar("navmeshng_navgen_hiding_spots", 0)
 				expect(NP.Generate(opts())).to.exist()
 				expect(got[2]).to.beTrue() -- the engine rule off: the geometry spots, as before
-				setCvar("navmeshng_navgen_hidespots", 0)
+				wanted = false
 				expect(NP.Generate(opts())).to.exist()
 				expect(got[3]).to.beFalse()
 			end
 		},
 		{
-			name = "a mesh that holds both kinds has no duplicate: the geometry's AddToArea leaves an area that has the engine rule's spots alone, and a second engine-rule pass adds 0",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "a mesh that has its spots has no duplicate: a second pass adds 0",
 			func = function()
-				local CG = NavMeshNG.CoverGeo
-				expect(CG).to.exist()
 				local a = fakeArea(5)
 				a:AddHidingSpot(Vector(1, 1, 0), 1)
 				a:AddHidingSpot(Vector(40, 40, 0), 8)
 				a:AddHidingSpot(Vector(80, 80, 0), 1)
-				expect(CG.AddToArea(a)).to.equal(0)
-				expect(#a.spots).to.equal(3)
 				stubCompute()
 				local r = HD.Apply({a}, {})
 				expect(r.spots).to.equal(0)
@@ -564,12 +508,11 @@ return ({
 			end
 		},
 		{
-			name = "the end of the pass drops the geometry's per-area cache too (it decided \"left to the engine\" before the spots existed)",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "the end of the pass tells the soldier to drop his lists of spots per area, made before the spots existed",
 			func = function()
 				stubCompute()
 				local resets = 0
-				stub(NavMeshNG.CoverGeo, "Reset", function() resets = resets + 1 end)
+				stub(NavMeshNG.Bridge, "ResetHidingSpots", function() resets = resets + 1 end)
 				HD.Start(fakeAreas(3), {clock = fakeClock(), every = 1}, nil)
 				drain()
 				expect(resets).to.beGreaterThan(0)

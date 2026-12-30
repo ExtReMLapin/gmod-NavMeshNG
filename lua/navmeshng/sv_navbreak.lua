@@ -2,7 +2,7 @@
 -- the day they broke. The rule is that of the doors: what can open is no wall. Here its state is followed, because a body cannot walk through it meanwhile:
 --   * the generator goes through them (NG.WallFilters), their top is one more floor (NK.World), and what lies under them keeps its own: both layers are there from the start;
 --   * the cells where the body would touch one, and those that only its top carries, make areas of their own (NK.Mark). A jump that would go through one is no link (NK.Through);
---   * while it stands, the areas in its place are closed: no link goes in or out, and they have NAV_MESH_TRANSIENT (may be blocked: look before going in). Once it is gone, they open, and those on its top close.
+--   * while it stands, the areas in its place are closed: they are red (blocked: owner, 2026-12-30, as behind a locked door), no link goes in or out, and they have NAV_MESH_TRANSIENT (may be blocked: look before going in). Once it is gone, they open, and those on its top close.
 -- Nothing is generated when it breaks. The game says when to look: its removal, damage, an input, a physgun, a gravity gun; no timer looks. After a map cleanup it stands again, and so do its links.
 -- One that comes loose counts as gone, wherever it lies then: no floor on a thing that moves (owner, 2026-12-29).
 -- IN MEMORY ONLY: a save, by anybody, sees the whole mesh (NK.Whole, called by NavWater.Whole). The cuts of the moving water lie over ours: they are lifted before ours change, and made again after.
@@ -15,6 +15,8 @@
 --   NK.Mark(G, W, things) -> n                 their cells get a kind of their own, which no pass merges with another
 --   NK.Through(G, c, lc, x, y, z) -> bool      does the body that goes from cell c to cell lc by (x, y, z) pass in the place of one that neither end is in
 --   NK.Touches(s, x, y, z0, z1, half)          pure: does a body meet the brush
+--   NK.Solids(ent, brushes, pos, ang) -> solids    its shape, where it is or at another place
+--   NK.Place(thing) -> inside, on              the areas in its place, and those that only its top carries: {[id] = area}
 --   NK.Boxes(things) -> {{x0 .. z1}, ...}      the boxes of those one walks on, for the seeds
 --   NK.Look()                                  puts the links in the state of the things
 --   NK.Start() / Pause() / Listen(on) / Whole(fn, ...)    as for the damage zones
@@ -29,7 +31,7 @@ NavMeshNG.NavBreak = NK
 
 local ID = "navmeshng_navbreak"
 local TRANSIENT = NAV_MESH_TRANSIENT
-local STEP, TALL, LOW, HALF = 18, 72, 37, 13 -- u: the body of the generator: what it steps over, its height, crouched, half its width
+local STEP, TALL, LOW, HALF = 18, 72, 36.5, 13 -- u: the body of the generator: what it steps over, its height, crouched, half its width
 local HAIR = 0.5 -- u: a thin wall between two cells a body apart is met by one of them
 local BUCKET = 64 -- u: how the brushes are found
 local AROUND, FALL = 45, 200 -- u: how far round a thing, and under its middle, a floor is looked for
@@ -53,31 +55,35 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- Their shape
 
-local CLASSES = {"func_breakable", "func_breakable_surf", "prop_physics", "prop_physics_multiplayer", "prop_physics_override", "prop_dynamic", "prop_dynamic_override", "func_physbox", "func_physbox_multiplayer"}
+local CLASSES = {"func_brush", "func_wall_toggle", "func_breakable", "func_breakable_surf", "prop_physics", "prop_physics_multiplayer", "prop_physics_override", "prop_dynamic", "prop_dynamic_override", "func_physbox", "func_physbox_multiplayer"}
 
 NK.known = NK.known or {} -- [MapCreationID] = thing
 
 function State.Brushes(models) return NavMeshNG.Require("NavBsp").MapBrushes({models = models}) or {} end
 
 -- the box of the entity, turned with it, as one brush
-local function boxOf(e)
-	local lo, hi, pos, ang = e:OBBMins(), e:OBBMaxs(), e:GetPos(), e:GetAngles()
+local function boxOf(e, pos, ang)
+	local lo, hi = e:OBBMins(), e:OBBMaxs()
 
 	return NavMeshNG.Require("NavWalkway").Place({{{1, 0, 0, hi.x}, {-1, 0, 0, -lo.x}, {0, 1, 0, hi.y}, {0, -1, 0, -lo.y}, {0, 0, 1, hi.z}, {0, 0, -1, -lo.z}}}, pos, ang)
 end
 
-local function solidsOf(e, brushes)
+-- where it is, or at another place
+local function solidsOf(e, brushes, pos, ang)
+	pos, ang = pos or e:GetPos(), ang or e:GetAngles()
 	local model = tonumber((string.match(e:GetModel() or "", "^%*(%d+)$")))
 	local solids
 
 	if model and brushes[model] then
-		solids = NavMeshNG.Require("NavWalkway").Place(brushes[model], e:GetPos(), e:GetAngles())
+		solids = NavMeshNG.Require("NavWalkway").Place(brushes[model], pos, ang)
 	elseif not model and e:GetSolid() == SOLID_VPHYSICS and e:GetModelScale() == 1 then
 		solids = NavMeshNG.Require("NavSolid").EntityBrushes(e)
 	end
 
-	return solids and #solids > 0 and solids or boxOf(e)
+	return solids and #solids > 0 and solids or boxOf(e, pos, ang)
 end
+
+NK.Solids = solidsOf
 
 function NK.Things()
 	if not NK.Wanted() then return nil end
@@ -336,7 +342,7 @@ function State.Floor(p)
 end
 
 -- the areas in the place of a thing, and those that only its top carries -> {[id] = area}, {[id] = area}
-local function placeOf(t)
+function NK.Place(t)
 	local inside, on, seen = {}, {}, {}
 
 	for _, s in ipairs(t.solids) do
@@ -360,7 +366,11 @@ local function placeOf(t)
 end
 
 local function clear(m)
-	if IsValid(m.area) then NavMeshNG.NavBlocked.SetMarks(m.area, bit.band(m.area:GetAttributes(), bit.bnot(TRANSIENT))) end
+	if not IsValid(m.area) then return end
+
+	local NB = NavMeshNG.NavBlocked
+	if m.red then NB.Clear(m.area, ID) end
+	if m.transient then NB.SetMarks(m.area, bit.band(m.area:GetAttributes(), bit.bnot(TRANSIENT))) end
 end
 
 local function open(areas)
@@ -398,10 +408,9 @@ local function close(closed, inside, areas)
 			if areas then areas[#areas + 1] = b end
 		end
 
-		if inside[id] and not a:HasAttributes(TRANSIENT) then
-			NavMeshNG.NavBlocked.SetMarks(a, bit.bor(a:GetAttributes(), TRANSIENT))
-			S.marks[id] = {area = a}
-		end
+		local m = {area = a, inside = inside[id], red = NavMeshNG.NavBlocked.Redden(a, ID), transient = inside[id] and not a:HasAttributes(TRANSIENT)}
+		if m.transient then NavMeshNG.NavBlocked.SetMarks(a, bit.bor(a:GetAttributes(), TRANSIENT)) end
+		S.marks[id] = m
 
 		if areas then areas[#areas + 1] = a end
 	end
@@ -425,7 +434,7 @@ function NK.Look()
 			if IsValid(a) then
 				if not closed[id] then n = n + 1 end
 				closed[id], inside[id] = a, inside[id] or stands
-				same = same and S.closed[id] ~= nil and (S.marks[id] ~= nil or not stands or a:HasAttributes(TRANSIENT))
+				same = same and S.closed[id] ~= nil and (not stands or a:HasAttributes(TRANSIENT))
 			end
 		end
 	end
@@ -452,7 +461,7 @@ function NK.Whole(fn, ...)
 	if next(S.closed) == nil then return fn(...) end
 
 	local closed, inside = S.closed, {}
-	for id in pairs(S.marks) do inside[id] = true end
+	for id, m in pairs(S.marks) do inside[id] = m.inside end
 
 	NavMeshNG.NavBlocked.GiveBack()
 	open()
@@ -511,7 +520,7 @@ function NK.Start()
 		NK.S.places, NK.S.ids = {}, {}
 
 		for i, t in ipairs(things) do
-			local inside, on = placeOf(t)
+			local inside, on = NK.Place(t)
 			NK.S.places[i], NK.S.ids[t.id] = {thing = t, inside = inside, on = on}, true
 		end
 

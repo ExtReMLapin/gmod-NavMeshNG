@@ -174,6 +174,7 @@ return ({
 				end
 
 				expect(NG.CROUCH_HEIGHT + NG.DEFAULTS.headroom < 39.9).to.beTrue()
+				expect(NG.CROUCH_HEIGHT + NG.DEFAULTS.headroom < 38.9).to.beTrue() -- those of d2_prison_03 have 39.0 u: a body that just touches the ceiling is in it for a trace
 
 				for _, deep in ipairs({130, 24}) do
 					for _, turned in ipairs({false, true}) do

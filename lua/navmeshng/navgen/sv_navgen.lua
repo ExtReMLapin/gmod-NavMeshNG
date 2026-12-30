@@ -58,9 +58,9 @@ local D = NG.DEFAULTS
 local OFFSET = 32768
 
 -- NM-11 (opt.crouch of NG.Sample, navmeshng_navgen_crouch): the top of the CROUCHED body, u over the floor. The soldier's own crouch hull is 36 u (sv_navflags.lua F.HULL), a player's too; the body is
--- tested from the step height up to here, so with the headroom of 2 u a ceiling at 39 u or more is passed. It was 45: the air ducts of 44 u were shut (owner, 2026-12-27, gm_k9); then 41: those of 40 u (2026-12-29, gm_late). The engine's own rule is the same idea (nav_node.cpp
+-- tested from the step height up to here, so with the headroom of 2 u a ceiling at 39 u or more is passed. It was 45: the air ducts of 44 u were shut (owner, 2026-12-27, gm_k9); then 41: those of 40 u (2026-12-29, gm_late); then 37: those of 39 u exactly (2026-12-30, d2_prison_03). The engine's own rule is the same idea (nav_node.cpp
 -- CheckCrouch: a 55 u box fits, the 71 u one does not), but its 13 areas on gm_construct have ceilings of 45 to 62 u over the floor (measured, tools/crouch_probe_job.lua).
-NG.CROUCH_HEIGHT = 37
+NG.CROUCH_HEIGHT = 36.5
 NG.CROUCH_SNAP_DOWN = 4 -- NAV-CROUCHGATE: how far a corner of a CROUCH area is pulled down to a floor under it (u), NG.ToNavMesh
 local floor, abs, ceil, max, min = math.floor, math.abs, math.ceil, math.max, math.min
 local band, bor = bit.band, bit.bor

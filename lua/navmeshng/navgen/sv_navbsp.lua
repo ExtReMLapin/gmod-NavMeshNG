@@ -12,6 +12,8 @@
 --   NavMeshNG.NavBsp.BrushPoints(bsp, list, opt) -> points                                    the same, of brush entities {{model, pos, ang}, ...} (bsp parsed with opt.brushes = list); FixedBrushes() -> those of the map
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too); opt.brushes: their points too
 --   NavMeshNG.NavBsp.GroundNodes(read) / MapNodes(opt) -> {{x, y, z}, ...} | nil, why      the NPC nodes that the mapper put on the ground (lump ENTITIES 0)
+--   NavMeshNG.NavBsp.Fired(read) / MapFired(opt) -> function(name) -> {[input] = true} | nil, why     what the outputs of the map do to the things of this name
+--   NavMeshNG.NavBsp.ByTouch(read) / MapByTouch(opt) -> function(name) -> bool | nil, why     does a trigger open the door of this name for whoever comes near
 --   NavMeshNG.NavBsp.Header(read) -> the header, its lumps in the usual order | nil, why
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19), and those of the
 --                                                                                           func_simpleladder of Left 4 Dead, with nx, ny = the side it is climbed from
@@ -135,8 +137,8 @@ end
 
 local GROUND = {info_node = true, info_node_hint = true}
 
--- the NPC nodes that the mapper put on the ground: {{x, y, z}, ...}, in the order of the file; or nil and why. They are no entities once the map has started
-function NB.GroundNodes(read)
+-- the text of the entities of the map; or nil and why
+local function entitiesOf(read)
 	local header, why = headerOf(read)
 
 	if not header then return nil, why end
@@ -144,6 +146,15 @@ function NB.GroundNodes(read)
 	local s = lumpOf(read, header, 0)
 
 	if not s then return nil, "the entities of the map could not be read (or decompressed)" end
+
+	return s
+end
+
+-- the NPC nodes that the mapper put on the ground: {{x, y, z}, ...}, in the order of the file; or nil and why. They are no entities once the map has started
+function NB.GroundNodes(read)
+	local s, why = entitiesOf(read)
+
+	if not s then return nil, why end
 
 	local nodes = {}
 
@@ -157,6 +168,42 @@ function NB.GroundNodes(read)
 	end
 
 	return nodes
+end
+
+-- what the outputs of the map do to the things it names: a function(name) -> {[input] = true}, small letters; or nil and why. An output = "target,input,parameter,delay,times", with commas or the character 27
+function NB.Fired(read)
+	local s, why = entitiesOf(read)
+
+	if not s then return nil, why end
+
+	local names, stars = {}, {}
+
+	for target, input, rest in string.gmatch(s, '"([^",\27]+)[,\27]([%w_]+)[,\27]([^"]*)"') do
+		if string.find(rest, "[,\27]%s*%-?[%d%.]+[,\27]%s*%-?%d+%s*$") then
+			target = string.lower(target)
+			local star = string.match(target, "^(.*)%*$")
+			local list = star and stars or names
+			list[star or target] = list[star or target] or {}
+			list[star or target][string.lower(input)] = true
+		end
+	end
+
+	local known = {[""] = {}} -- asked for each thing a trace meets
+
+	return function(name)
+		if known[name] then return known[name] end
+
+		local low = string.lower(name)
+		local all = table.Copy(names[low] or {})
+
+		for star, inputs in pairs(stars) do
+			if string.sub(low, 1, #star) == star then table.Merge(all, inputs) end
+		end
+
+		known[name] = all
+
+		return all
+	end
 end
 
 -- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records. opt.brushes = {{model = n}, ...}: the faces of these models too, in bsp.models[n].
@@ -916,6 +963,51 @@ function NB.WithMap(fn, opt)
 	f:Close()
 
 	return res, why
+end
+
+-- does somebody who only comes near open the door of this name: an output of a trigger, straight or over relays (a button is no relay) -> function(name) -> bool; or nil and why
+local OPENS = {open = true, toggle = true, setposition = true}
+
+function NB.ByTouch(read)
+	local s, why = entitiesOf(read)
+
+	if not s then return nil, why end
+
+	local list = {}
+
+	for e in string.gmatch(s, "{(.-)\n%s*}") do
+		local class = string.lower(string.match(e, '"classname"%s+"([^"]*)"') or "")
+		local touch = string.sub(class, 1, 8) == "trigger_"
+
+		if touch or string.sub(class, 1, 6) == "logic_" then
+			for target, input in string.gmatch(e, '"([^",\27]+)[,\27]([%w_]+)[,\27][^"]*[,\27][^"]*"') do
+				list[#list + 1] = {touch = touch, name = string.lower(string.match(e, '"targetname"%s+"([^"]*)"') or ""), target = string.lower(target), input = string.lower(input)}
+			end
+		end
+	end
+
+	local function reached(name, relay, seen)
+		if name == "" or seen[name] then return false end
+		seen[name] = true
+
+		for _, o in ipairs(list) do
+			local star = string.match(o.target, "^(.*)%*$")
+
+			if (o.target == name or star and string.sub(name, 1, #star) == star) and (relay or OPENS[o.input]) and (o.touch or reached(o.name, true, seen)) then return true end
+		end
+
+		return false
+	end
+
+	return function(name) return reached(string.lower(name), false, {}) end
+end
+
+function NB.MapByTouch(opt)
+	return NB.WithMap(NB.ByTouch, opt)
+end
+
+function NB.MapFired(opt)
+	return NB.WithMap(NB.Fired, opt)
 end
 
 function NB.MapNodes(opt)

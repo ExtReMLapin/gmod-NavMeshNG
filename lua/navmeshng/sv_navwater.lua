@@ -393,12 +393,12 @@ function NW.Pass()
 end
 
 function NW.Whole(fn, ...)
-	local breaks, ladders = NavMeshNG.NavBreak.Whole, NavMeshNG.NavLadderOff.Whole
+	local gates, breaks, ladders = NavMeshNG.NavGate.Whole, NavMeshNG.NavBreak.Whole, NavMeshNG.NavLadderOff.Whole
 
-	if next(NW.S.deep) == nil then return breaks(ladders, fn, ...) end
+	if next(NW.S.deep) == nil then return gates(breaks, ladders, fn, ...) end
 
 	NW.Lift()
-	local r = {pcall(breaks, ladders, fn, ...)}
+	local r = {pcall(gates, breaks, ladders, fn, ...)}
 	NW.Pass()
 
 	if not r[1] then error(r[2], 0) end

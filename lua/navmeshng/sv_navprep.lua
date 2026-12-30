@@ -479,14 +479,14 @@ function NP.AreaCount()
 	return navmesh.GetNavAreaCount()
 end
 
--- NM-16: the boxes {x0, y0, z0, x1, y1, z1} of the doors of the map (func_door, func_door_rotating, prop_door_rotating): the generator never merges an area across a door frame
+-- NM-16: the boxes {x0, y0, z0, x1, y1, z1} of the doors of the map (func_door, func_door_rotating, prop_door_rotating, and the gates that slide: func_movelinear, momentary_door): the generator never merges an area across a door frame
 function NP.DoorBoxes()
 	local boxes = {}
 
 	for _, e in ipairs(ents.GetAll()) do
 		local c = e:GetClass()
 
-		if c == "func_door" or c == "func_door_rotating" or c == "prop_door_rotating" then
+		if c == "func_door" or c == "func_door_rotating" or c == "prop_door_rotating" or c == "func_movelinear" or c == "momentary_door" then
 			local a, b = e:WorldSpaceAABB()
 			boxes[#boxes + 1] = {a.x, a.y, a.z, b.x, b.y, b.z}
 		end

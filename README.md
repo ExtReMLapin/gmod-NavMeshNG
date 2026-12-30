@@ -72,12 +72,13 @@ To never generate by itself: untick "Generate automatically on new maps" in the 
 | `navmeshng_navgen_walkways` | 1 | folding stairs, drawbridges, hatches |
 | `navmeshng_navgen_entities` | 2 | what is a wall besides the map; 1 = not the glass a shot breaks |
 | `navmeshng_navbreak` | 1 | the way behind what one can break opens when it breaks; 0 = a wall for good |
+| `navmeshng_navgate` | 1 | the place of a door nobody can open by hand (locked, or opened by a button alone) is red while it is shut |
 | `navmeshng_navwater` | 1 | paths follow the water that moves |
 | `navmeshng_navhurt` | 1 | damage zones cut out and marked "avoid"; one that kills is closed |
 | `navmeshng_navprep_keep_awake` | 1 | keep an empty dedicated server awake while it generates |
 | `navmeshng_navwave` | 1 | the shockwave admins see when everything is ready |
 
-63 in all; the others are fine tuning, with their help text in the game.
+64 in all; the others are fine tuning, with their help text in the game.
 
 ## Commands
 
@@ -115,7 +116,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: about 10 s for `gm_construct`, about 20 minutes for `gm_fork` on a dedicated server. It is done once per map.
 - The climb of a ladder is up to the code of the NextBot, and `PathFollower:Compute` needs a cost function that accepts ladders.
-- Tests: 1 240 pass, 42 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 263 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

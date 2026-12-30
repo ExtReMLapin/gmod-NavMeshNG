@@ -1,0 +1,249 @@
+-- THE DOORS NOBODY CAN OPEN BY HAND (lua/navmeshng/sv_navgate.lua; owner, 2026-12-30): one that is locked, or that a button alone opens. The mesh is there; it is red while the door is shut, and a ladder under a shut hatch leads
+-- nowhere. GLuaTest format, server realm, one frame. The areas and the ladder are real, high over the map; the doors are tables.
+
+local GT, NL, LO, NW
+local undo, made = {}, {}
+local column = 0
+local Y, Z = 0, 9200
+local gates, shut, free, told, later
+
+local function stub(tbl, key, fn)
+	local was = tbl[key]
+	undo[#undo + 1] = function() tbl[key] = was end
+	tbl[key] = fn
+end
+
+local function area(x0, x1, z, y0, y1)
+	local a = navmesh.CreateNavArea(Vector(x0, Y + (y0 or 0), z or Z), Vector(x1, Y + (y1 or 60), z or Z))
+	made[#made + 1] = a
+
+	return a
+end
+
+local function gate(id, x0, y0, z0, x1, y1, z1)
+	y0, y1 = Y + y0, Y + y1
+
+	return {id = id, solids = {{{1, 0, 0, x1}, {-1, 0, 0, -x0}, {0, 1, 0, y1}, {0, -1, 0, -y0}, {0, 0, 1, z1}, {0, 0, -1, -z0}, x0 = x0, y0 = y0, z0 = z0, x1 = x1, y1 = y1, z1 = z1}}}
+end
+
+local function red(list)
+	local s = ""
+	for _, a in ipairs(list) do s = s .. (a:IsBlocked() and "1" or "0") end
+
+	return s
+end
+
+local function door(class, v)
+	v = v or {}
+	local e = {}
+	function e.GetClass() return class end
+	function e.GetName() return v.name or "" end
+	function e.HasSpawnFlags(_, f) return bit.band(v.flags or 0, f) == f end
+	function e.GetInternalVariable(_, key) return ({m_bLocked = v.locked == true})[key] end
+
+	return e
+end
+
+return ({
+	groupName = "NavMeshNG the doors nobody can open by hand: red while shut, and so the ladder under a hatch (server)",
+	beforeEach = function()
+		GT, NL, LO, NW = NavMeshNG.NavGate, NavMeshNG.Require("NavLadder"), NavMeshNG.NavLadderOff, NavMeshNG.NavWater
+		column = column + 1
+		Y, gates, shut, free, told, later = -13500 + column * 300, {}, {}, {}, {}, 0
+		if not GT then return end
+
+		stub(NW, "S", {cuts = {}, marks = {}, ladders = {}, deep = {}})
+		stub(LO, "S", {})
+		stub(LO.State, "Changed", function(areas) table.Add(told, areas) end)
+		stub(GT, "S", {})
+		stub(GT.State, "Gates", function() return gates end)
+		stub(GT.State, "Look", function(t) return shut[t.id] ~= false, shut[t.id] == "moves" end)
+		stub(GT.State, "Free", function(t) return free[t.id] == true end)
+		stub(GT.State, "Busy", function() return false end)
+		stub(GT.State, "Changed", function(areas) table.Add(told, areas) end)
+		stub(GT.State, "Later", function() later = later + 1 end)
+	end,
+	afterEach = function()
+		if GT then GT.Pause() GT.Listen(false) end
+		for _, a in ipairs(made) do if IsValid(a) then a:Remove() end end
+		for i = #undo, 1, -1 do undo[i]() end
+
+		undo, made = {}, {}
+	end,
+	afterAll = function() if GT and NavMeshNG.ReadyInfo() then GT.Start() end end,
+	cases = {
+		{
+			name = "who can open it: a locked one nobody; one that opens at use or at a touch anybody; one a trigger opens whoever comes near; one that a button alone opens, or nothing, nobody",
+			func = function()
+				stub(GT.State, "ByTouch", function(name) return name == "auto" end)
+				local yes = {door("func_door", {flags = 256}), door("func_door_rotating", {flags = 1024}), door("func_door", {name = "auto"}), door("func_movelinear", {name = "auto"})}
+				local no = {door("func_door", {flags = 256, locked = true}), door("func_door", {name = "auto", locked = true}), door("func_door", {name = "garage"}), door("func_door"), door("func_movelinear", {name = "gate", flags = 256})}
+				for i, e in ipairs(yes) do expect(i .. tostring(GT.CanOpen(e))).to.equal(i .. "true") end
+				for i, e in ipairs(no) do expect(i .. tostring(GT.CanOpen(e))).to.equal(i .. "false") end
+			end
+		},
+		{
+			name = "a garage door: the floor under it is red while it is shut, its links stay; it goes up, the red goes; it comes down again, the red is back; unlocked for good, no red",
+			func = function()
+				local list = {area(0, 100), area(100, 126), area(126, 226)}
+				for i = 1, 2 do list[i]:ConnectTo(list[i + 1]) list[i + 1]:ConnectTo(list[i]) end
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				expect(red(list)).to.equal("010")
+				expect(list[1]:IsConnected(list[2]) and list[2]:IsConnected(list[3])).to.beTrue()
+
+				shut[1], told = false, {}
+				GT.Look()
+				expect(red(list)).to.equal("000")
+				expect(table.HasValue(told, list[2])).to.beTrue()
+				shut[1], told = true, {}
+				GT.Look()
+				expect(red(list)).to.equal("010")
+				told = {}
+				GT.Look()
+				expect(#told).to.equal(0) -- nothing new, nobody is told
+				free[1] = true
+				GT.Look()
+				expect(red(list)).to.equal("000")
+			end
+		},
+		{
+			name = "a save sees none of our red, and it is back after it, also when the save fails",
+			func = function()
+				local list = {area(0, 100), area(100, 126)}
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				local seen, mark
+				NavMeshNG.NavHurt.Whole(function() seen, mark = red(list), list[2]:HasAttributes(NAV_MESH_BLOCKED_LUA) end)
+				expect(seen).to.equal("00")
+				expect(mark).to.beFalse()
+				expect(red(list)).to.equal("01")
+				expect((pcall(NavMeshNG.NavHurt.Whole, function() error("x") end))).to.beFalse()
+				expect(red(list)).to.equal("01")
+			end
+		},
+		{
+			name = "a door and a wall one breaks over the same floor: red until both are open",
+			func = function()
+				local NB = NavMeshNG.NavBlocked
+				local a = area(0, 60)
+				expect(NB.Redden(a, "wall")).to.beTrue()
+				expect(NB.Redden(a, "door")).to.beTrue()
+				NB.Clear(a, "wall")
+				expect(a:IsBlocked()).to.beTrue()
+				NB.Clear(a, "door")
+				expect(a:IsBlocked()).to.beFalse()
+				expect(a:HasAttributes(NAV_MESH_BLOCKED_LUA)).to.beFalse()
+			end
+		},
+		{
+			name = "a locked hatch over a ladder (rp_downtown_v2, gencoimports_basementtrapdoor): the ladder leads nowhere; unlocked, it is a way again by itself, up and down; a save sees it whole",
+			func = function()
+				local low, high = area(0, 100, Z, -50, 50), area(110, 210, Z + 150, -50, 50)
+				local st = NL.Make({{kind = "entity", x = 105, y = Y, nx = -1, ny = 0, width = 32, bottom = {80, Y, Z}, top = {130, Y, Z + 150}}})
+				local lad = st.ladders[1]
+				undo[#undo + 1] = function() if lad:IsValid() then lad:Remove() end end
+
+				local function way()
+					return tostring(IsValid(lad:GetTopForwardArea()) and lad:GetTopForwardArea():GetID() == high:GetID()) .. " " .. tostring(IsValid(lad:GetBottomArea()) and lad:GetBottomArea():GetID() == low:GetID())
+				end
+
+				expect(way()).to.equal("true true")
+				gates = {gate(1, 62, -25, Z + 147, 120, 25, Z + 151), gate(2, 62, 200, Z + 147, 120, 250, Z + 151)}
+				GT.Start()
+				expect(way()).to.equal("false false")
+				local seen
+				NavMeshNG.NavHurt.Whole(function() seen = way() end)
+				expect(seen).to.equal("true true")
+				expect(way()).to.equal("false false")
+
+				free[1], told = true, {}
+				GT.Look()
+				expect(way()).to.equal("true true")
+				expect(table.HasValue(told, high) and table.HasValue(told, low)).to.beTrue()
+				free[1] = false
+				GT.Look()
+				expect(way()).to.equal("false false")
+				shut[1] = false
+				GT.Look()
+				expect(way()).to.equal("true true")
+			end
+		},
+		{
+			name = "a hatch is a door that lies (owner, 2026-12-30): shut, the way down through its hole is cut, one can walk on the floors above and below; a way down beside it stays; open, all is back; a save sees it whole",
+			func = function()
+				-- the floor above ends at x = 100, the hole goes from 100 to 160; the floor below lies under all of it
+				local high, low = area(0, 100, Z + 150, 0, 60), area(60, 220, Z, 0, 60)
+				local beside, under = area(0, 100, Z + 150, 60, 120), area(60, 220, Z, 60, 120)
+				for _, p in ipairs({{high, low}, {beside, under}}) do p[1]:ConnectTo(p[2]) p[2]:ConnectTo(p[1]) end
+				local function ways()
+					local s = ""
+					for _, p in ipairs({{high, low}, {low, high}, {beside, under}, {under, beside}}) do s = s .. (p[1]:IsConnected(p[2]) and "1" or "0") end
+
+					return s
+				end
+
+				expect(ways()).to.equal("1111")
+				gates = {gate(1, 100, 0, Z + 146, 160, 60, Z + 150)}
+				GT.Start()
+				expect(ways()).to.equal("0011")
+				expect(red({high, low, beside, under})).to.equal("0000")
+				local seen
+				NavMeshNG.NavHurt.Whole(function() seen = ways() end)
+				expect(seen).to.equal("1111")
+				expect(ways()).to.equal("0011")
+				shut[1], told = false, {}
+				GT.Look()
+				expect(ways()).to.equal("1111")
+				expect(table.HasValue(told, high) and table.HasValue(told, low)).to.beTrue()
+				shut[1] = true
+				GT.Look()
+				expect(ways()).to.equal("0011")
+				GT.Pause()
+				expect(ways()).to.equal("1111")
+			end
+		},
+		{
+			name = "a hatch that closes half of the hole leaves the way down; a flap that lies at the height of the belt (a counter, rp_downtown_v2) is in the way of who walks: red, as a door that stands",
+			func = function()
+				local high, low = area(0, 100, Z + 150, 0, 60), area(60, 220, Z, 0, 60)
+				local counter = area(300, 330)
+				high:ConnectTo(low)
+				gates = {gate(1, 100, 0, Z + 146, 160, 25, Z + 150), gate(2, 300, 0, Z + 36, 330, 60, Z + 38)}
+				GT.Start()
+				expect(high:IsConnected(low)).to.beTrue()
+				expect(red({high, low, counter})).to.equal("001")
+			end
+		},
+		{
+			name = "an input to one of them makes one look, that to another thing none; while one moves it is looked at again; no hook and no look on a map without such a door",
+			func = function()
+				GT.Start()
+				expect(hook.GetTable().AcceptInput["navmeshng_navgate"] == nil).to.beTrue()
+				expect(later).to.equal(0)
+
+				gates = {gate(7, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				later = 0
+				local function e(id) return {IsValid = function() return true end, MapCreationID = function() return id end} end
+				local fn = hook.GetTable().AcceptInput["navmeshng_navgate"]
+				expect(fn(e(8), "Open") == nil).to.beTrue()
+				expect(later).to.equal(0)
+				expect(fn(e(7), "Unlock") == nil).to.beTrue()
+				expect(later).to.equal(1)
+				-- it has not begun to move when it is looked at just after the order: again, for a second (rp_downtown_v2: the garage was open and red)
+				later = 0
+				GT.Look()
+				expect(later).to.equal(1)
+				local now = CurTime()
+				stub(_G, "CurTime", function() return now + 2 end)
+				later = 0
+				GT.Look()
+				expect(later).to.equal(0)
+				shut[7] = "moves"
+				GT.Look()
+				expect(later).to.equal(1)
+			end
+		}
+	}
+})

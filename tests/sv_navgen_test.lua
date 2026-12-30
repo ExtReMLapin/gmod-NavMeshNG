@@ -1341,12 +1341,11 @@ return ({
 		},
 		{
 			name = "NG1 (engine): TraceWorld.below answers like a plain downward util.TraceLine: the first surface and whether it is walkable; solid when it starts inside the world; sky is never walkable",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
 			func = function()
 				local W = NG.TraceWorld()
 				local mask = MASK_NPCSOLID_BRUSHONLY
-				local ply = NavMeshNG.JobUtil.Host(true)
-				local base = IsValid(ply) and ply:GetPos() or Vector(0, 0, 0)
+				local spawn = ents.FindByClass("info_player_start")[1]
+				local base = IsValid(spawn) and spawn:GetPos() or Vector(0, 0, 0)
 				local walkable, steep, solids, nones = 0, 0, 0, 0
 
 				for gx = -20, 20 do
@@ -1379,12 +1378,11 @@ return ({
 		},
 		{
 			-- A4 LuaJIT fix 2 (measured by tools/trace_vector_bench_job.lua: SetUnpacked / one vector = about 5 % per trace): the answers must not change
-			name = "A4 fix 2 (engine): TraceWorld answers like a plain util.TraceLine / util.TraceHull with fresh tables, over three grids of 2000 points (around the player, in a room, on a roof)",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
+			name = "A4 fix 2 (engine): TraceWorld answers like a plain util.TraceLine / util.TraceHull with fresh tables, over three grids of 2000 points (around a spawn point, in a room, on a roof)",
 			func = function()
-				local ply = NavMeshNG.JobUtil.Host(true)
-				-- three grids: around the player, in a room of the map, on a roof (open ground, walls and edges; where the player spawns is not fixed)
-				local bases = {IsValid(ply) and ply:GetPos() or Vector(0, 0, 0), Vector(-1975, -1550, -140), Vector(800, -1500, 1140)}
+				local spawn = ents.FindByClass("info_player_start")[1]
+				-- three grids: around a spawn point, in a room of the map, on a roof (open ground, walls and edges)
+				local bases = {IsValid(spawn) and spawn:GetPos() or Vector(0, 0, 0), Vector(-1975, -1550, -140), Vector(800, -1500, 1140)}
 				local W = NG.TraceWorld({headroom = 0}) -- NAV-CROUCHGATE: the plain 72 u hull is the exact fit (headroom 0)
 				local mask = MASK_NPCSOLID_BRUSHONLY
 				local mins, maxs = Vector(-13, -13, 18), Vector(13, 13, 72)

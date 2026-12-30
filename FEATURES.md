@@ -41,11 +41,14 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | an invisible floor where the mapper put NPC nodes | in the mesh, from the first start of the map: the nodes are read in the map file, not only in the `.ain` that the game writes later | `d1_canals_03`: 44 areas more at a first start |
 | a terrain with the invisible texture (`nodraw`) | a floor like any other: the game draws it all the same | `d2_coast_11`: a heap in a tunnel, bare before |
 | walls made of entities: `func_brush`, props fixed in place, what nobody can break | the way is closed | `rp_downtown_v4c_v2` |
-| **what a player can break and the map holds in place**: boards across a passage, the grate of an air duct, a wall, a pane | the way behind it is in the mesh. No path goes through while it stands, the way opens as soon as it is broken, and closes again after a map cleanup | `d1_canals_03`, `d1_canals_01`, `gm_lakeview` |
+| **what a player can break and the map holds in place**: boards across a passage, the grate of an air duct, a wall, a pane | the way behind it is in the mesh. While it stands the place is red (blocked) and no path goes through, the way opens as soon as it is broken, and closes again after a map cleanup | `d1_canals_03`, `d1_canals_01`, `gm_lakeview` |
+| **what only the map takes away**: the wall an antlion guard runs through, a `func_brush` that a script switches off or removes | the same: the way is there from the start, red, and opens at that moment | `d2_prison_03`, `d2_prison_05`, `d3_c17_12` |
 | **planks one walks on and can break** | their top is a floor, and so is what lies under them. Once they are gone, no path goes over the hole. Over a toxic pool, their top is no danger | `d1_canals_05`, `d1_canals_03` |
 | things that stand on the ground for good: an ammo crate, a thumper, a headcrab canister that is there from the start | the mesh goes round them; a canister that falls later is no wall | `d1_canals_05`, `gm_white_forest_valley` |
 | a catwalk or a floor that is a brush entity (`func_brush`, `func_wall`, `func_lod`), cut off from the rest | its top is a floor of the mesh, as the floors of the map are; not an invisible one, a railing nor a beam | `d1_canals_01`, `d2_coast_04` |
 | doors, even locked | never a wall: somebody may open it | `gm_late` |
+| **a garage door that a button alone opens, a sliding door that is locked** | the way is there, red while the door is shut, and open as soon as the door moves or is unlocked. The game does it by itself for one kind of door only, the locked `prop_door_rotating` | `rp_downtown_v4c_v2`, `rp_littletown` |
+| **a locked hatch**: a door that lies | the floors above and below keep their colour, the way between them is closed: the ladder under it leads nowhere, and nobody drops through its hole. Unlocked, all of it is back at once | `rp_downtown_v2` |
 | **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
 | fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |
 | ladders of the Left 4 Dead maps (`func_simpleladder`) | a nav ladder like the others, on the side the map tells | no such map here: `gm_construct` with its ladder changed into one |
@@ -76,5 +79,5 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 
 | Case | Why |
 |---|---|
-| breakable props and grates that open a way, doors that open, lifts | the mesh does not follow them yet |
+| lifts, moving walkways | the mesh does not follow them yet |
 | an invisible wall for NPCs only, taken away later by the map (`d1_canals_07`) | a trick of one map: left as it is |

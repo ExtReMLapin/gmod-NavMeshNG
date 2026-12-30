@@ -3,7 +3,7 @@
 -- the command's arguments, the coarse mesh planned over a synthetic world (the generator's seam), the snapshot as plain data. The
 -- building on a real map and the command itself are in tests/jobs/navprep_job.lua. Nothing is ever written to garrysmod/maps.
 
-local NP, NF
+local NP
 
 local savedCvars = {}
 local savedFns = {}
@@ -76,7 +76,6 @@ return ({
 	groupName = "NavMeshNG map preparation (server, pure)",
 	beforeEach = function()
 		NP = NavMeshNG.NavPrep
-		NF = NavMeshNG.NavFallback
 	end,
 	afterEach = function()
 		for i = #savedFns, 1, -1 do
@@ -516,12 +515,14 @@ return ({
 		},
 		{
 			name = "O3 E6 cache: with navmeshng_nav_cache 1 a map with no mesh reads the cache first and builds nothing; a miss builds as before",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
 			func = function()
 				local built, loaded = 0, 0
 				stub(NP, "Start", function() built = built + 1 return true end)
 				stub(NP, "LoadCache", function(sig) loaded = loaded + 1 expect(sig.gen).to.equal(NP.GEN_VERSION) return 42 end)
-				local savedNF = {NF.builtFor, NF.lastBuild}
+				local NF = {}
+				stub(NavMeshNG.Bridge, "Fallback", function() return NF end)
+				stub(NavMeshNG, "EmitReady", function() end)
+				stub(NP, "GivenUp", function() return nil end)
 				local savedAttempt = NP.attempted
 				NP.attempted = nil
 				setCvar("navmeshng_nav_cache", 1)
@@ -535,7 +536,6 @@ return ({
 				expect(built).to.equal(1)
 				expect(NP.cacheMiss).to.equal("no cache file")
 				NP.attempted = savedAttempt
-				NF.builtFor, NF.lastBuild = savedNF[1], savedNF[2]
 			end
 		},
 		{
@@ -649,26 +649,6 @@ return ({
 				local plan = NP.PlanMesh(room(520), {bounds = {x0 = -200, y0 = -200, x1 = 720, y1 = 720, top = 500}, spacing = 200}, {})
 				expect(plan).to.exist()
 				expect(plan.G.count).to.equal(361)
-			end
-		},
-		{
-			name = "N-3 the seam: while the coarse mesh is being generated, the soldier's 'no navmesh' warning is not given",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				local A = NavMeshNG.API
-				local savedWarned = A.NavWarned
-				A.NavWarned = nil
-				stub(NF, "HasMesh", function() return false end)
-				stub(NF, "Ensure", function() return false, "the map has no navmesh and no node graph" end)
-				local busy = true
-				stub(NP, "Busy", function() return busy end)
-				expect(A.CheckNavmesh()).to.beFalse()
-				expect(A.NavWarned).to.beNil()
-				busy = false
-				stub(_G, "PrintMessage", function() end)
-				stub(_G, "print", function() end)
-				expect(A.CheckNavmesh()).to.beTrue()
-				A.NavWarned = savedWarned
 			end
 		}
 	}

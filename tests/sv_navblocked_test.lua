@@ -207,6 +207,7 @@ return ({
 					for _, f in ipairs({"IsWorld", "IsPlayer", "IsNPC", "IsNextBot"}) do e[f] = function() return false end end
 					e.GetClass = function() return class end
 					e.GetParent = function() return parent or NULL end
+					e.IsSolid, e.IsMarkedForDeletion, e.CreatedByMap = function() return true end, function() return false end, function() return false end
 
 					return e
 				end

@@ -292,52 +292,6 @@ return ({
 			end
 		},
 		{
-			name = "MEM-1 the model of rooms is refused above navmeshng_rooms_mem_mb (Rooms.MemCheck: the estimate per area, a message that says what to do)",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			func = function()
-				local R = NavMeshNG.Rooms
-				expect(R.MemCheck).to.exist()
-
-				-- gm_boreas, 66 989 areas: measured peak 130 MB; the estimate must cover it and stay under the default cap
-				expect(R.RoomsEstimateMB(66989) >= 130).to.beTrue()
-				expect(R.RoomsEstimateMB(66989) < 600).to.beTrue()
-				expect(R.MemCheck(66989, 600)).to.beTrue()
-
-				local ok, msg = R.MemCheck(66989, 50)
-				expect(ok).to.beFalse()
-				expect(msg).to.contain("navmeshng_rooms_mem_mb")
-				expect(msg).to.contain("distance rings")
-			end
-		},
-		{
-			-- gm_boreas: the graph's 172 729 link records were 46 MB of the model's 72 MB, and nothing reads them once the rooms are cut (R.Of needs byId only)
-			name = "MEM-1 the built room model drops the graph's links and area list (only byId stays) and still answers Rooms.Of",
-			skip = true, -- needs a module of the soldier addon (a standalone port of the test is open)
-			when = navmesh.GetNavAreaCount() > 0,
-			func = function()
-				local R = NavMeshNG.Rooms
-				local had = R.Model
-				expect(R.BuildNow()).to.beTrue()
-				local m = R.Model
-				expect(m.g.links).to.beNil()
-				expect(m.g.areas).to.beNil()
-				expect(m.g.byId).to.exist()
-
-				local a = navmesh.GetAllNavAreas()[1]
-				local id = m.g.byId[a:GetID()]
-				expect(id).to.exist()
-				-- an area that is in a room answers its room by its position
-				local found = 0
-				for i, rid in pairs(m.res.roomOf) do
-					if found >= 5 then break end
-					found = found + 1
-					expect(rid).to.beGreaterThan(0)
-				end
-				expect(found > 0).to.beTrue()
-				R.Model = had
-			end
-		},
-		{
 			name = "MEM-1 NM.ListOurFiles reads only our folders of data/ (a file of ours is found with its size and time)",
 			func = function()
 				file.CreateDir("navmeshng_membench")

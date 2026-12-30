@@ -649,6 +649,46 @@ return ({
 			end
 		},
 		{
+			name = "NavBsp.Fired: what the outputs of the map do to each name; a star at the end takes all the names that begin so, letters in any case; both separators; a value that is no output says nothing",
+			func = function()
+				local text = '{\n"classname" "trigger_once"\n"OnTrigger" "Wall_1,Break,,0,1"\n"OnTrigger" "wall_1,EnableMotion,,0.1,-1"\n}\n'
+					.. '{\n"classname" "logic_relay"\n"OnTrigger" "board*\27Kill\27\0270\27-1"\n"message" "one, two"\n"origin" "1 2 3"\n}\n\0'
+				local fired = NB.Fired(reader(bspFile({[0] = text})))
+				local function of(name) return table.concat(table.GetKeys(fired(name)), " ") end
+				expect(fired("WALL_1")["break"]).to.beTrue()
+				expect(fired("wall_1").enablemotion).to.beTrue()
+				expect(of("Board_7")).to.equal("kill")
+				expect(of("boar")).to.equal("")
+				expect(of("one")).to.equal("")
+				expect(of("")).to.equal("")
+
+				local none, why = NB.Fired(reader("not a map"))
+				expect(none).to.beNil()
+				expect(isstring(why)).to.beTrue()
+			end
+		},
+		{
+			name = "NavBsp.ByTouch: does somebody who comes near open the door of this name, straight or over relays; a button does not count",
+			func = function()
+				local function ent(class, name, ...)
+					local t = '{\n"classname" "' .. class .. '"\n"targetname" "' .. name .. '"\n'
+					for _, o in ipairs({...}) do t = t .. '"OnX" "' .. o .. ',,0,-1"\n' end
+					return t .. "}\n"
+				end
+
+				local text = ent("trigger_multiple", "", "auto*,Open") .. ent("func_button", "", "garage,Open", "loop,Trigger") .. ent("trigger_once", "", "relay,Trigger", "music,PlaySound", "shut,Close")
+					.. ent("logic_relay", "relay", "far,Toggle") .. ent("logic_relay", "loop", "loop,Trigger", "garage,Open") .. "\0"
+				local touch = NB.ByTouch(reader(bspFile({[0] = text})))
+				expect(touch("Auto_1")).to.beTrue()
+				expect(touch("far")).to.beTrue()
+				for _, name in ipairs({"garage", "shut", "music", "nobody", ""}) do expect(name .. tostring(touch(name))).to.equal(name .. "false") end
+
+				local none, why = NB.ByTouch(reader("not a map"))
+				expect(none).to.beNil()
+				expect(isstring(why)).to.beTrue()
+			end
+		},
+		{
 			name = "NM-15 NavBsp: the loaded map's file is read (GAME path) and gives floor points",
 			func = function()
 				local pts, st = NB.MapPoints({})

@@ -11,7 +11,7 @@
 --   No button is a wall (measured 2026-12-30): on gm_chinatown3 the 257 of them stop no way across an area, a body meets them 8 u at most before its place at the wall; the one as large as a door goes away when pressed.
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
---   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break: no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
+--   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break, or an output of the map takes away (NO.Fired): no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
 local NO = {}
@@ -19,9 +19,11 @@ NavMeshNG.NavObstacle = NO
 
 local BRUSH = {func_wall = true, func_wall_toggle = true, func_brush = true, func_reflective_glass = true, func_monitor = true, func_lod = true, func_conveyor = true}
 local BREAKABLE = {func_breakable = true, func_breakable_surf = true}
-local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true}
+-- the lists: the inputs that take one away
+local TOGGLED = {func_brush = true, func_wall_toggle = true, "disable", "toggle", "kill"}
+local DYNAMIC = {prop_dynamic = true, prop_dynamic_override = true, "break", "disablecollision", "kill"}
 -- the spawn flag "motion disabled" of each: the mapper froze it
-local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768}
+local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_override = 8, func_physbox = 32768, func_physbox_multiplayer = 32768, "break", "enablemotion", "kill"}
 -- what stands on the ground for good: true, or the spawn flag it needs. The canister: "already landed"; one that falls later would leave its hole in the saved mesh before it is there
 local STANDS = {item_ammo_crate = true, prop_thumper = true, env_headcrabcanister = 4096}
 -- the collision groups a walking body goes through or pushes away
@@ -73,19 +75,47 @@ function NO.Holds(ent)
 
 	if class == "func_breakable_surf" and ent:GetInternalVariable("m_bIsBroken") == true then return false end
 
-	return BREAKABLE[class] and NO.KindOf(ent) ~= nil or NO.IsFixed(ent)
+	return (BREAKABLE[class] or TOGGLED[class]) and NO.KindOf(ent) ~= nil or NO.IsFixed(ent)
+end
+
+local fired -- of the loaded map, read once
+local none = function() return {} end
+
+-- what the outputs of the map do to the things of this name: {[input] = true}
+function NO.Fired(name)
+	fired = fired or NavMeshNG.Require("NavBsp").MapFired() or none
+
+	return fired(name)
+end
+
+-- does the map itself take it away: a wall that a monster or a blast goes through is often one nobody else can break
+local function isTaken(ent, class)
+	local name = ent:GetName()
+	if name == "" then return false end
+
+	local inputs = NO.Fired(name)
+
+	for _, input in ipairs(TOGGLED[class] and TOGGLED or DYNAMIC[class] and DYNAMIC or PHYSICS) do
+		if inputs[input] then return true end
+	end
+
+	return false
 end
 
 local TOUCH, PRESSURE = 2, 4 -- spawn flags of a func_breakable: it breaks under the feet
 
 -- one of the map that a player can break, or the map alone when it has a name (sv_navbreak.lua). With navmeshng_navgen_entities 1 a pane that breaks is no obstacle at all
 function NO.Breaks(ent)
-	if not IsValid(ent) or not (BREAKABLE[ent:GetClass()] or DYNAMIC[ent:GetClass()] or PHYSICS[ent:GetClass()]) then return false end
+	if not IsValid(ent) then return false end
+
+	local class = ent:GetClass()
+
+	if not (BREAKABLE[class] or TOGGLED[class] or DYNAMIC[class] or PHYSICS[class]) then return false end
 	if not NO.Holds(ent) or not ent:CreatedByMap() then return false end
 
-	if BREAKABLE[ent:GetClass()] and ent:GetName() ~= "" and ent:GetInternalVariable("m_takedamage") == 0 then return ent:GetInternalVariable("m_Material") ~= HARD_GLASS end
+	if BREAKABLE[class] and ent:GetName() ~= "" and ent:GetInternalVariable("m_takedamage") == 0 then return ent:GetInternalVariable("m_Material") ~= HARD_GLASS end
 
-	return ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0
+	return not TOGGLED[class] and ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0 or isTaken(ent, class)
 end
 
 -- is the top of such a thing walked on
@@ -93,6 +123,8 @@ function NO.BreaksFloor(ent)
 	local class = ent:GetClass()
 
 	if BREAKABLE[class] then return class ~= "func_breakable_surf" and not ent:HasSpawnFlags(TOUCH) and not ent:HasSpawnFlags(PRESSURE) end
+
+	if TOGGLED[class] then return #(ent:GetBrushSurfaces() or {}) > 0 end -- one nobody sees keeps somebody out, it carries nobody
 
 	return not (DYNAMIC[class] and ent:GetName() ~= "")
 end

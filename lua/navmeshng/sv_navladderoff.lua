@@ -120,6 +120,11 @@ local function put()
 			end
 		end
 	end
+
+	-- under a hatch nobody can open now (sv_navgate.lua)
+	for _, lad in ipairs(NavMeshNG.NavGate.Ladders()) do
+		if not seen[lad:GetID()] or not isOff(lad, lines) then take(lad) end
+	end
 end
 
 function LO.Refresh()

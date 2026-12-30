@@ -22,6 +22,7 @@
 --   NB.Step() / NB.Busy() / NB.Cancel() / NB.Mark(area)
 --   NB.FuncNav(reason) -> {avoid, prefer, blocker} | nil   NM-14: puts back the marks of the map's func_nav_* brushes on a mesh that replaced the old one (navmeshng_navgen_func_nav)
 --   NB.KeepMarks() / LookAtMarks() / GiveBack()   the engine wipes every mark under a func_nav_avoid / prefer: watch for a second; a look; put back what is gone
+--   NB.Redden(area, who) -> bool / NB.Clear(area, who)   a red of the moment that lasts, and its end
 --   NB.SetMarks(area, marks)                  for who sets and takes off a mark of the moment (NavHurt, NavWater), after a GiveBack: what they take off is not put back
 -- Test seams: NB.State.Test(area) -> bool, NB.State.Mark(area), NB.State.Clock() -> s, NB.State.Count() -> areas in the mesh, NB.State.FuncNavEntities() -> the func_nav_* brushes, NB.State.CostAreas() -> the areas of
 -- those that give a cost, NB.State.Now() -> game time.
@@ -40,6 +41,7 @@ NB.MIN_HALF = 0.5
 NB.BOTTOM = 30 -- u over the centre: CALIBRATED against the engine's own command (not the step height 18 / crouch height 55 of the SDK constants: those marked 11 areas more on gm_construct and 5 more on gm_lakeview)
 NB.TOP = 40 -- every pair bottom 26 to 35 / top 33 to 44 gives exactly the engine's marks on both meshes (gm_construct 10 of 10, 0 extra; gm_lakeview 4 of 4, 0 extra): the middle of that range
 NB.NAV_BLOCKER = 65536
+local GIVEN = bit.bor(NB.NAV_BLOCKER, 268435456, 0x80000000) -- the marks somebody asked for: MarkAsBlocked, a locked prop_door_rotating, a func_nav_blocker
 NB.EVERY = 25
 NB.MAX_COMMAND = 10000 -- areas: the engine's command does them all in one frame (6.6 s for 39 561)
 NB.State = {}
@@ -110,6 +112,43 @@ NB.State.Mark = function(area)
 	if not had then
 		area:RemoveAttributes(NB.NAV_BLOCKER)
 	end
+end
+
+-- a red of the moment, for who takes it off again (NavBreak, NavGate). The attribute stays: without it the game takes the red off within 0.1 s where nothing solid stands (measured). -> did it put one: not on what somebody else
+-- marked
+local reds = {} -- [area id] = {area, by = {[who] = true}}
+
+function NB.Redden(area, who)
+	local id = area:GetID()
+	local r = reds[id]
+
+	if r and r.area == area and area:IsBlocked() then
+		r.by[who] = true
+
+		return true
+	end
+
+	if bit.band(area:GetAttributes(), GIVEN) ~= 0 then return false end
+
+	area:MarkAsBlocked()
+	NB.SetMarks(area, area:GetAttributes())
+	reds[id] = {area = area, by = {[who] = true}}
+
+	return true
+end
+
+-- red until the last of them is gone
+function NB.Clear(area, who)
+	local r = reds[area:GetID()]
+
+	if r and r.area == area then
+		r.by[who] = nil
+		if next(r.by) then return end
+		reds[area:GetID()] = nil
+	end
+
+	area:MarkAsUnblocked()
+	NB.SetMarks(area, bit.band(area:GetAttributes(), bit.bnot(NB.NAV_BLOCKER)))
 end
 
 NB.State.Clock = SysTime
@@ -366,7 +405,6 @@ function NB.LockedDoors()
 	return n
 end
 
-local GIVEN = bit.bor(NB.NAV_BLOCKER, 268435456, 0x80000000) -- the marks somebody asked for: MarkAsBlocked, a locked prop_door_rotating, a func_nav_blocker
 local ROUND, OVER = Vector(NB.HALF_WIDTH, NB.HALF_WIDTH, 0), Vector(0, 0, NB.TOP)
 
 -- a door or a gate, and what it carries

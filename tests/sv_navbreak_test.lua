@@ -221,6 +221,20 @@ return ({
 			end
 		},
 		{
+			name = "a wall that only the map takes away is one too: broken, let go, killed or switched off by one of its outputs (the walls the antlion guard goes through in d2_prison_03, d2_prison_05, d3_c17_12)",
+			func = function()
+				stub(NO, "Fired", function(name) return ({plug = {["break"] = true}, tile = {enablemotion = true}, brush = {disable = true}, light = {turnon = true}, gone = {kill = true}, ghost = {disablecollision = true}})[name] or {} end)
+				local soft = {health = 0, takedamage = 0}
+				local function e(class, name, flags) return fake(class, {health = soft.health, takedamage = soft.takedamage, name = name, flags = flags}) end
+
+				local yes = {e("prop_physics", "plug", 8), e("func_physbox", "tile", 32768), e("func_brush", "brush"), e("func_brush", "gone"), e("prop_dynamic", "gone"), e("prop_dynamic", "ghost"), e("func_wall_toggle", "gone")}
+				local no = {e("prop_physics", "light", 8), e("func_brush", "light"), e("func_brush", ""), e("func_brush", "tile"), e("prop_dynamic", "tile"), e("func_door", "gone"), e("prop_physics", "plug")}
+				for i, x in ipairs(yes) do expect(i .. tostring(NO.Breaks(x))).to.equal(i .. "true") end
+				for i, x in ipairs(no) do expect(i .. tostring(NO.Breaks(x))).to.equal(i .. "false") end
+				expect(NO.Holds(fake("func_brush", {name = "brush", through = true}))).to.beFalse() -- switched off
+			end
+		},
+		{
 			name = "one that breaks is gone at once, also in the tick in which the game still has it: no body meets it any more, or it is to be removed (gm_chinatown3: a window that stayed closed for ever)",
 			func = function()
 				expect(NO.Holds(fake("func_breakable"))).to.beTrue()
@@ -257,6 +271,12 @@ return ({
 				expect(NO.BreaksFloor(fake("func_breakable", {flags = 2}))).to.beFalse() -- on touch
 				expect(NO.BreaksFloor(fake("func_breakable", {flags = 4}))).to.beFalse() -- on pressure
 				expect(NO.BreaksFloor(fake("prop_dynamic", {name = "arm"}))).to.beFalse()
+
+				-- a clip that keeps the monsters out until the scenario lifts it (ep2_outland_05: 452 areas over a room, on nothing)
+				local clip, shown = fake("func_brush", {name = "clip"}), fake("func_brush", {name = "bridge"})
+				clip.GetBrushSurfaces, shown.GetBrushSurfaces = function() return {} end, function() return {1} end
+				expect(NO.BreaksFloor(clip)).to.beFalse()
+				expect(NO.BreaksFloor(shown)).to.beTrue()
 			end
 		},
 		{
@@ -453,6 +473,44 @@ return ({
 				stand[7] = true
 				NK.Look()
 				expect(links(list)).to.equal("")
+			end
+		},
+		{
+			name = "what is closed is red (owner, 2026-12-30: as behind a locked door), with the mark that keeps the game from taking it off; open, it is not; a save sees no red of ours; a red somebody else put stays",
+			func = function()
+				local list = row()
+				local function red() local s = "" for _, a in ipairs(list) do s = s .. (a:IsBlocked() and "1" or "0") .. (a:HasAttributes(NAV_MESH_BLOCKED_LUA) and "1" or "0") .. " " end return s end
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				NK.Start()
+				expect(red()).to.equal("00 11 00 ")
+				local seen
+				NavMeshNG.NavHurt.Whole(function() seen = red() end)
+				expect(seen).to.equal("00 00 00 ")
+				expect(red()).to.equal("00 11 00 ")
+				stand[7] = false
+				NK.Look()
+				expect(red()).to.equal("00 00 00 ")
+				stand[7] = true
+				NK.Look()
+				expect(red()).to.equal("00 11 00 ")
+				NK.Pause()
+				expect(red()).to.equal("00 00 00 ")
+
+				list[2]:MarkAsBlocked()
+				NK.Start()
+				stand[7] = false
+				NK.Look()
+				expect(red()).to.equal("00 11 00 ")
+				list[2]:MarkAsUnblocked()
+
+				-- the top of a plank that is gone
+				stand[7], things = false, {thing(7, true, here(100, 0, -10, 130, 60, 0))}
+				NK.Start()
+				expect(red()).to.equal("00 11 00 ")
+				expect(list[2]:HasAttributes(NAV_MESH_TRANSIENT)).to.beFalse()
+				stand[7] = true
+				NK.Look()
+				expect(red()).to.equal("00 00 00 ")
 			end
 		},
 		{
