@@ -395,6 +395,35 @@ return ({
 			end
 		},
 		{
+			name = "BUG: the search round these things and the marks of their cells hand the frame back (gm_chinatown3: one frame of 1.1 s), and give the same with it",
+			func = function()
+				local W, list = room(2000), {thing(1, true, box(100, 100, 0, 1500, 1500, 40))}
+				local n = 0
+				local function yield() n = n + 1 end
+				local seeds = NK.Seeds(W, list, 13, yield)
+
+				expect(n > 100).to.beTrue()
+				expect(#seeds).to.equal(#NK.Seeds(W, list, 13))
+
+				local function cells()
+					local G = {cell = 13, count = 3 * NG.YIELD_EVERY, ix = {}, iy = {}, zv = {}, ox = {}, oy = {}}
+					for c = 1, G.count do G.ix[c], G.iy[c], G.zv[c] = c % 100, math.floor(c / 100), 0 end
+					return G
+				end
+
+				n = 0
+				local marked = NK.Mark(cells(), W, list, yield)
+				expect(n).to.equal(3)
+				expect(marked > 0).to.beTrue()
+				expect(marked).to.equal(NK.Mark(cells(), W, list))
+
+				n = 0
+				NavMeshNG.NavGate.MarkPlaces(cells(), list, yield)
+				NavMeshNG.NavGate.Mark(cells(), {floor = function() end}, list, yield)
+				expect(n).to.equal(6)
+			end
+		},
+		{
 			name = "the slats of a grate are no floor: the rest of the grate is where the body would stand (d1_canals_01)",
 			func = function()
 				local W = NK.World(room(400), {thing(1, true, box(195, 150, 0, 205, 250, 14), box(198, 150, 14, 202, 250, 100))})

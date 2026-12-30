@@ -512,7 +512,7 @@ end
 --   NavMeshNG_MeshRestored(info)             {map, areas}: a backup was rebuilt in memory
 --   NavMeshNG_MeshReady(info)                {map, areas, source = "loaded" | "generated" | "cache" | "restored", ours}: the areas are there to be read
 --                                            ("loaded": the repair and narrow-area passes may still change links some seconds later, OnMeshLoaded)
---   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (water that moves, a danger switched on or off, a door locked, unlocked or destroyed)
+--   NavMeshNG_AreasChanged(areas)            a list of CNavArea: their links or their marks changed while the map runs (something broke, a door, a hatch or a ladder, water that moves, a danger switched on or off)
 --   NavMeshNG.ReadyInfo()                    the info of the last MeshReady, nil while the mesh is being renewed: for who subscribes late
 --   NavMeshNG.MeshBusy() -> bool             is the mesh being made: a generation runs, or the boot flow is about to replace, save or reload it. MeshReady comes after it when there is a mesh
 --   NavMeshNG.OnMeshLoaded(id, delay, fn)    the passes of a mesh read from a file (sv_navcheck.lua, then sv_navrepair.lua, then sv_navsliver.lua): fn runs `delay` s after its MeshReady, whatever brought it (the start of

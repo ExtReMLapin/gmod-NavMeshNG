@@ -1113,20 +1113,23 @@ end
 
 -- the cells where the body touches one of the brushes (NavHurt.Solids), anywhere on the square of the cell, are of a kind of their own, that no pass merges with another: G.hurt[cell] = the groups of
 -- the zones it is in. Returns how many
-function NG.MarkHurt(G, solids)
-	local touches, cell, n = NavMeshNG.NavHurt.Touches, G.cell, 0
+function NG.MarkHurt(G, solids, yield)
+	local touches, cell, n, asked = NavMeshNG.NavHurt.Touches, G.cell, 0, 0
 	local reach, last = 26 + cell, {}
 	G.noMerge = G.noMerge or {}
 
 	local sorted = table.Add({}, solids) -- group after group
 	table.sort(sorted, function(a, b) return (a.group or "") < (b.group or "") end)
 
-	for _, s in ipairs(sorted) do
+	for i, s in ipairs(sorted) do
 		local group = s.group or ""
 
 		for ix = floor((s.x0 - reach) / cell), math.ceil((s.x1 + reach) / cell) do
 			for iy = floor((s.y0 - reach) / cell), math.ceil((s.y1 + reach) / cell) do
 				local c = G.col[key(ix, iy)]
+
+				asked = asked + 1
+				if yield and asked % 256 == 0 then yield(i, #sorted) end
 
 				while c do
 					if last[c] ~= group then

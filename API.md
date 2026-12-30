@@ -18,7 +18,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 | `NavMeshNG_GenerationFinished` | `result, why` | it ends; `result` is nil and `why` says why when it failed or was cancelled |
 | `NavMeshNG_MeshRestored` | `{map, areas}` | a backup has been rebuilt in memory |
 | `NavMeshNG_MeshReady` | `{map, areas, source, ours}` | the areas can be read; `source` is `loaded`, `generated`, `cache` or `restored` |
-| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: water that moves, a danger switched on or off, a `prop_door_rotating` locked, unlocked or destroyed. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
+| `NavMeshNG_AreasChanged` | `areas` | links or marks of these areas (a list of `CNavArea`) changed while the map runs: something broke, a door or a hatch was locked, unlocked or opened, water moved, a danger or a ladder was switched on or off. See [A path that is no longer right](#a-path-that-is-no-longer-right) |
 | `NavMeshNG_ZonesStarted` | `{map, areas}` | the in/out map is being computed |
 | `NavMeshNG_ZonesFinished` | `ok, why` | the computation ends |
 | `NavMeshNG_ZonesReady` | `{map, boxes, source}` | the in/out map can be asked; `source` is `computed` or `loaded`. On a client: `{map, boxes}`, when the map has arrived |
@@ -30,7 +30,7 @@ The navmesh itself is the engine's: use `navmesh.*` and `CNavArea` as usual.
 
 All of them run on the server; `NavMeshNG_ZonesReady` also runs on the client.
 
-An addon that loads late asks instead: `NavMeshNG.ReadyInfo()` (what the last `NavMeshNG_MeshReady` carried, nil while the mesh is being renewed) and `NavMeshNG.Rooms.Ready()`. When `source` is `loaded`, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
+An addon that loads late asks instead: `NavMeshNG.ReadyInfo()` (what the last `NavMeshNG_MeshReady` carried, nil while the mesh is being renewed) and `NavMeshNG.Rooms.Ready()`. When `source` is `loaded` or `cache`, the repair and narrow-area passes may still change links some seconds after `MeshReady`; the areas do not move.
 
 ```lua
 hook.Add("NavMeshNG_RoomsReady", "my_addon", function(info)
@@ -55,7 +55,7 @@ hook.Add("NavMeshNG_AreasChanged", "my_bots", function(areas)
 end)
 ```
 
-It comes in the moment after the change, once for all the areas. `area:IsBlocked()` says if an area is under a locked door. What another addon changes itself (`MarkAsBlocked`, `Disconnect`...) is not in it.
+It comes in the moment after the change, once for all the areas. `area:IsBlocked()` says if an area is closed now: something one can break stands there, a door nobody can open by hand is shut, a trapdoor is open. What another addon changes itself (`MarkAsBlocked`, `Disconnect`...) is not in it.
 
 ### For the authors of bots
 
@@ -68,7 +68,7 @@ path:Compute(bot, goal, function(area, from, ladder, elevator, length)
 	local dist = IsValid(ladder) and ladder:GetLength() or length > 0 and length or area:GetCenter():Distance(from:GetCenter())
 
 	if area:IsDamaging() then dist = dist * 20 -- it hurts there now
-	elseif area:HasAttributes(NAV_MESH_AVOID) then dist = dist * 5 end -- deep water, or the choice of a mapper
+	elseif area:HasAttributes(NAV_MESH_AVOID) then dist = dist * 5 end -- deep water, the way of a train, or the choice of a mapper
 
 	if area:HasAttributes(NAV_MESH_CROUCH) then dist = dist * 2 end
 
@@ -85,7 +85,7 @@ end)
 
 - A link that goes up more than a step needs a jump, and a NextBot does not jump by itself: call `loco:Jump()` or `loco:JumpAcrossGap()`. The links go up 54 u at most.
 - A crouch area needs a body that crouches: the game does not make the hull of a NextBot smaller.
-- `area:IsUnderwater()` answers false on a new mesh, and right after the next start of the map: only the reading of a `.nav` sets it. Ask `util.PointContents(area:GetCenter() + Vector(0, 0, 2))`.
+- `area:IsUnderwater()` answers false for every area of a new mesh, until the next start of the map: only the reading of a `.nav` sets it. Ask `util.PointContents(area:GetCenter() + Vector(0, 0, 2))`.
 - `area:GetLightIntensity()` is 1 everywhere: the light is not computed.
 - Go through `navmesh.GetAllNavAreas()`, not from 1 to `GetNavAreaCount()`: the numbers of the areas may have holes. They change when the mesh is made again: keep a position, not a number.
 

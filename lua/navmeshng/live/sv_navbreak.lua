@@ -12,8 +12,8 @@
 --   NK.Things() -> {thing, ...} | nil          those of the map; nil: none, or navmeshng_navbreak 0
 --   NK.Is(ent) -> bool                         no wall of the generator, because one can break it
 --   NK.World(W, things) -> W                   the same world with their tops; W.plain = the floors without them
---   NK.Seeds(W, things, cell) -> seeds         the floors round them, for the generator
---   NK.Mark(G, W, things) -> n                 their cells get a kind of their own, which no pass merges with another
+--   NK.Seeds(W, things, cell, yield) -> seeds         the floors round them, for the generator
+--   NK.Mark(G, W, things, yield) -> n                 their cells get a kind of their own, which no pass merges with another
 --   NK.Near(things) -> near(x, y)              the brushes a body there may meet: {{brush, thing}, ...} or nil
 --   NK.InPlace(list, x, y, z, tall, name) -> {name .. id, ...}    those of the list that a body of this height meets when it stands there
 --   NK.Through(G, c, lc, x, y, z) -> bool      does the body that goes from cell c to cell lc by (x, y, z) pass in the place of one that neither end is in
@@ -216,10 +216,10 @@ end
 
 -- Floor points round each thing, a cell apart, as seeds of the generator after all the others: what opens leads somewhere, a pipe or a ledge that no other seed falls on (d1_canals_03). Their floor is kept only when a
 -- body gets there (seed[6], NG.Keep)
-function NK.Seeds(W, things, cell)
-	local seeds, seen = {}, {}
+function NK.Seeds(W, things, cell, yield)
+	local seeds, seen, n = {}, {}, 0
 
-	for _, t in ipairs(things) do
+	for i, t in ipairs(things) do
 		for _, s in ipairs(t.solids) do
 			local from = (s.z0 + s.z1) / 2
 
@@ -228,7 +228,8 @@ function NK.Seeds(W, things, cell)
 					local key = ix .. " " .. iy .. " " .. floor(from / 32)
 
 					if not seen[key] then
-						seen[key] = true
+						seen[key], n = true, n + 1
+						if yield and n % 64 == 0 then yield(i, #things) end
 						local z, ok = W.below(ix * cell, iy * cell, from)
 						if z and ok == true and from - z <= FALL then seeds[#seeds + 1] = {ix * cell, iy * cell, z, false, true, true} end
 					end
@@ -257,11 +258,12 @@ function NK.InPlace(list, x, y, z, tall, name)
 	return kinds
 end
 
-function NK.Mark(G, W, things)
+function NK.Mark(G, W, things, yield)
 	local near, NG, n = index(things), NavMeshNG.Require("NavGen"), 0
 	G.breaks, G.noMerge = near, G.noMerge or {}
 
 	for c = 1, G.count do
+		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count) end
 		local x, y = NG.CellXY(G, c)
 		local list = near(x, y)
 

@@ -1,95 +1,109 @@
-# Why this addon: what it fixes, and the special cases it handles
+# What NavMeshNG does, and what it chooses not to do
 
-One line per thing. How each works, its limits and its measurements: [DETAILS.md](DETAILS.md). Every fix and every special case is added here in the commit that makes it.
+1. [Bugs of the engine that are fixed](#bugs-of-the-engine-that-are-fixed)
+2. [A mesh that follows the map](#a-mesh-that-follows-the-map): the engine has nothing of the kind
+3. [Special cases of the generator](#special-cases-of-the-generator)
+4. [Around the mesh](#around-the-mesh)
+5. [Choices we stand by](#choices-we-stand-by): not bugs
+6. [Not handled](#not-handled)
 
-## Bugs of the engine's navmesh
+"Red" = blocked: the engine's path search does not go through. "Avoid" = a mark that tells the bot to go round. How each part works: [DETAILS.md](DETAILS.md). Every flag of an area: [the table](DETAILS.md#the-flags-of-an-area).
 
-| The engine | Here |
-|---|---|
-| starts from the first player spawn only, and refuses a map that has none | starts from every spawn, every NPC node, the floors of the map and the tops of the props |
-| makes strips that a player-sized body does not fit in, and nothing says so | every area and link is for a body of 26 u, crouching allowed |
-| assumes that one can walk back over a small drop, without a check | each way of a link is checked |
-| the lookup grid keeps its size when a mesh is made from Lua: slow searches ([issue 7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)) | the grid is made for the new mesh |
-| loading a finished mesh again freezes the server on a large map ([issue 7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)) | the mesh is put in memory without loading it again |
-| takes the window of a door for a wall: a red area under an unlocked door, at map load and after a cleanup | the red is taken off |
-| takes a sliding gate (`func_movelinear`) for a wall while it is closed: a red area, no path through (`ep2_outland_05`, `ep1_c17_00`, `ep2_outland_03`) | a door like any other: no wall, and red only while it is shut and nobody can open it by hand |
-| a locked `prop_door_rotating` is marked blocked only when its lock turns or after a cleanup | marked on a new mesh and at map load too; every change of it is told to the other addons and to the live view at once. A board that breaks before the door leaves the red of the door |
-| a `func_nav_avoid` or `func_nav_prefer` takes every other mark (crouch, stairs, avoid...) off the areas under it, each time one is made, switched or removed | put back in the same frame; a `func_nav_blocker` that shares its place with one keeps its red too |
-| tests the stairs again each time it loads a saved mesh: a stair area it does not find loses its mark, one it finds loses every other mark (crouch, precise, cliff, those of a person). `rp_downtown_v4c_v2`: 68 areas | the marks of the file are put back, at map load and after `navmesh.Load()`, and before a new mesh takes over those of a person |
-| `navmesh.BeginGeneration()` gives the engine's mesh | gives this one |
+## Bugs of the engine that are fixed
 
-## What the engine's generator forgets
+| The engine | Here | Seen on |
+|---|---|---|
+| starts from the first player spawn only, refuses a map without one | starts from every spawn, NPC node, floor of the map and top of a prop | |
+| makes strips a player does not fit in | every area and link is tested with a body 26 u wide, crouching allowed | `gm_construct` |
+| assumes that one can walk back over a small drop | each way of a link is checked | |
+| ignores the entities: links cross `func_brush` walls, fixed props, ammo crates | they are walls | `rp_downtown_v4c_v2`, `d1_canals_05` |
+| links some stairs downwards only, leaves some touching areas without a link | both are right in our mesh, and repaired in memory in a mesh that is not ours | `gm_lakeview` |
+| a mesh made from Lua is slow to search ([7196](https://github.com/Facepunch/garrysmod-issues/issues/7196)), and loading it again freezes the server ([7201](https://github.com/Facepunch/garrysmod-issues/issues/7201)) | neither happens | large maps |
+| leaves the floor of an unlocked door or of a sliding gate red | the false red is taken off | `gm_late`, `ep2_outland_05` |
+| forgets the red of a locked `prop_door_rotating` on a new mesh | put back | `gm_late` |
+| `func_nav_avoid` and `func_nav_prefer` erase the other marks under them, and do nothing on a new mesh | both repaired, `func_nav_blocker` too | `d1_canals_05` |
+| erases marks when it loads a mesh with stairs | the marks of the file are put back | `rp_downtown_v4c_v2` |
+
+## A mesh that follows the map
+
+The mesh is made once. Then it changes with the game, at once, and is right again after a map cleanup. None of these marks goes into a saved mesh.
+
+| What moves | What the mesh does | Seen on |
+|---|---|---|
+| **water that rises or falls** | no path leads into a flooded floor; the ways out stay | `d1_canals_03` |
+| **toxic water, a live cable** | areas of their own along the danger, "avoid" and "damaging" while it is on | `d1_canals_05`, `d1_town_01` |
+| **a danger that kills at once** (crusher, pit) | no path leads in while it is on; the ways out stay | `d2_prison_05`, `ep2_outland_06` |
+| **a train that kills** | its way is "avoid" all the time; lifts, garage doors and slow trams are none | `d1_trainstation_06`, `rp_industrial17_v1` |
+| **boards, vent grates, panes, walls one can break** | red while they stand, open once broken or carried off | `d1_canals_03`, `gm_fugu_lawson` |
+| **walls that only the map takes away** | the same | `d2_prison_03`, `ep2_outland_12` |
+| **planks one can break** | a floor on top and one below; once broken, no path crosses the hole | `d1_canals_05` |
+| **garage doors, sliding gates, locked doors** | the floor under them is red while nobody can open them by hand | `rp_downtown_v4c_v2`, `ep2_outland_05` |
+| **a locked hatch** | the ladder or the drop through it is closed; the floors above and below stay open | `rp_downtown_v2` |
+| **a trapdoor** | a floor while it is shut; open, it is red and one can drop through it | `gm_homeofphobia` |
+| **ladders the map turns on or off** | in the mesh, used only while they are on | `d2_coast_04` |
+| several of these in one place | the way opens when all of them allow it; the mapper's own marks are never taken off | |
+
+A hook gives the areas that changed, so that a bot computes its path again: [API.md](API.md#a-path-that-is-no-longer-right).
+
+## Special cases of the generator
 
 | Case | What is done | Seen on |
 |---|---|---|
-| ladders: wrong side, too high to reach, several floors, under a locked hatch, over a dumpster | one nav ladder from each floor to the next, joined at both ends, at its full height even behind an invisible brush | `rp_downtown_v2`, `d1_trainstation_02` |
-| low passages | in the mesh, marked "crouch" | |
-| stairs | each area on a flight is marked, also one that lies aslant over several treads, read on the real floor; a smooth slope, a roof with a rim, a rock or a box is not one: the steps make at least half of the climb | `gm_construct`: 37 areas, 4 before; `gm_chinatown3`, `gm_white_forest_valley` |
-| drops and gaps | links to jump over or fall, one way when nobody comes back | `gm_construct` |
-| thin strips along the borders | large areas, cut again for shorter borders: fewer points in a path | `gm_lakeview` |
-| deep water, the 3D skybox | left out | |
-
-## Tricks of the mappers
-
-| Trick | What is done | Seen on |
-|---|---|---|
-| **toxic water, a live cable** (`trigger_hurt`) | areas of their own, cut along the danger (every place where the body of a player is hurt), marked "avoid" and "damaging" while it is on; the marks follow each on and off of the map at once | `d1_canals_05`, `d1_town_01` |
-| **the way of a train that kills**: a train that passes now and then, those of Half-Life 2 | areas of their own, as wide as the train, marked "avoid" all the time, whether it is there or not; one crosses them when there is no other way. A lift, a garage door or a slow tram, made with the same entity, is none | `d1_trainstation_06`, `d1_canals_01`, `d2_coast_08`, `rp_industrial17_v1` |
-| **a danger that kills at once** (a crusher, a pit, 200 damage a second or more) | no path leads in while it is on, and the ways out stay | `d2_prison_05`, `ep2_outland_06` |
-| **water that rises or falls** | the floor under it is in the mesh; while it is covered no path leads in, and the ways out stay | `d1_canals_03` |
-| a hiding spot in one of these two dangers, where the engine puts them too | none there, whatever the state of the danger: toxic water that is off comes back, a dry floor gets flooded | `d1_canals_05`: 203 of 1 250 spots; `d1_canals_03`: 67 of 763 |
-| invisible floors that close a map under its terrain | no mesh, except where one really walks | `gm_white_forest_valley` |
-| an invisible floor where the mapper put NPC nodes | in the mesh, from the first start of the map: the nodes are read in the map file, not only in the `.ain` that the game writes later | `d1_canals_03`: 44 areas more at a first start |
-| a terrain with the invisible texture (`nodraw`) | a floor like any other: the game draws it all the same | `d2_coast_11`: a heap in a tunnel, bare before |
-| walls made of entities: `func_brush`, props fixed in place, what nobody can break | the way is closed | `rp_downtown_v4c_v2` |
-| **what a player can break and the map holds in place**: boards across a passage, the grate of an air duct, a wall, a pane | the way behind it is in the mesh. While it stands the place is red (blocked) and no path goes through; its links stay, so that a bot sees something to break and not the end of the mesh. The way opens as soon as it is broken, also by a bullet, which tells no addon that it broke a pane (`gm_fugu_lawson`), and closes again after a map cleanup | `d1_canals_03`, `d1_canals_01`, `gm_lakeview` |
-| **several of these in one place**: a hatch behind boards, a toxic pool that floods | each closes and marks for itself: a way is open once all of them let one through, "avoid" is gone once the last of them is; the mapper's own "avoid" is never taken off | |
-| **what only the map takes away**: the wall an antlion guard runs through, a `func_brush` that a script switches off or removes | the same: the way is there from the start, red, and opens at that moment | `d2_prison_03`, `d2_prison_05`, `d3_c17_12` |
-| **planks one walks on and can break** | their top is a floor, and so is what lies under them. Once they are gone, no path goes over the hole. Over a toxic pool, their top is no danger | `d1_canals_05`, `d1_canals_03` |
-| a board somebody takes with a physgun and freezes elsewhere | the place it was taken from is a way; put back there, it closes it again | `d1_canals_03` |
-| a building made of `func_lod` that the scenario takes away | no wall: red while it stands, a way once it is gone | `ep2_outland_12` |
-| things that stand on the ground for good: an ammo crate, a thumper, a headcrab canister that is there from the start | the mesh goes round them; a canister that falls later is no wall | `d1_canals_05`, `gm_white_forest_valley` |
-| a catwalk or a floor that is a brush entity (`func_brush`, `func_wall`, `func_lod`), cut off from the rest | its top is a floor of the mesh, as the floors of the map are; not an invisible one, a railing nor a beam | `d1_canals_01`, `d2_coast_04` |
-| doors, even locked | never a wall: somebody may open it | `gm_late` |
-| **a garage door that a button alone opens, a sliding door that is locked** | the way is there, red while the door is shut, and open as soon as the door moves or is unlocked, also for a door that the map starts open. The floor under each door is an area of its own, so that only it turns red (`ep2_outland_05`). The game does it by itself for one kind of door only, the locked `prop_door_rotating` | `rp_downtown_v4c_v2`, `rp_littletown`, `d2_coast_10`, `d2_prison_07` |
-| a door that stands open while the mesh is made | its doorway has an area of its own all the same, at the place of the shut door: only that area turns red when it shuts | `d2_coast_10`, `gm_lakeview` |
-| **a locked hatch**: a door that lies | the floors above and below keep their colour, the way between them is closed: the ladder under it leads nowhere, and nobody drops through its hole. Unlocked, all of it is back at once | `rp_downtown_v2` |
-| **a trapdoor under the feet** (`func_door_rotating`, or a floor that slides away) | its top is an area of its own: shut, one walks over it; open, it is red, and a way down leads from its edges to the floor below when one survives the fall (200 u). One rule with the ladder of a locked hatch: nothing goes through while it is shut and nobody can open it, nor on to stairs under it that reach as high as its top | `gm_homeofphobia` |
-| **ladders that the map turns on later** (`StartDisabled`), or off | the ladder and the floors it leads to are in the mesh; no path goes over it while it is off. The one that comes down with a sliding door is placed where the open door holds it | `d2_coast_04`, `d1_eli_02` |
-| a ladder one can only go down | joined downwards, drawn where the ladder is, with an arrow for the fall | `gm_k9`, `d2_prison_01` |
-| a fence made of the climbable material of the game (`metalfence004a`) with nothing to stand on beside it | no nav ladder | `rp_city17_build210`, `d2_prison_02` |
-| fake ladders (spawnflag 1: the seat of a crane) | no nav ladder: nobody can get on it | `d2_coast_04` |
-| ladders of the Left 4 Dead maps (`func_simpleladder`) | a nav ladder like the others, on the side the map tells | no such map here: `gm_construct` with its ladder changed into one |
-| maps of Left 4 Dead 2 and Contagion, whose file has its header in another order | read like the others (the server froze for minutes before); a header in no known order is refused: the engine's traces are used and the console says so | no such map here: the file of `gm_construct` read in that order |
-| folding stairs, drawbridges, hatches | their floor is in the mesh, wherever they are during the generation | `gm_lakeview` |
-| a floor left under the terrain (the concrete of a canal under its earth) | no mesh: a terrain has one side, what is under its back is the inside of the scenery. A tunnel with a roof of its own keeps its mesh | `d2_coast_12`: 16 448 areas before, 11 666 now |
-| railings along a drop, whose bar is over the knee | no "cliff" mark: the whole body is pushed over the edge, and it must fall | `gm_late` |
-| **the sill of a window**, open or behind a pane one breaks | linked from both sides: it is as narrow as a railing, but one goes through the wall there | `gm_blighthouse_pr`, `rp_city17_build210` |
-| a floor with a step along two of its sides (a door sill, a platform) | lies on the floor: it does not float over all the room to clear the edges of the steps | `gm_homeofphobia` |
-| round pipes | their top is a floor, although each of its faces is only 4 u wide | `d1_canals_05` |
-| rocks, boats, towers, planks made of props | their top is a floor | |
-| a bank too steep to walk on along a floor | no false "no jump" where the edge of the floor passes under its foot | `d1_canals_12` |
-| `func_nav_avoid`, `func_nav_prefer`, `func_nav_blocker` of the mapper | their marks are put back on the new mesh | |
+| ladders | one from each floor to the next, on the right side, also under a hatch or over a dumpster | `gm_k9`, `rp_downtown_v2` |
+| ladders one can only go down | joined downwards only | `gm_k9`, `d2_prison_01` |
+| ladders nobody can use: a seat of a crane, a climbable fence with nothing to stand on | left out | `d2_coast_04`, `rp_city17_build210` |
+| Left 4 Dead maps | their ladders, and the order of the files of Left 4 Dead 2 and Contagion | tried on a converted map only |
+| tops of rocks, boats, towers, round pipes, catwalks made of an entity | they are floors | `gm_lakeview`, `d1_canals_01` |
+| invisible floors that close a map from below | left out, unless one walks there or the mapper put NPC nodes there | `gm_white_forest_valley`, `d1_canals_03` |
+| terrain | nothing under its back; one with the `nodraw` texture is a floor, the game draws it | `d2_coast_12`, `d2_coast_11` |
+| low passages, down to 39 u | in the mesh, marked "crouch" | `gm_late`, `d2_prison_03` |
+| stairs | the whole flight is marked; a ramp, a roof, a rock or a box is not | `gm_construct`, `gm_chinatown3` |
+| jumps and falls | links up to 54 u high, 150 u across or 200 u down, one way when nobody comes back | `gm_construct` |
+| window sills | linked, open or behind a pane | `gm_blighthouse_pr` |
+| folding stairs, drawbridges | their floor is in the mesh, wherever they are at that moment | `gm_lakeview` |
+| areas | large, with short borders: fewer points in a path, less CPU for each bot | `gm_lakeview` |
+| hiding spots | the engine's rule, but none in a danger nor where water comes | `d1_canals_05` |
+| no false marks | no "cliff" behind a railing, no "no jump" beside a steep bank, no area that floats beside a step | `gm_late`, `gm_homeofphobia` |
 
 ## Around the mesh
 
 | | |
 |---|---|
-| marks of the moment (locked door, flooded floor, danger, ladder turned off) | never in a saved mesh |
-| a mesh that is replaced | the marks a person put on it are kept; the "no jump" and "precise" of an older mesh of ours are not, even when its `.nav` was copied from another server (`gm_lakeview`: 23 false marks) |
-| a map cleanup | the marks of the water, of the dangers, of what one can break, of the doors and of the ladders are right again a moment later |
-| the live view | each mark has its colour or its symbol; what changes in the mesh shows by itself |
-| the flags of an area (`NAV_MESH_...`) | each one of the game: what it means, whether it is set here and when: [the table](DETAILS.md#the-flags-of-an-area) |
-| a ladder that goes on past what a bot can use, or leads to no floor | drawn whole in the live view: white for the nav ladder, grey for the rest (`d1_canals_03`, `d1_canals_05`) |
-| other addons | indoors / outdoors, buildings and rooms, hooks ([API.md](API.md)) |
-| a wall of the map (a `func_brush`, a fixed prop) removed before the rooms are computed | the rooms are used but not kept: the hole does not stay in the file | `d1_canals_05` |
-| NextBots that were there before the first mesh of the map: many look once for a mesh, and never move | the line that says the mesh is ready says to spawn them again, only when there is one | |
-| a bot on its way when a passage closes | a hook gives the areas that changed: it computes its path again only when one of them is on it ([API.md](API.md#a-path-that-is-no-longer-right)) |
-| a generation that a super admin stops | it stays stopped until the next map or until a person asks again: another addon that wants a mesh does not start it again |
+| Automatic | made when a map has no mesh of ours, or when the map was updated; the old file is copied first |
+| Spread over frames | also on an empty server; a super admin can stop it, and it stays stopped |
+| Marks and place names put by a person | carried to the new mesh |
+| `navmesh.BeginGeneration()` | gives this mesh |
+| Warnings in the console | a loaded mesh that does not fit the map; NextBots that waited for the first mesh and must be spawned again |
+| Live view | a colour or a symbol for each mark, a legend, ladders drawn whole (grey where no bot can go); changes show by themselves |
+| Indoors or outdoors, buildings and rooms | for other addons: [API.md](API.md) |
 
-## Known, and not handled
+## Choices we stand by
 
-| Case | Why |
+They can look like bugs. They are not.
+
+| Choice | Why |
 |---|---|
-| lifts, moving walkways | the mesh does not follow them yet |
-| an invisible wall for NPCs only, taken away later by the map (`d1_canals_07`) | a trick of one map: left as it is |
+| **Any other navmesh is replaced**, also one shipped with the map | one rule for every map. The old file is copied first; `navmeshng_nav_save confirm` keeps a mesh made by hand, `navmeshng_navboot 0` stops all of it |
+| **A new version makes each mesh again, once** | otherwise the fixes would never reach a server that already has a mesh |
+| **Made for a player's body** | a NextBot smaller than that gets no area where only it would fit |
+| **No mesh under still water** deeper than 64 u | a NextBot does not swim: it would walk on the bottom |
+| **A door is never a wall**, even locked | somebody may open it. Red only while it is shut and nobody can open it by hand |
+| **What is red keeps its links** | the bot sees something to open or to break, not the end of the map |
+| **Water that rises is not red** | a bot caught in it would find no way out |
+| **A danger is "avoid", not closed**, unless it kills at once | it is sometimes the only way |
+| **A bot may ignore "avoid"** | the default path cost of the engine does not read it: [what a bot has to do](API.md#for-the-authors-of-bots) |
+| **No floor on a prop that can move**, nor on what players spawn | the mesh would be wrong a moment later |
+| **Links over a drop are kept**, even a deep one | the mesh gives the way, the bot decides |
+| **Roofs and closed places are meshed** when they are larger than 52 x 52 u | nearly all are real floors, reached by a teleport or a script |
+| **An invisible wall for players only does not stop the mesh** | the mesh is for NPCs, as the engine's |
+| **Any roof counts as indoors**, however high | hangars and halls must count |
+
+## Not handled
+
+| Case | |
+|---|---|
+| lifts, moving platforms, teleporters | the mesh does not follow them; the platform of `ep2_outland_03` stays red once it is back up |
+| folding stairs | a path crosses them even while they are folded away (`gm_lakeview`) |
+| which button opens what | nothing tells a bot |
+| an invisible wall for NPCs that the map takes away later (`d1_canals_07`) | left as it is |
+| the command `nav_generate` | still the engine's generator: Lua cannot replace a command of the engine |

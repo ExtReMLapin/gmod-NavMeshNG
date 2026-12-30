@@ -55,11 +55,13 @@ function GT.Carries(solids, from, to)
 end
 
 -- the cells that only the top of a trapdoor carries, those over the gap round it too, are of a kind of their own: the floor beside it does not turn red with it. bare = the world without the moving pieces
-function GT.Mark(G, bare, list)
+function GT.Mark(G, bare, list, yield)
 	local NG, n, wide = NavMeshNG.Require("NavGen"), 0, NavMeshNG.Require("NavWalkway").LIP
 	G.noMerge = G.noMerge or {}
 
 	for c = 1, G.count do
+		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count) end
+
 		local x, y = NG.CellXY(G, c)
 		local z = G.zv[c]
 
@@ -82,12 +84,14 @@ function GT.Mark(G, bare, list)
 end
 
 -- The cells where the body would touch a shut door are of a kind of their own too, each door its own: an area that it only crossed stayed green (ep2_outland_05, a gate over an area of 84 u). Returns how many
-function GT.MarkPlaces(G, gates)
+function GT.MarkPlaces(G, gates, yield)
 	local NG, NK, n = NavMeshNG.Require("NavGen"), NavMeshNG.NavBreak, 0
 	local near = NK.Near(gates)
 	G.noMerge = G.noMerge or {}
 
 	for c = 1, G.count do
+		if yield and c % NG.YIELD_EVERY == 0 then yield(c, G.count) end
+
 		local x, y = NG.CellXY(G, c)
 		local list = near(x, y)
 		local kinds = list and NK.InPlace(list, x, y, G.zv[c], G.cr and G.cr[c] and 36.5 or 72, "gate") or {}
