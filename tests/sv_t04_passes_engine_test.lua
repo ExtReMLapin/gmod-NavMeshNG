@@ -24,6 +24,7 @@ local function prop(model, pos)
 	e:SetKeyValue("solid", "6")
 	e:Spawn()
 	e:Activate()
+	e:SetHealth(0) -- nobody breaks it: what one can break is no wall (sv_navbreak_test.lua)
 
 	return e
 end

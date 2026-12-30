@@ -56,6 +56,7 @@ local function make(class, model, kv, spawn)
 
 	e:Spawn()
 	e:Activate()
+	if string.sub(class, 1, 5) == "prop_" then e:SetHealth(0) end -- nobody breaks it: what one can break is no wall (sv_navbreak_test.lua)
 
 	return e
 end

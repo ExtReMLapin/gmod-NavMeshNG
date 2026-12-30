@@ -468,6 +468,7 @@ NSL.State.World = function()
 
 	local function filter(ent)
 		if ent:IsWorld() then return true end
+		if NavMeshNG.NavBreak.Is(ent) then return false end
 
 		local kind = Bridge.ObstacleKind(ent)
 

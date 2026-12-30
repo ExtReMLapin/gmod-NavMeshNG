@@ -230,7 +230,7 @@ return ({
 				undo[#undo + 1] = function() c:SetString(was) end
 				local at = sky()
 				local z = at.z - 45
-				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end):SetHealth(0) -- nobody breaks it
 				stub(FindMetaTable("Entity"), "CreatedByMap", function() return true end)
 
 				for mode, free in pairs({[0] = true, [1] = false, [2] = false}) do
@@ -295,6 +295,10 @@ return ({
 		{
 			name = "NG.WallFilters: a locked hatch stops neither a body nor a line, for the floors and for the ladders under it (rp_downtown_v2); a pane does",
 			func = function()
+				local c = GetConVar("navmeshng_navbreak") -- 1: a pane is followed instead (sv_navbreak_test.lua)
+				local was = c:GetString()
+				undo[#undo + 1] = function() c:SetString(was) end
+				c:SetString("0")
 				local body, line = NG.WallFilters(2)
 
 				for want, e in pairs({[false] = fake("func_door_rotating", {locked = true}), [true] = fake("func_breakable")}) do
@@ -309,7 +313,7 @@ return ({
 			func = function()
 				local at = sky()
 				local z = at.z - 45
-				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end)
+				make("prop_dynamic", CRATE, at, function(e) e:SetKeyValue("solid", "6") end):SetHealth(0) -- nobody breaks it
 				expect(NG.TraceWorld({entities = 2}).fits(at.x, at.y, z)).to.beTrue()
 
 				NavMeshNG.Host = {Module = function(name) return name == "NavProps" and {IsFixed = function() return true end} or nil end}

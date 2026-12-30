@@ -48,7 +48,7 @@ NavMeshNG.AddCvar("navmeshng_navgen_headroom", "2", "NAV-CROUCHGATE: 2 (default)
 NavMeshNG.AddCvar("navmeshng_navgen_water_depth", "64", "NAVWATER1: with navmeshng_navgen_water 1, the depth of water (u over the floor, 16 to 200) beyond which a cell is not made. 64 = the soldier's own rule (sv_nav.lua DEEP_WATER: he wades up to his waist and his path refuses deeper areas), so no walkable floor is lost. Less drops more: 48 halves gm_lakeview (a plateau 63 u under the surface goes), but a ford 50 to 63 u deep is then cut")
 NavMeshNG.AddCvar("navmeshng_navgen_skybox", "1", "NAVSKY1: 1 (default) = the addon's navmesh generator leaves the 3D SKYBOX out: the toy miniature of the map that a map keeps in a sealed room far from the real one (a room around its sky_camera, closed by sky brushes, which nobody can walk to) gets no seed, no cell and no area. Measured on the fine grid with navmeshng_nav_prepare generate replace (2026-12-13): gm_construct 34 336 -> 3 524 areas (the 30 812 of the toy, 92 %), 5.89 M -> 0.60 M cells, 160 -> 15 s, every area of the engine's mesh still covered, areas reachable from the spawn unchanged, 10 of 10 walks; gm_flatgrass (26 u) 8 032 -> 388 areas and its fine grid, refused by the memory cap before, builds; gm_lakeview unchanged. The room is found by six lines from the sky_camera through the toy to its sky brushes; a room that is not sealed, or that holds a spawn or a ground node, is not used. 0 = the toy is meshed as before")
 NavMeshNG.AddCvar("navmeshng_navgen_nudge", "1", "NM-15: 1 (default) = the addon's navmesh generator also tries a grid cell with the soldier's body moved a little to the side (6 or 11 u) when it does not fit at the cell's centre, so a door or an alley only a little wider than the body is not missed by the coarse 26 u grid (rp_downtown: most of the paths the engine's mesh has and ours lacked); 0 = the body is tested at the cell centres only")
-NavMeshNG.AddCvar("navmeshng_navgen_entities", "2", "NM-15: what the addon's navmesh generator treats as a wall besides the map itself. 2 (default) = a door, locked or not, is NOT a wall, so the rooms behind closed doors are joined to the street as in the engine's own mesh; a func_wall / func_brush, a breakable, a pane of glass and a prop the map itself fixed in place (a solid prop_dynamic, a prop_physics the mapper froze; never one a player or a script spawned) are walls. 1 = the same but a pane of glass a soldier may break is not a wall either. 0 = every brush entity is a wall, closed doors included (before NM-15: a closed door cut the mesh in two)")
+NavMeshNG.AddCvar("navmeshng_navgen_entities", "2", "NM-15: what the addon's navmesh generator treats as a wall besides the map itself. 2 (default) = a door, locked or not, is NOT a wall, so the rooms behind closed doors are joined to the street as in the engine's own mesh; a func_wall / func_brush and a prop the map itself fixed in place (a solid prop_dynamic, a prop_physics the mapper froze; never one a player or a script spawned) are walls, and with navmeshng_navbreak 0 what one can break too (boards, a pane of glass). 1 = the same but a pane of glass a soldier may break is not a wall either. 0 = every brush entity is a wall, closed doors included (before NM-15: a closed door cut the mesh in two)")
 NavMeshNG.AddCvar("navmeshng_navgen_provider", "1", "what tells the addon's navmesh generator where the walls and the floors are: 1 (default) = the map file, read once at the start of a generation (its brushes, terrain and static props), with an engine trace only where the file alone leaves a doubt: the same mesh, about two times sooner; 0 = engine traces only, as before. When the map file cannot be read the engine traces are used, and the console says why")
 NavMeshNG.AddCvar("navmeshng_navgen_bsp_seeds", "1", "NM-15: 1 (default) = a generation of the addon's navmesh with seed=spawns also starts from the map's own floor: every face of the map's BSP file that looks up (and the outdoor terrain) gives a starting point every 128 u, so a floor that no spawn, ground node or probe of the lattice reached (a building's rooms, an upper storey) gets areas too; 0 = spawns, ground nodes and the lattice only")
 NavMeshNG.AddCvar("navmeshng_navgen_decomp", "best", "NM-16: how the addon's navmesh generator cuts the walkable floor into areas. best (default) = from each corner it takes the biggest, squarest rectangle that fits in four directions (gm_construct, 26 u grid: 39 594 areas -> 25 806, areas with a side of 30 u or less 61 % -> 12 %, near the engine's own mesh); greedy = the rows-first cover used before NM-16 (long thin strips along ragged and diagonal edges)")
@@ -252,6 +252,12 @@ function NP.PlanMesh(W, spec, opt)
 		seeds = all
 	end
 
+	if spec.things then
+		local all = {}
+		for i = 1, #seeds do all[i] = seeds[i] end
+		seeds = table.Add(all, NavMeshNG.NavBreak.Seeds(W, spec.things, gopt.cell))
+	end
+
 	if #seeds == 0 then
 		return nil, "no walkable seed: no spawn, no ground node and no floor under the lattice fits a soldier"
 	end
@@ -336,6 +342,7 @@ function NP.PlanMesh(W, spec, opt)
 
 	gopt.yield = phased("rectangles", 0, 0.06)
 	if spec.hurt then NG.MarkHurt(G, spec.hurt) end -- the damage zones: areas of their own (sv_navhurt.lua)
+	if spec.things then NavMeshNG.NavBreak.Mark(G, W, spec.things) end -- what one can break: so are its place and its top (sv_navbreak.lua)
 	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
 
@@ -788,6 +795,18 @@ function NP.Generate(opts)
 		local list
 		list, ways = NW.Find(W, {yield = opts.tick and function() opts.tick(0, 1, "sampling") end})
 		W = NW.World(W, list)
+	end
+
+	if spec.things == nil and not opts.world then spec.things = NavMeshNG.NavBreak.Things() end
+
+	if spec.things then
+		local NK, tops = NavMeshNG.NavBreak, spec.propSource
+		W = NK.World(W, spec.things)
+		spec.propSource = tops and function(yield)
+			local boxes, st = tops(yield)
+
+			return boxes and table.Add(boxes, NK.Boxes(spec.things)), st
+		end
 	end
 
 	local plan, why = NP.PlanMesh(W, spec, NP.PlanOptions(opts, {links = links}))
@@ -1619,6 +1638,7 @@ function NP.CacheSig(opt)
 			.. "p" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_step_sweep")) .. "f" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_stairs_flights")) .. "l" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_ladders")) .. "y" .. tostring(NavMeshNG.Cvar("navmeshng_navgen_walkways")) .. "s" .. tostring(NavMeshNG.Cvar("navmeshng_navsliver")) .. tostring(NavMeshNG.Cvar("navmeshng_navsteep"))
 			.. (NavMeshNG.Cvar("navmeshng_navwater") == 1 and "" or "m") -- "m": the water that moves counted as the water of the map
 			.. (NavMeshNG.Cvar("navmeshng_navhurt") == 1 and "" or "h") -- "h": no area of its own for a damage zone
+			.. (NavMeshNG.Cvar("navmeshng_navbreak") == 1 and "" or "k") -- "k": what one can break is a wall
 			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),

@@ -70,16 +70,16 @@ local mins, maxs = Vector(0, 0, NB.BOTTOM), Vector(0, 0, NB.TOP)
 -- the world and the solid entities the engine's test does not skip: players, NPCs, doors and breakables are no wall
 -- What is fixed to a door is the door: the engine's own test does not know that, and the window of a door (gm_late, a func_reflective_glass) made its floor red for ever.
 function NB.IsWall(ent)
+	local first = ent
 	if ent:IsWorld() then return true end
 	if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() then return false end
-
 	while IsValid(ent) do
 		if IGNORED[ent:GetClass()] or GATES[ent:GetClass()] then return false end
 
 		ent = ent:GetParent()
 	end
 
-	return true
+	return not NavMeshNG.NavBreak.Is(first) -- what one can break: its links are cut while it stands (sv_navbreak.lua)
 end
 
 local tr = {start = from, endpos = to, mask = MASK, output = res, mins = mins, maxs = maxs, filter = NB.IsWall}

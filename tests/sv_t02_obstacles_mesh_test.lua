@@ -48,6 +48,7 @@ local function put(class, model, x, y, z, kv, spawn)
 
 	e:Spawn()
 	e:Activate()
+	if string.sub(class, 1, 5) == "prop_" then e:SetHealth(0) end -- nobody breaks it: what one can break is no wall (sv_navbreak_test.lua)
 
 	local mn, mx = e:WorldSpaceAABB()
 	e:SetPos(e:GetPos() + Vector(x - (mn.x + mx.x) / 2, y - (mn.y + mx.y) / 2, z - mn.z))

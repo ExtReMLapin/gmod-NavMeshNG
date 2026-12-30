@@ -10,7 +10,8 @@
 --   NW.Pass() -> n                     looks at the areas of the water, puts the mesh in its state; n = deep areas
 --   NW.Lift()                          gives everything back
 --   NW.Reach() -> {box, ...}           all the water can fill, from its lowest to its highest place; a box = {x0, y0, z0, x1, y1, z1} (as NH.Touches takes it); empty with navmeshng_navwater 0
---   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, the ladders that are off too (sv_navladderoff.lua)
+--   NW.Whole(fn, ...) -> fn's answer   runs fn with the whole mesh, what one can break and the ladders that are off too (sv_navbreak.lua, sv_navladderoff.lua)
+--   NW.Cut(a, b, list) / NW.Rejoin(list)    takes a link away and notes it; gives those of a list back
 --   NW.Watch() / Start() / Pause()     the look of every second; from the beginning; until the next mesh
 --   NW.Listen(on)                      the hooks that start it: they exist on a map that has such water only
 -- Test seams: NW.State.
@@ -177,15 +178,20 @@ local function find(n)
 	return math.abs(c.x - n.x) + math.abs(c.y - n.y) + math.abs(c.z - n.z) < 1 and a or nil
 end
 
+-- gives back the links of such a list (NW.Cut)
+function NW.Rejoin(cuts)
+	for i = #cuts, 1, -1 do
+		local a, b = find(cuts[i].from), find(cuts[i].to)
+
+		if a and b and not a:IsConnected(b) then NavMeshNG.Require("NavGen").Reconnect(a, b, cuts[i].side) end
+	end
+end
+
 function NW.Lift()
 	local S = NW.S
 	NavMeshNG.NavBlocked.GiveBack()
 
-	for i = #S.cuts, 1, -1 do
-		local a, b = find(S.cuts[i].from), find(S.cuts[i].to)
-
-		if a and b and not a:IsConnected(b) then NavMeshNG.Require("NavGen").Reconnect(a, b, S.cuts[i].side) end
-	end
+	NW.Rejoin(S.cuts)
 
 	for _, l in ipairs(S.ladders) do
 		local a = find(l.from)
@@ -201,12 +207,11 @@ function NW.Lift()
 	S.cuts, S.ladders, S.marks, S.deep = {}, {}, {}, {}
 end
 
-local function cutLink(a, b)
-	local S = NW.S
-
+-- takes the link from a to b away, and notes it in the list
+function NW.Cut(a, b, cuts)
 	for side = 0, 3 do
 		for _, other in ipairs(a:GetAdjacentAreasAtSide(side)) do
-			if other == b then S.cuts[#S.cuts + 1] = {from = note(a), to = note(b), side = side} end
+			if other == b then cuts[#cuts + 1] = {from = note(a), to = note(b), side = side} end
 		end
 	end
 
@@ -360,7 +365,7 @@ function NW.Pass()
 	NW.Lift()
 	local list, areas, ladders = read(deep)
 
-	for _, c in ipairs(NW.Plan(list)) do cutLink(areas[c[1]], areas[c[2]]) end
+	for _, c in ipairs(NW.Plan(list)) do NW.Cut(areas[c[1]], areas[c[2]], NW.S.cuts) end
 
 	for _, l in ipairs(ladders) do
 		for _, has in ipairs(l[1]:GetLadders()) do
@@ -388,12 +393,12 @@ function NW.Pass()
 end
 
 function NW.Whole(fn, ...)
-	local ladders = NavMeshNG.NavLadderOff.Whole
+	local breaks, ladders = NavMeshNG.NavBreak.Whole, NavMeshNG.NavLadderOff.Whole
 
-	if next(NW.S.deep) == nil then return ladders(fn, ...) end
+	if next(NW.S.deep) == nil then return breaks(ladders, fn, ...) end
 
 	NW.Lift()
-	local r = {pcall(ladders, fn, ...)}
+	local r = {pcall(breaks, ladders, fn, ...)}
 	NW.Pass()
 
 	if not r[1] then error(r[2], 0) end

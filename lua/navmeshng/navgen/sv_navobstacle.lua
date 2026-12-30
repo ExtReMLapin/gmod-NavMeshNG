@@ -10,6 +10,7 @@
 --        or froze: a mesh is saved, it would keep the hole of a contraption that is gone.
 --   NO.IsFloor(ent) -> bool   such a prop that is walked on too (owner, 2026-12-29: a boat): a prop_dynamic with no name (the map cannot move it nor take it away) that does not break, or that is a plank. Not a frozen physics prop: a physgun
 --        lets it go, and its area would hang in the air.
+--   NO.Holds(ent) / Breaks(ent) / BreaksFloor(ent)   what a player can break: no wall and more than one floor, with its state followed (sv_navbreak.lua); the rules above are for navmeshng_navbreak 0, and for the rooms
 -- An entity that is not solid now (a func_brush switched off, a broken pane) never gets here: no trace meets it.
 
 local NO = {}
@@ -23,7 +24,7 @@ local PHYSICS = {prop_physics = 8, prop_physics_multiplayer = 8, prop_physics_ov
 -- the collision groups a walking body goes through or pushes away
 local PASSABLE = {[COLLISION_GROUP_DEBRIS] = true, [COLLISION_GROUP_DEBRIS_TRIGGER] = true, [COLLISION_GROUP_INTERACTIVE_DEBRIS] = true, [COLLISION_GROUP_PASSABLE_DOOR] = true, [COLLISION_GROUP_PUSHAWAY] = true,
 	[COLLISION_GROUP_WEAPON] = true, [COLLISION_GROUP_DISSOLVING] = true, [COLLISION_GROUP_WORLD] = true}
-local GLASS = 0 -- m_Material of a func_breakable (7 = unbreakable glass)
+local GLASS, HARD_GLASS = 0, 7 -- m_Material of a func_breakable (7 = unbreakable glass)
 
 local function breaks(ent, class)
 	return (class == "func_breakable_surf" or ent:GetInternalVariable("m_Material") == GLASS) and ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0 and ent:GetName() == ""
@@ -58,6 +59,38 @@ function NO.IsFixed(ent)
 	local phys = ent:GetPhysicsObject()
 
 	return ent:HasSpawnFlags(PHYSICS[class]) and IsValid(phys) and not phys:IsMotionEnabled()
+end
+
+-- is it still where the map put it, and solid
+function NO.Holds(ent)
+	if not IsValid(ent) or not ent:IsSolid() or ent:IsMarkedForDeletion() then return false end -- in the tick in which it breaks it is still there
+
+	local class = ent:GetClass()
+
+	if class == "func_breakable_surf" and ent:GetInternalVariable("m_bIsBroken") == true then return false end
+
+	return BREAKABLE[class] and NO.KindOf(ent) ~= nil or NO.IsFixed(ent)
+end
+
+local TOUCH, PRESSURE = 2, 4 -- spawn flags of a func_breakable: it breaks under the feet
+
+-- one of the map that a player can break, or the map alone when it has a name (sv_navbreak.lua). With navmeshng_navgen_entities 1 a pane that breaks is no obstacle at all
+function NO.Breaks(ent)
+	if not IsValid(ent) or not (BREAKABLE[ent:GetClass()] or DYNAMIC[ent:GetClass()] or PHYSICS[ent:GetClass()]) then return false end
+	if not NO.Holds(ent) or not ent:CreatedByMap() then return false end
+
+	if BREAKABLE[ent:GetClass()] and ent:GetName() ~= "" and ent:GetInternalVariable("m_takedamage") == 0 then return ent:GetInternalVariable("m_Material") ~= HARD_GLASS end
+
+	return ent:Health() > 0 and ent:GetInternalVariable("m_takedamage") ~= 0
+end
+
+-- is the top of such a thing walked on
+function NO.BreaksFloor(ent)
+	local class = ent:GetClass()
+
+	if BREAKABLE[class] then return class ~= "func_breakable_surf" and not ent:HasSpawnFlags(TOUCH) and not ent:HasSpawnFlags(PRESSURE) end
+
+	return not (DYNAMIC[class] and ent:GetName() ~= "")
 end
 
 local STEP, WAY, FLAT = 18, 64, 0.7 -- u: no higher than a step, at least this long; how much its top looks up

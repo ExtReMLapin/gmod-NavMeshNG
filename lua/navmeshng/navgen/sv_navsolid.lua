@@ -717,6 +717,28 @@ local function place(piece, pos, ang, scale)
 	return zone
 end
 
+-- the collision model of an entity of the map where it stands, as brushes (planes {nx, ny, nz, d} turned out, box x0 .. z1), or nil
+function NS.EntityBrushes(e)
+	local phys = e:GetPhysicsObject()
+	local mesh = IsValid(phys) and phys:GetMeshConvexes()
+
+	if not mesh or #mesh == 0 or #mesh > NS.PROP_PIECES then return nil end
+
+	local list, pad = {}, NS.PROP_PAD
+
+	for i, points in ipairs(mesh) do
+		local piece = convexPiece(points)
+		if not piece then return nil end
+
+		local z = place(piece, e:GetPos(), e:GetAngles(), 1)
+		local s = {x0 = z[1] + pad, y0 = z[2] + pad, z0 = z[3] + pad, x1 = z[4] - pad, y1 = z[5] - pad, z1 = z[6] - pad}
+		for k, p in ipairs(z.planes) do s[k] = {p[1], p[2], p[3], p[4] - pad} end
+		list[i] = s
+	end
+
+	return list
+end
+
 -- the pieces of a model, each model read once: get(name, box) -> pieces, or {} (it cannot be read); box = true: its box alone. A model that is not on this server stops nothing in the engine: the place of the "error"
 -- one is told. The entity that tells the pieces is made and removed here, between two yields: a generation can be dropped at any of them (NP.Cancel), and nobody can walk into it.
 -- SetModel puts the model in the table of the server (most static props are not in it), which goes to every client, never gets smaller and stops the game at 8192 models: past NS.MODELS no more are loaded, the box

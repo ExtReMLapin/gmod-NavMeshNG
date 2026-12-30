@@ -185,6 +185,46 @@ return ({
 	end,
 	cases = {
 		{
+			name = "the ground of an area is the top of what one can break, a prop too, as long as it stands: a plank 8 u over the bottom of a toxic pool (d1_canals_05)",
+			func = function()
+				local at = Vector(-9000 + column * 900, 14000, 9500)
+				local plank = ents.Create("prop_physics")
+				plank:SetModel("models/props_junk/wood_crate001a.mdl")
+				plank:SetPos(at)
+				plank:Spawn()
+				plank:GetPhysicsObject():EnableMotion(false)
+				undo[#undo + 1] = function() if IsValid(plank) then plank:Remove() end end
+				local top = at.z + plank:OBBMaxs().z
+				local is = false
+				stub(NavMeshNG.NavBreak, "Is", function(e) return is and e == plank end)
+				stub(NavMeshNG.NavBreak, "S", {listening = true, closed = {}})
+				expect(math.abs(NH.State.Floor(Vector(at.x, at.y, top + 3)) - top - 3) < 0.01).to.beTrue()
+				is = true
+				expect(math.abs(NH.State.Floor(Vector(at.x, at.y, top + 3)) - top) < 1).to.beTrue()
+
+				-- beside it, over the slit between two planks: the body is held by its edge
+				local edge = at.x + plank:OBBMaxs().x + 4
+				expect(math.abs(NH.State.Floor(Vector(edge, at.y, top + 3)) - top) < 1).to.beTrue()
+				expect(math.abs(NH.State.Floor(Vector(edge + 20, at.y, top + 3)) - top - 3) < 0.01).to.beTrue()
+			end
+		},
+		{
+			name = "Again: the areas of a zone are found again, its place being the same",
+			func = function()
+				local list, felt = row(), 0
+				local p = list[2]:GetCorner(0)
+				zones[1] = {key = 1, on = true, solids = {box(p.x, p.y, p.z - 5, p.x + 200, p.y + 100, p.z + 50)}}
+				NH.Start()
+				stub(NH.State, "Floor", function(q) felt = felt + 1 return q.z end)
+				NH.Watch()
+				expect(felt).to.equal(0)
+				expect(avoid(list[2])).to.beTrue()
+				zones[1].solids[1].z1 = p.z - 4 -- as if the floor had come up out of it
+				NH.Again()
+				expect(avoid(list[2])).to.beFalse()
+			end
+		},
+		{
 			name = "Touches: the body of a player, 32 u wide and 1 u around (a trigger is felt before it is touched), 72 u high on its floor, meets the brush or not: beside it, over it, under it, at a slanted side",
 			func = function()
 				local b = box(0, 0, 50, 18, 18, 68) -- the cable of d1_canals_05: 18 u, at the height of the chest

@@ -12,6 +12,7 @@
 --   NH.Pass(list) -> n                  puts the marks in the state of the zones; n = areas in one that is on. list = the zones as NH.Watch takes them (z.live); none: as they are now
 --   NH.Whole(fn, ...) -> fn's answer    runs fn with none of our marks, nor those and the cuts of the moving water
 --   NH.Watch() / Start() / Pause()      one look; from the beginning; until the next mesh
+--   NH.Again()                          one look, the areas of each zone found again: a floor has changed
 --   NH.Listen(on)                       the hooks that call it: they exist on a map that has a zone only
 -- Test seams: NH.State.
 
@@ -69,14 +70,24 @@ local function carried(e)
 end
 
 -- the ground under a point of an area, as the generator takes it: under the middle of the body; its own height when there is none
-local ground = {mask = MASK_PLAYERSOLID_BRUSHONLY}
-local body = {mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 36), mask = MASK_PLAYERSOLID_BRUSHONLY}
+local function carries(e) return e:IsWorld() or string.sub(e:GetModel() or "", 1, 1) == "*" or NavMeshNG.NavBreak.Is(e) end -- the map, its brushes, and a plank one can break
+local ground = {mask = MASK_PLAYERSOLID, filter = carries}
+local plank = {mins = Vector(-13, -13, 0), maxs = Vector(13, 13, 1), mask = MASK_PLAYERSOLID, filter = function(e) return NavMeshNG.NavBreak.Is(e) end}
+local body = {mins = Vector(-16, -16, 0), maxs = Vector(16, 16, 36), mask = MASK_PLAYERSOLID, filter = carries}
 
 function State.Floor(p)
 	ground.start, ground.endpos = p + Vector(0, 0, OFF), p - Vector(0, 0, OFF)
 	local t = util.TraceLine(ground)
+	local z = t.Hit and not t.StartSolid and t.HitPos.z or nil
 
-	return t.Hit and not t.StartSolid and t.HitPos.z or p.z
+	-- over the slit between two planks: they hold the body all the same
+	if NavMeshNG.NavBreak.S.listening then
+		plank.start, plank.endpos = ground.start, ground.endpos
+		local b = util.TraceHull(plank)
+		if b.Hit and not b.StartSolid and b.HitPos.z > (z or -math.huge) then z = b.HitPos.z end
+	end
+
+	return z or p.z
 end
 
 -- the height at which the body stands over that ground
@@ -351,6 +362,14 @@ function NH.Watch()
 	NH.Pass(list)
 
 	if wait < math.huge then State.Later(wait, NH.Watch) end
+end
+
+-- the floors have changed (something broke, sv_navbreak.lua): the areas of each zone are found again
+function NH.Again()
+	if not NH.S.listening then return end
+
+	NH.S.hit = {}
+	NH.Watch()
 end
 
 local function isZone(e) return e:GetClass() == "trigger_hurt" end

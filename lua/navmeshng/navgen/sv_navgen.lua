@@ -1969,6 +1969,8 @@ function NG.DropLinks(W, G, R, L, opt)
 
 					if find(G, nx, ny, z) == nil and find(G, fx, fy, z) == nil then
 						local wx, wy = x + 2 * DX[d] * cell, y + 2 * DY[d] * cell
+						local low = G.crouchOn and G.cr[c] -- out of an air duct: crouched
+						local fitsFn, sweepFn = low and W.fitsLow or fitsFn, low and W.sweepLow or sweepFn
 
 						if fitsFn(x + DX[d] * cell, y + DY[d] * cell, z) and fitsFn(wx, wy, z) then
 							for probe = 1, 2 do
@@ -1978,7 +1980,7 @@ function NG.DropLinks(W, G, R, L, opt)
 									local lc = find(G, fx, fy, fz)
 									local b = lc and id[lc]
 
-									if b ~= nil and b ~= a and not drop[a][b] and L.adj[a][b] == nil and sweepFn(wx, wy, z, wx, wy, fz) then
+									if b ~= nil and b ~= a and not drop[a][b] and L.adj[a][b] == nil and sweepFn(wx, wy, z, wx, wy, fz) and not (G.breaks and NavMeshNG.NavBreak.Through(G, c, lc, wx, wy, z)) then
 										drop[a][b] = true
 										leaveBy(L, a, b, d)
 										n = n + 1
@@ -2179,11 +2181,16 @@ function NG.JumpLinks(W, G, R, L, opt)
 							if b ~= a and L.adj[a][b] == nil and not jump[a][b] and not drop[a][b] then
 								local ok
 
+								-- the end of an air duct: the body leaves it, and gets back in, crouched
+								local move = G.crouchOn and (G.cr[c] or G.cr[cand]) and W.sweepLow or sweepFn
+
 								if dz > step then
-									ok = sweepFn(x, y, fz, x, y, z) and sweepFn(x, y, fz, wx, wy, fz) -- the rise, looked at from the top: a terrain stops what comes down on it and lets through what comes from under it
+									ok = move(x, y, fz, x, y, z) and move(x, y, fz, wx, wy, fz) -- the rise, looked at from the top: a terrain stops what comes down on it and lets through what comes from under it
 								else
-									ok = sweepFn(x, y, z, wx, wy, z) and (dz > -1e-3 and dz < 1e-3 or sweepFn(wx, wy, z, wx, wy, fz))
+									ok = move(x, y, z, wx, wy, z) and (dz > -1e-3 and dz < 1e-3 or move(wx, wy, z, wx, wy, fz))
 								end
+
+								if ok and G.breaks then ok = not NavMeshNG.NavBreak.Through(G, c, cand, dz > step and x or wx, dz > step and y or wy, dz > step and fz or z) end
 
 								if ok then
 									leaveBy(L, a, b, d)
@@ -2632,6 +2639,8 @@ function NG.WallFilters(entMode)
 			return true
 		end
 
+		if NavMeshNG.NavBreak.Is(ent) then return false end -- what one can break is followed (sv_navbreak.lua)
+
 		local kind = NavMeshNG.Bridge.ObstacleKind(ent)
 
 		if kind == "glass" then
@@ -2643,9 +2652,9 @@ function NG.WallFilters(entMode)
 
 	-- the lines, which look for the floors, stop at a fixed prop one walks on (a boat); the bodies at any prop the map fixed in place, never at one somebody spawned, whatever the soldier's rule says of it (the mesh is saved)
 	return function(ent)
-		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent))
+		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFixed(ent) and not NavMeshNG.NavBreak.Is(ent))
 	end, function(ent)
-		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFloor(ent))
+		return lineFilter(ent) or (ent:CreatedByMap() and NavMeshNG.Bridge.PropFloor(ent) and not NavMeshNG.NavBreak.Is(ent))
 	end
 end
 
