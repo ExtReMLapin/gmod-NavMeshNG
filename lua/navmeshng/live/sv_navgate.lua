@@ -217,10 +217,10 @@ local function shutsLink(s, high, low, side)
 	for i = 0, STEPS do
 		local along = from + (to - from) * (i + 0.5) / (STEPS + 1)
 		local x, y = alongX and along or across, alongX and across or along
-		local z = high:GetZ(Vector(x, y, 0))
+		local z, under = high:GetZ(Vector(x, y, 0)), low:GetZ(Vector(x, y, 0))
 
-		-- straight down, or on to the middle of the low one: stairs under it that reach as high as its top (gm_homeofphobia)
-		if not NavMeshNG.NavBreak.Touches(s, x, y, low:GetZ(Vector(x, y, 0)) + STEP, z + STEP, CLIMBER) and not crosses(s, Vector(x, y, z), low:GetCenter()) then return false end
+		-- one falls straight down, or walks on to the middle of the low one: stairs that reach as high as its top (gm_homeofphobia)
+		if not NavMeshNG.NavBreak.Touches(s, x, y, under + STEP, z + STEP, CLIMBER) and not (under >= z - STEP and crosses(s, Vector(x, y, z), low:GetCenter())) then return false end
 	end
 
 	return true
@@ -478,7 +478,7 @@ function GT.Start()
 	GT.Listen(#gates > 0)
 
 	if #gates > 0 then
-		GT.S = {places = {}, ids = {}}
+		GT.S = {places = {}, ids = {}, till = CurTime() + 1} -- one that has just been told to open is still in its place
 
 		bare(function()
 			for i, t in ipairs(gates) do

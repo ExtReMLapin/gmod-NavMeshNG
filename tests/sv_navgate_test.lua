@@ -448,6 +448,72 @@ return ({
 			end
 		},
 		{
+			name = "a hatch and the moving water close the same way down: it is there when the hatch is open and the floor is dry, whichever goes first; the way up out of the water when the hatch is open; so it is when the hatch is read under water",
+			func = function()
+				local wet = false
+				local high, low = area(0, 100, Z + 150, 0, 60), area(60, 220, Z, 0, 60)
+				high:ConnectTo(low)
+				low:ConnectTo(high)
+				gates = {gate(1, 100, 0, Z + 146, 160, 60, Z + 150)}
+				stub(NW.State, "Areas", function() return {high, low} end)
+				stub(NW.State, "Waters", function() return {{x0 = -20000, y0 = -20000, x1 = 20000, y1 = 20000, key = tostring(wet)}} end)
+				stub(NW.State, "Deep", function(a) return wet and a == low end)
+				stub(NW.State, "Changed", function() end)
+				undo[#undo + 1] = NW.Lift
+
+				local function check(case)
+					local ways = (high:IsConnected(low) and "1" or "0") .. (low:IsConnected(high) and "1" or "0")
+					expect(case .. ways).to.equal(case .. ((shut[1] or wet) and "0" or "1") .. (shut[1] and "0" or "1"))
+				end
+
+				for i, first in ipairs({false, true}) do
+					wet, shut[1] = first, true
+					NW.Pass()
+					GT.Start()
+					check(i .. " start: ")
+
+					-- water, hatch: each goes and comes back in both orders
+					for k, s in ipairs({{true, true}, {false, true}, {false, false}, {true, false}, {true, true}, {true, false}, {false, false}, {false, true}, {true, true}, {true, false}}) do
+						if wet ~= s[1] then
+							wet = s[1]
+							NW.Pass()
+						end
+
+						if shut[1] ~= s[2] then
+							shut[1] = s[2]
+							GT.Look()
+						end
+
+						check(i .. " " .. k .. ": ")
+					end
+
+					GT.Pause()
+					check(i .. " paused: ")
+					wet = false
+					NW.Pass()
+					check(i .. " dry: ")
+				end
+			end
+		},
+		{
+			name = "a drop beside a locked trapdoor, on to a large floor whose middle is on the other side of the door, stays: one falls beside it",
+			func = function()
+				local high, low = area(0, 100, Z + 128, 0, 60), area(100, 300, Z, 0, 60)
+				high:ConnectTo(low)
+				gates = {gate(1, 130, 0, Z + 122, 190, 60, Z + 128)}
+				GT.Start()
+				expect(high:IsConnected(low)).to.beTrue()
+			end
+		},
+		{
+			name = "BUG: a slow door that the map opens just before a start (a map cleanup): it is still in its place at that look; it is looked at again for a second",
+			func = function()
+				gates = {gate(1, 109, 0, Z, 117, 60, Z + 110)}
+				GT.Start()
+				expect(later).to.equal(1)
+			end
+		},
+		{
 			name = "a generation that begins: nothing waits, MeshReady comes at every end of it",
 			func = function()
 				area(0, 100)
