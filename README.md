@@ -120,7 +120,7 @@ Every hook, call and field, for developers and LLMs: **[API.md](API.md)**.
 
 - A huge map takes time: on a dedicated server, 15 s for `gm_construct`, 2 minutes for `gm_white_forest_valley` (34 000 areas). It is done once per map, and again when an update changes the mesh.
 - A NextBot must give `PathFollower:Compute` a cost function, or it takes no ladder and does not see "avoid" ([example](API.md#for-the-authors-of-bots)). The climb itself is up to its code.
-- Tests: 1 342 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
+- Tests: 1 349 pass, 26 are skipped (they need another addon or a map of their own). How to run them: [DETAILS.md](DETAILS.md#tests).
 
 ## License
 

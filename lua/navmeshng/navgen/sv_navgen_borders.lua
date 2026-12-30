@@ -32,7 +32,7 @@ local X0, Y0, X1, Y1, ZF, GX, GY, MZ, ID, CELLS -- the cover being worked on; CE
 local GG, KIND, CAPN, TOL, TOLUP
 local REACH = 64 -- u: a cell of the next column this far up or down is beside the side of a rectangle (more is another floor)
 
--- the kind of each cell, or nil when all cells are of one kind: 1 crouch (NM-11), 2 door frame (G.noMerge), "hurt ..." in a damage zone (G.hurt)
+-- the kind of each cell, or nil when all cells are of one kind: 1 crouch (NM-11), 2 door frame (G.noMerge), "hurt ..." in a damage zone (G.hurt), "flight ..." (G.flight)
 local function kindsOf(G)
 	local n = G.count
 	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
@@ -40,7 +40,7 @@ local function kindsOf(G)
 
 	if nm and next(nm) == nil then nm = nil end
 
-	if not (cr or nm or G.hurt) then return nil end
+	if not (cr or nm or G.hurt or G.flight) then return nil end
 
 	local kind = {}
 
@@ -52,6 +52,7 @@ local function kindsOf(G)
 
 		kind[c] = cr and cr[c] and cr[c] ~= true and cr[c] or k -- a crouch cell with the body off its centre: with those of the same offset only
 		if G.hurt and G.hurt[c] then kind[c] = "hurt " .. G.hurt[c] .. "/" .. kind[c] end
+		if G.flight and G.flight[c] then kind[c] = "flight " .. G.flight[c] .. "/" .. kind[c] end
 	end
 
 	return kind

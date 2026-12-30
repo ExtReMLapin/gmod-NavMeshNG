@@ -1072,17 +1072,18 @@ end
 local curCr = false
 local kinds -- of the cover being made (NG.Kinds)
 
--- the kind of each cell, or nil when there is one kind only: standing (nil), crouched (G.cr), in a damage zone (G.hurt)
+-- the kind of each cell, or nil when there is one kind only: standing (nil), crouched (G.cr), in a damage zone (G.hurt), on a flight of high steps (G.flight)
 function NG.Kinds(G)
 	local cr = (G.crouchCells or 0) > 0 and G.cr or nil
 
-	if not G.hurt then return cr end
+	if not (G.hurt or G.flight) then return cr end
 
 	local list = {}
 
 	for c = 1, G.count do
 		local k = cr and cr[c]
-		list[c] = G.hurt[c] and "hurt " .. tostring(G.hurt[c]) .. "/" .. tostring(k or "") or k or nil
+		list[c] = G.hurt and G.hurt[c] and "hurt " .. tostring(G.hurt[c]) .. "/" .. tostring(k or "") or k or nil
+		if G.flight and G.flight[c] then list[c] = "flight " .. G.flight[c] .. "/" .. tostring(list[c] or "") end
 	end
 
 	return list
@@ -2181,7 +2182,10 @@ function NG.JumpLinks(W, G, R, L, opt)
 
 							done = true -- the nearest landing is the only one tried in this direction
 
-							if b ~= a and L.adj[a][b] == nil and not jump[a][b] and not drop[a][b] then
+							-- one area on a whole flight of steps: its link up would be for all of that side, too high nearly everywhere
+							local aslant = dz > step and G.flight and (G.flight[c] or G.flight[cand])
+
+							if b ~= a and not aslant and L.adj[a][b] == nil and not jump[a][b] and not drop[a][b] then
 								local ok
 
 								-- the end of an air duct: the body leaves it, and gets back in, crouched
@@ -3426,6 +3430,7 @@ end
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_attrs.lua") -- O3 E8: NG.ATTR, NG.AreaAttributes, NG.PreciseRect, NG.StairsProfile
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_quality.lua") -- NM-16: NG.MarkNoMerge, NG.EdgeRows, NG.MergeFlat, NG.TouchLinks
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_borders.lua") -- NG.ShortenBorders, NG.BorderLength
+NavMeshNG.Include("navmeshng/navgen/sv_navgen_flights.lua") -- NG.MarkFlights
 NavMeshNG.Include("navmeshng/navgen/sv_navgen_slabs.lua") -- NG.DropSlabs
 
 return NG

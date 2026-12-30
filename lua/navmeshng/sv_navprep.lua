@@ -350,6 +350,7 @@ function NP.PlanMesh(W, spec, opt)
 
 	if opt.borders and (opt.edgeRows or opt.mergeFlat) then noMergeN = NG.MarkNoMerge(G, spec.doors, gopt) end
 
+	local _, ownHeights = NG.MarkFlights(G, gopt) -- a straight flight of high steps is one area: a slope for the cover, until the links
 	local R = NG.Rectangles(G, gopt)
 	local borders
 
@@ -375,6 +376,8 @@ function NP.PlanMesh(W, spec, opt)
 
 		quality.rectsAfter = R.count
 	end
+
+	ownHeights()
 
 	local shifted = G.nudge and NG.NudgeShift(G, R) or nil
 	gopt.yield = phased("links")

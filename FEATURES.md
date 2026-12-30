@@ -81,6 +81,7 @@ A hook gives the areas that changed, so that a bot computes its path again: [API
 | terrain | no mesh under the ground; one with the `nodraw` texture is a floor, the game draws it | `d2_coast_12`, `d2_coast_11` |
 | low passages, down to 39 u | in the mesh, marked "crouch" | `gm_late`, `d2_prison_03` |
 | stairs | the whole flight is marked; a ramp, a roof, a rock, a box or a kerb beside a gutter is not | `gm_construct`, `gm_chinatown3`, `rp_downtown_re` |
+| straight stairs with high steps | one area over the whole flight, not one every two steps. Stairs that turn keep theirs | `zs_backrooms`, `gm_construct` |
 | jumps and falls | links up to 54 u high, 150 u across or 200 u down, one way when nobody comes back | `gm_construct` |
 | window sills | linked, open or behind a pane | `gm_blighthouse_pr` |
 | folding stairs, drawbridges | their floor is in the mesh, wherever they are at that moment | `gm_lakeview` |

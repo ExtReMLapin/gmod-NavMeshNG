@@ -266,4 +266,4 @@ Early. The generator was measured on `gm_construct`, `gm_flatgrass`, `gm_lakevie
 
 ## Tests
 
-`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 342 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
+`tests/*.lua` are unit tests for a dedicated server (`lua_mount` this folder). On `gm_construct`, 1 349 pass and 26 are skipped because they need another addon or a map of their own. The 41 cases of `tests/cl_*.lua` run on a game client (`realm` client). The jobs on real maps and the 100-map bench are in `tests/jobs/` and `tools/`. `python -I tools/separation_lint.py` checks that only `lua/navmeshng/bridge.lua` names the soldier addon.
