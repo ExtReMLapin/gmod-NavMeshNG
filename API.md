@@ -57,6 +57,38 @@ end)
 
 It comes in the moment after the change, once for all the areas. `area:IsBlocked()` says if an area is under a locked door. What another addon changes itself (`MarkAsBlocked`, `Disconnect`...) is not in it.
 
+### For the authors of bots
+
+What the mesh says, the default path of the game does not always read. `path:Compute(bot, goal)` without a function ignores the flags: it goes through a toxic pool when that is the shortest way. With a function:
+
+```lua
+path:Compute(bot, goal, function(area, from, ladder, elevator, length)
+	if not IsValid(from) then return 0 end
+
+	local dist = IsValid(ladder) and ladder:GetLength() or length > 0 and length or area:GetCenter():Distance(from:GetCenter())
+
+	if area:IsDamaging() then dist = dist * 20 -- it hurts there now
+	elseif area:HasAttributes(NAV_MESH_AVOID) then dist = dist * 5 end -- deep water, or the choice of a mapper
+
+	if area:HasAttributes(NAV_MESH_CROUCH) then dist = dist * 2 end
+
+	if not IsValid(ladder) then
+		local up = from:ComputeAdjacentConnectionHeightChange(area)
+
+		if up > bot.loco:GetJumpHeight() or up < -bot.loco:GetDeathDropHeight() then return -1 end
+		if up > bot.loco:GetStepHeight() then dist = dist * 3 end -- the bot has to jump
+	end
+
+	return from:GetCostSoFar() + dist
+end)
+```
+
+- A link that goes up more than a step needs a jump, and a NextBot does not jump by itself: call `loco:Jump()` or `loco:JumpAcrossGap()`. The links go up 54 u at most.
+- A crouch area needs a body that crouches: the game does not make the hull of a NextBot smaller.
+- `area:IsUnderwater()` answers false on a new mesh, and right after the next start of the map: only the reading of a `.nav` sets it. Ask `util.PointContents(area:GetCenter() + Vector(0, 0, 2))`.
+- `area:GetLightIntensity()` is 1 everywhere: the light is not computed.
+- Go through `navmesh.GetAllNavAreas()`, not from 1 to `GetNavAreaCount()`: the numbers of the areas may have holes. They change when the mesh is made again: keep a position, not a number.
+
 ## Indoors or outdoors
 
 | Call | Answer |
