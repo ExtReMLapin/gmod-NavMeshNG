@@ -561,7 +561,7 @@ function NP.SkyboxFor(opts, trusted)
 	return NP.SkyboxBoxes(box, trusted)
 end
 
--- The ground nodes of a node graph (maps/graphs/<map>.ain, read through a file handle): {{x, y, z}, ...}. A node is 61 bytes: x, y, z, the yaw, the offsets of the 10 hulls, the type (2 = ground), two shorts.
+-- The ground nodes of a node graph (maps/graphs/<map>.ain, read through a file handle; for a map whose file has no node: NP.CollectSpec): {{x, y, z}, ...}. A node is 61 bytes: x, y, z, the yaw, the offsets of the 10 hulls, the type (2 = ground), two shorts.
 function NP.GroundNodes(f)
 	local version, _, count = f:ReadLong(), f:ReadLong(), f:ReadLong()
 	local nodes = {}
@@ -586,12 +586,17 @@ end
 function NP.CollectSpec(opts)
 	opts = opts or {}
 	local spawns, nodes = NP.SpawnPoints(), {}
+	local NB = NavMeshNG.Require("NavBsp")
 
-	local f = not opts.noAin and file.Open("maps/graphs/" .. game.GetMap() .. ".ain", "rb", "GAME")
+	-- the ground nodes of the map file: the .ain has the same ones, but the game writes it after the first start, when the mesh is made already. A map with none may have a graph made with a tool
+	if not opts.noAin then
+		nodes = NB and NB.MapNodes() or {}
+		local f = #nodes == 0 and file.Open("maps/graphs/" .. game.GetMap() .. ".ain", "rb", "GAME")
 
-	if f then
-		nodes = NP.GroundNodes(f)
-		f:Close()
+		if f then
+			nodes = NP.GroundNodes(f)
+			f:Close()
+		end
 	end
 
 	local mn, mx = game.GetWorld():GetModelBounds()
@@ -605,8 +610,6 @@ function NP.CollectSpec(opts)
 	if bsp == nil then bsp = NavMeshNG.Cvar("navmeshng_navgen_bsp_seeds") == 1 end
 
 	if bsp then
-		local NB = NavMeshNG.Require("NavBsp")
-
 		spec.floorSource = NB and function(yield)
 			local pts, st = NB.MapPoints({yield = yield and function() yield(0, 1) end})
 

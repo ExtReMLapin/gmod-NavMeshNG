@@ -10,6 +10,7 @@
 --   NavMeshNG.NavBsp.Parse(read, opt) -> bsp {version, planes, verts, faces, ...} | nil, why     read(offset, length) -> string (a file or a string)
 --   NavMeshNG.NavBsp.FloorPoints(bsp, opt) -> points {{x, y, z}, ...}, stats {faces, floorFaces, disp, points, surface}
 --   NavMeshNG.NavBsp.MapPoints(opt) -> points, stats | nil, why                              the loaded map's file (maps/<map>.bsp, GAME path: the Workshop copy too)
+--   NavMeshNG.NavBsp.GroundNodes(read) / MapNodes(opt) -> {{x, y, z}, ...} | nil, why      the NPC nodes that the mapper put on the ground (lump ENTITIES 0)
 --   NavMeshNG.NavBsp.LadderBoxes(read) -> {{x0, y0, z0, x1, y1, z1}, ...} | nil, why               the brushes of the world whose contents hold CONTENTS_LADDER (lumps BRUSHES 18, BRUSHSIDES 19)
 --   NavMeshNG.NavBsp.MapLadders(opt) -> boxes | nil, why                                    the same, of the loaded map
 --   NavMeshNG.NavBsp.PropBoxes(read, opt) / MapPropBoxes(opt)     the boxes of the static props with room for an area on top (seeds: NG.PropSeeds); ModelBox(model)
@@ -107,6 +108,32 @@ function NB.Lump(read, n)
 	local header = headerOf(read)
 
 	return header and lumpOf(read, header, n)
+end
+
+local GROUND = {info_node = true, info_node_hint = true}
+
+-- the NPC nodes that the mapper put on the ground: {{x, y, z}, ...}, in the order of the file; or nil and why. They are no entities once the map has started
+function NB.GroundNodes(read)
+	local header, why = headerOf(read)
+
+	if not header then return nil, why end
+
+	local s = lumpOf(read, header, 0)
+
+	if not s then return nil, "the entities of the map could not be read (or decompressed)" end
+
+	local nodes = {}
+
+	-- the brace that ends an entity begins its line: a value may hold braces
+	for e in string.gmatch(s, "{(.-)\n%s*}") do
+		if GROUND[string.lower(string.match(e, '"classname"%s+"([^"]*)"') or "")] then
+			local x, y, z = string.match(e, '"origin"%s+"(%S+)%s+(%S+)%s+([^%s"]+)')
+			x, y, z = tonumber(x), tonumber(y), tonumber(z)
+			if x and y and z then nodes[#nodes + 1] = {single(x), single(y), single(z)} end
+		end
+	end
+
+	return nodes
 end
 
 -- Parse the lumps the floor needs. read(offset, length) -> string. opt.yield() is called every few thousand records.
@@ -742,6 +769,10 @@ function NB.WithMap(fn, opt)
 	f:Close()
 
 	return res, why
+end
+
+function NB.MapNodes(opt)
+	return NB.WithMap(NB.GroundNodes, opt)
 end
 
 function NB.MapLadders(opt)

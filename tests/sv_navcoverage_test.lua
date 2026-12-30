@@ -479,6 +479,35 @@ return ({
 			end
 		},
 		{
+			name = "NavBsp.GroundNodes: the NPC nodes that the mapper put on the ground, in the order of the file: not those of the air, of a climb or of a hint alone; a value may hold a brace",
+			func = function()
+				local function ent(class, origin, more)
+					return "{\n" .. (more or "") .. '"origin" "' .. origin .. '"\n"classname" "' .. class .. '"\n}\n'
+				end
+
+				local text = ent("worldspawn", "0 0 0", '"message" "a } and a { in a value"\n') .. ent("info_node", "875 -1961.5 -768") .. ent("info_node_air", "1 1 1") .. ent("info_node_climb", "2 2 2")
+					.. ent("info_hint", "3 3 3") .. ent("Info_Node_Hint", "1e2 0.1 -5", '"nodeid" "7"\n') .. ent("info_node_link", "4 4 4") .. '{\n"classname" "info_node"\n}\n\0'
+				local nodes = NB.GroundNodes(reader(bspFile({[0] = text})))
+				expect(#nodes).to.equal(2)
+				expect(table.concat(nodes[1], " ")).to.equal("875 -1961.5 -768")
+				expect(nodes[2][1]).to.equal(100)
+				expect(nodes[2][2]).to.equal(NB.Single(0.1)) -- the game keeps a place in single precision
+				expect(nodes[2][3]).to.equal(-5)
+
+				local c = util.Compress(text)
+				local packed = "LZMA" .. i32(#text) .. i32(#c - 13) .. c:sub(1, 5) .. c:sub(14)
+				expect(#NB.GroundNodes(reader(bspFile({[0] = packed})))).to.equal(2)
+
+				expect(#NB.GroundNodes(reader(bspFile({})))).to.equal(0)
+				local none, why = NB.GroundNodes(reader("not a map"))
+				expect(none).to.beNil()
+				expect(isstring(why)).to.beTrue()
+				none, why = NB.GroundNodes(reader(bspFile({[0] = text}):sub(1, 1100)))
+				expect(none).to.beNil()
+				expect(isstring(why)).to.beTrue()
+			end
+		},
+		{
 			name = "NM-15 NavBsp: the loaded map's file is read (GAME path) and gives floor points",
 			func = function()
 				local pts, st = NB.MapPoints({})

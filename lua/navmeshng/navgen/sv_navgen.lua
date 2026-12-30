@@ -796,7 +796,7 @@ end
 --   W.below(x, y, zFrom) -> z, true      the first surface a line meets going down from zFrom (z) and whether it is walkable (flat enough, not sky)
 --                        -> nil, "solid" zFrom is inside solid (the caller steps down and tries again)
 --                        -> nil, "none"  nothing below
--- (1) SPAWNS (info_player_*, gmod_player_start...) and (2) GROUND NODES (the .ain file): NG.PointSeeds snaps a point to the floor under it and keeps it only where the body
+-- (1) SPAWNS (info_player_*, gmod_player_start...) and (2) GROUND NODES (of the map file, else of the .ain): NG.PointSeeds snaps a point to the floor under it and keeps it only where the body
 -- fits; (3) a LATTICE of floor probes over the map bounds (NG.GridSeeds, every `spacing` u, 400 by default): a downward line from above, then on under every surface found
 -- (a deck over a room, a bridge over a street: up to `maxFloors` per probe), a floor accepted only where the body fits. A room narrower than the spacing may hold no
 -- probe: spawns and nodes cover what they can, and the generator reports the seeds it used and rejected.

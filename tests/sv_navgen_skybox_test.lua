@@ -171,12 +171,12 @@ return ({
 		{
 			name = "NP.CollectSpec: the ground nodes in the room of the 3D skybox keep it only on a map with no spawn (gm_fugu_lawson, 2026-12-29: 1 669 nodes of a graph made by a machine, 215 areas in the toy)",
 			func = function()
-				local real, spawns, nodes, open = ES.SkyboxBox, NP.SpawnPoints, NP.GroundNodes, file.Open
+				local NB = NavMeshNG.Require("NavBsp")
+				local real, spawns, nodes = ES.SkyboxBox, NP.SpawnPoints, NB.MapNodes
 				local box = {-100, -100, 900, 100, 100, 1100}
 				local ok, err = pcall(function()
 					ES.SkyboxBox = function() return box, true end
-					NP.GroundNodes = function() return {{0, 0, 1000}} end
-					file.Open = function() return {Close = function() end} end
+					NB.MapNodes = function() return {{0, 0, 1000}} end
 
 					NP.SpawnPoints = function() return {{500, 500, 0}} end
 					expect((NP.CollectSpec({skybox = true, bspSeeds = false}).exclude or {})[1]).to.equal(box)
@@ -186,7 +186,7 @@ return ({
 					expect(NP.CollectSpec({skybox = true, bspSeeds = false}).exclude).to.beNil()
 				end)
 
-				ES.SkyboxBox, NP.SpawnPoints, NP.GroundNodes, file.Open = real, spawns, nodes, open
+				ES.SkyboxBox, NP.SpawnPoints, NB.MapNodes = real, spawns, nodes
 				assert(ok, err)
 			end
 		},

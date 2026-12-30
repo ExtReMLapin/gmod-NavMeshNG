@@ -38,6 +38,7 @@ One line per thing. How each works, its limits and its measurements: [DETAILS.md
 | **water that rises or falls** | the floor under it is in the mesh; while it is covered no path leads in, and the ways out stay | `d1_canals_03` |
 | a hiding spot in one of these two dangers, where the engine puts them too | none there, whatever the state of the danger: toxic water that is off comes back, a dry floor gets flooded | `d1_canals_05`: 203 of 1 250 spots; `d1_canals_03`: 67 of 763 |
 | invisible floors that close a map under its terrain | no mesh, except where one really walks | `gm_white_forest_valley` |
+| an invisible floor where the mapper put NPC nodes | in the mesh, from the first start of the map: the nodes are read in the map file, not only in the `.ain` that the game writes later | `d1_canals_03`: 44 areas more at a first start |
 | a terrain with the invisible texture (`nodraw`) | a floor like any other: the game draws it all the same | `d2_coast_11`: a heap in a tunnel, bare before |
 | walls made of entities: `func_brush`, props fixed in place, what nobody can break | the way is closed | `rp_downtown_v4c_v2` |
 | **what a player can break and the map holds in place**: boards across a passage, the grate of an air duct, a wall, a pane | the way behind it is in the mesh. No path goes through while it stands, the way opens as soon as it is broken, and closes again after a map cleanup | `d1_canals_03`, `d1_canals_01`, `gm_lakeview` |

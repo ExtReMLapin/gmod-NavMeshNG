@@ -137,6 +137,57 @@ return ({
 			end
 		},
 		{
+			name = "NP.CollectSpec: the ground nodes are those of the map file, the .ain is read only for a map that has none: the game writes it after the first start (d1_canals_03, an invisible floor with nodes was left out)",
+			func = function()
+				local NB = NavMeshNG.Require("NavBsp")
+				local mine, asked = {{1, 2, 3}}, 0
+				local open = file.Open
+				stub(NB, "MapNodes", function() return mine end)
+				stub(NP, "GroundNodes", function() return {{7, 8, 9}} end)
+				stub(file, "Open", function(path, ...)
+					if not string.find(path, "%.ain$") then return open(path, ...) end
+					asked = asked + 1
+					return {Close = function() end}
+				end)
+
+				local function first(opts)
+					opts.bspSeeds, opts.skybox = false, false
+					local n = NP.CollectSpec(opts).nodes
+					return n[1] and n[1][1]
+				end
+
+				expect(first({})).to.equal(1)
+				expect(asked).to.equal(0)
+				mine = {} -- a graph made with a tool, on a map without nodes
+				expect(first({})).to.equal(7)
+				mine = nil -- the file of the map cannot be read
+				expect(first({})).to.equal(7)
+				expect(first({noAin = true})).to.beNil()
+				mine = {{1, 2, 3}}
+				expect(first({noAin = true})).to.beNil()
+			end
+		},
+		{
+			name = "the ground nodes of the loaded map are the same whether its .ain is there or not",
+			func = function()
+				local open, there = file.Open, true
+				stub(file, "Open", function(path, ...)
+					if not there and string.find(path, "%.ain$") then return nil end
+					return open(path, ...)
+				end)
+
+				local with = NP.CollectSpec({bspSeeds = false, skybox = false}).nodes
+				there = false
+				local without = NP.CollectSpec({bspSeeds = false, skybox = false}).nodes
+				expect(#without).to.equal(#with)
+				if game.GetMap() == "gm_construct" then expect(#without > 800).to.beTrue() end
+
+				for i, p in ipairs(with) do
+					if p[1] ~= without[i][1] or p[2] ~= without[i][2] or p[3] ~= without[i][3] then error("node " .. i .. " is not at the same place") end
+				end
+			end
+		},
+		{
 			-- NAVREVIEW1-c: gm_construct with attributes ON, generated: 4 areas STAIRS (the engine 19), none of the 8 real flights; the flights are now marked after the areas are made
 			name = "NAVREVIEW1-c MarkStairFlights: the treads of a staircase get STAIRS, a hillside does not, a second call marks nothing new, navmeshng_navgen_stairs_flights 0 marks nothing",
 			func = function()
