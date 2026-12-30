@@ -482,26 +482,13 @@ NSL.State.Print = function(line)
 end
 
 -- the body's three questions to the world: it stops at the world and at the entities the mesh treats as obstacles (a pane, a fixed prop: window bars, a machine), as navmeshng_navgen_entities
--- says for the generation (1: not at a pane; 0: at no prop): the pass must not take away what the generation just made
+-- says for the generation (1: not at a pane; 0: at the brushes alone, a shut door too): the pass must not take away what the generation just made
 NSL.State.World = function()
 	local out = {}
 	local from, to = Vector(0, 0, 0), Vector(0, 0, 0)
-	local Bridge = NavMeshNG.Bridge
-	local mode = NavMeshNG.Cvar("navmeshng_navgen_entities")
-
-	local function filter(ent)
-		if ent:IsWorld() then return true end
-		if NavMeshNG.NavBreak.Is(ent) then return false end
-
-		local kind = Bridge.ObstacleKind(ent)
-
-		if kind then return kind ~= "glass" or mode ~= 1 end
-
-		return mode ~= 0 and Bridge.PropFixed(ent)
-	end
-
+	local filter = NavMeshNG.Require("NavGen").WallFilters(NavMeshNG.Cvar("navmeshng_navgen_entities"))
 	local mins, maxs = Vector(0, 0, NSL.STEP), Vector(0, 0, 72)
-	local tr = {start = from, endpos = to, mask = MASK_NPCSOLID, filter = filter, output = out, mins = mins, maxs = maxs}
+	local tr = {start = from, endpos = to, mask = filter and MASK_NPCSOLID or MASK_NPCSOLID_BRUSHONLY, filter = filter, output = out, mins = mins, maxs = maxs}
 
 	local function hull(ax, ay, az, bx, by, bz, half, low)
 		from:SetUnpacked(ax, ay, az + 1)

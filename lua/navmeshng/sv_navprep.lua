@@ -480,16 +480,18 @@ function NP.AreaCount()
 	return navmesh.GetNavAreaCount()
 end
 
--- NM-16: the boxes {x0, y0, z0, x1, y1, z1} of the doors of the map (func_door, func_door_rotating, prop_door_rotating, and the gates that slide: func_movelinear, momentary_door): the generator never merges an area across a door frame
+-- NM-16: the boxes {x0, y0, z0, x1, y1, z1} of the doors of the map (NavObstacle.DOORS), shut, wherever they are now: the generator never merges an area across a door frame
 function NP.DoorBoxes()
-	local boxes = {}
+	local NO, boxes = NavMeshNG.Require("NavObstacle"), {}
 
 	for _, e in ipairs(ents.GetAll()) do
-		local c = e:GetClass()
+		if NO.DOORS[e:GetClass()] then
+			local pos, ang = NO.DoorPlaces(e)
+			local parent = e:GetParent()
+			if pos and IsValid(parent) then pos, ang = LocalToWorld(pos, ang, parent:GetPos(), parent:GetAngles()) end
 
-		if c == "func_door" or c == "func_door_rotating" or c == "prop_door_rotating" or c == "func_movelinear" or c == "momentary_door" then
-			local a, b = e:WorldSpaceAABB()
-			boxes[#boxes + 1] = {a.x, a.y, a.z, b.x, b.y, b.z}
+			local s = NavMeshNG.NavBreak.BoxOf(e, pos or e:GetPos(), ang or e:GetAngles())[1]
+			boxes[#boxes + 1] = {s.x0, s.y0, s.z0, s.x1, s.y1, s.z1}
 		end
 	end
 

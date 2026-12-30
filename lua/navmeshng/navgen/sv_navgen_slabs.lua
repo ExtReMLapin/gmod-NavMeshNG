@@ -89,8 +89,12 @@ local function compact(G, dead)
 		if t then
 			for c = 1, G.count do
 				local v = t[c]
-				t[c] = nil
-				if map[c] then t[map[c]] = v end
+
+				-- most tables know few cells, and nil put in a full one makes the game count it again: 22 s for all of them
+				if v ~= nil then
+					t[c] = nil
+					if map[c] then t[map[c]] = v end
+				end
 			end
 		end
 	end

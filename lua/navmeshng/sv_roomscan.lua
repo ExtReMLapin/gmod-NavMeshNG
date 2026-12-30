@@ -702,7 +702,6 @@ end
 
 local DOOR = {func_door = true, func_door_rotating = true, prop_door_rotating = true}
 local GLASS, HARD_GLASS = 0, 7 -- m_Material of a func_breakable
-local OPENED = 1 -- "starts open" of an old func_door_rotating: the engine swaps its two angles
 
 local function triple(v) return {v.x, v.y, v.z} end
 
@@ -710,12 +709,10 @@ local function record(ent)
 	local class, parent = ent:GetClass(), ent:GetParent()
 	local rec = {pos = triple(ent:GetPos()), yaw = ent:GetAngles().y, mins = triple(ent:OBBMins()), maxs = triple(ent:OBBMaxs()), parent = IsValid(parent) and parent:EntIndex() or nil, id = ent:MapCreationID()}
 
-	if class == "func_door" then
-		local v = ent:GetInternalVariable("m_vecPosition1")
-		rec.pos1 = isvector(v) and triple(v) or nil
-	elseif DOOR[class] then
-		local v = ent:GetInternalVariable(class == "prop_door_rotating" and "m_angRotationClosed" or ent:HasSpawnFlags(OPENED) and "m_vecAngle2" or "m_vecAngle1")
-		rec.turn = v and v.y or nil -- an angle comes as a Vector or an Angle
+	if DOOR[class] then
+		local shut, turned = NavMeshNG.Require("NavObstacle").DoorPlaces(ent)
+
+		if class == "func_door" then rec.pos1 = shut and triple(shut) else rec.turn = turned and turned.y end
 	end
 
 	return rec

@@ -87,6 +87,59 @@ return ({
 			end
 		},
 		{
+			name = "where a door is when it is shut and when it is open: a sliding one that starts open stands at its second place, a turning one has its two angles swapped (measured, d2_coast_10, d2_prison_07); a momentary_door is a func_movelinear; nil for what is no door",
+			func = function()
+				local function places(class, vars, flags)
+					local pos, turned, open, openAng = NO.DoorPlaces({
+						GetClass = function() return class end, GetLocalPos = function() return Vector(9, 9, 9) end, GetLocalAngles = function() return Angle(0, 5, 0) end,
+						HasSpawnFlags = function(_, f) return bit.band(flags or 0, f) == f end, GetInternalVariable = function(_, k) return vars[k] end
+					})
+
+					return pos and string.format("%d %d > %d %d", pos.x, turned.y, open.x, openAng.y)
+				end
+
+				local slide, turn = {m_vecPosition1 = Vector(1, 0, 0), m_vecPosition2 = Vector(2, 0, 0)}, {m_vecAngle1 = Vector(0, 10, 0), m_vecAngle2 = Angle(0, 20, 0), m_vecPosition1 = Vector(1, 0, 0), m_vecPosition2 = Vector(2, 0, 0)}
+
+				for _, class in ipairs({"func_door", "func_movelinear", "momentary_door"}) do
+					for _, flags in ipairs({0, 1, 33}) do expect(places(class, slide, flags)).to.equal("1 5 > 2 5") end
+				end
+
+				expect(places("func_door_rotating", turn)).to.equal("9 10 > 9 20")
+				expect(places("func_door_rotating", turn, 1)).to.equal("9 20 > 9 10")
+				expect(places("prop_door_rotating", {m_angRotationClosed = Vector(0, 90, 0), m_angRotationOpenForward = Vector(0, 0, 0)}, 1)).to.equal("9 90 > 9 0")
+				expect(places("func_tracktrain", slide)).to.equal(nil)
+				expect(places("func_door", {})).to.equal(nil)
+
+				for _, class in ipairs(NO.DOORS) do expect(NO.DOORS[class]).to.beTrue() end
+				expect(#NO.DOORS).to.equal(#NO.BRUSH_DOORS + 1)
+			end
+		},
+		{
+			name = "the sliver pass meets what the generation met, a shut door too with navmeshng_navgen_entities 0 (the brushes alone), where the generator knows no door",
+			func = function()
+				local c = GetConVar("navmeshng_navgen_entities")
+				local was = c:GetString()
+				undo[#undo + 1] = function() c:SetString(was) end
+				local model
+
+				for _, e in ipairs(ents.GetAll()) do
+					local size = e:OBBMaxs() - e:OBBMins()
+					if string.sub(e:GetModel() or "", 1, 1) == "*" and e:GetClass() == "func_brush" and size.z > 40 then model = model or e:GetModel() end
+				end
+
+				expect(model ~= nil).to.beTrue()
+				local door = make("func_door", model, sky())
+				local lo, hi = door:WorldSpaceAABB()
+				local mid = (lo + hi) / 2
+
+				for mode, free in pairs({[0] = false, [1] = true, [2] = true}) do
+					c:SetString(tostring(mode))
+					expect(mode .. tostring(NG.TraceWorld({entities = mode}).fits(mid.x, mid.y, mid.z - 45))).to.equal(mode .. tostring(free))
+					expect(mode .. tostring(NavMeshNG.NavSliver.State.World().fits(mid.x, mid.y, mid.z - 45, 12))).to.equal(mode .. tostring(free))
+				end
+			end
+		},
+		{
 			name = "the brushes: func_brush, func_wall, func_wall_toggle are walls; the leaf of a door is what its door is; movers, triggers, players and removed entities are nothing",
 			func = function()
 				for _, class in ipairs({"func_brush", "func_wall", "func_wall_toggle"}) do expect(NO.KindOf(fake(class))).to.equal("fixed") end

@@ -52,6 +52,20 @@ return {
 			end
 		},
 		{
+			name = "the tables that know few cells (crouch, no merge) are written for these cells only: a write of nothing into a full one makes the game count it again, 22 s in one frame on ep2_outland_12",
+			func = function()
+				local W, seeds, empty = world(900), {{60, 60, 0, true}}, 0
+				local G = NG.Sample(W, seeds, {cell = 13})
+				local first, last = NG.Find(G, 5, 5, 0), NG.Find(G, 60, 5, 0)
+				G.cr = setmetatable({[first] = true, [last] = true}, {__newindex = function(t, k, v) if v == nil then empty = empty + 1 else rawset(t, k, v) end end})
+				NG.DropSlabs(W, G, {seeds = seeds})
+				expect(empty).to.equal(0)
+				expect(table.Count(G.cr)).to.equal(1)
+				expect(G.cr[NG.Find(G, 5, 5, 0)]).to.beTrue()
+				expect(G.crouchCells).to.equal(1)
+			end
+		},
+		{
 			name = "a real floor of this material is kept: a small one, one with enough spawns or nodes on it, one with something drawn over half of it",
 			func = function()
 				local function kept(W, more, boxes) return (select(2, sample(W, more, boxes))).dropped == 0 end

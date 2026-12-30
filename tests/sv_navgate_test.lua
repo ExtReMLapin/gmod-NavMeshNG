@@ -6,6 +6,7 @@ local undo, made = {}, {}
 local column = 0
 local Y, Z = 0, 9200
 local gates, shut, free, told, later
+local real = {} -- of GT.State, what the cases replace
 
 local function stub(tbl, key, fn)
 	local was = tbl[key]
@@ -56,6 +57,7 @@ return ({
 		stub(LO, "S", {})
 		stub(LO.State, "Changed", function(areas) table.Add(told, areas) end)
 		stub(GT, "S", {})
+		real.Gates, real.Look = GT.State.Gates, GT.State.Look
 		stub(GT.State, "Gates", function() return gates end)
 		stub(GT.State, "Look", function(t) return shut[t.id] ~= false, shut[t.id] == "moves" end)
 		stub(GT.State, "Free", function(t) return free[t.id] == true end)
@@ -81,6 +83,41 @@ return ({
 				local no = {door("func_door", {flags = 256, locked = true}), door("func_door", {name = "auto", locked = true}), door("func_door", {name = "garage"}), door("func_door"), door("func_movelinear", {name = "gate", flags = 256})}
 				for i, e in ipairs(yes) do expect(i .. tostring(GT.CanOpen(e))).to.equal(i .. "true") end
 				for i, e in ipairs(no) do expect(i .. tostring(GT.CanOpen(e))).to.equal(i .. "false") end
+			end
+		},
+		{
+			name = "a sliding door that starts open (flag 1: garage_door of d2_coast_10, door_croom2_gate of d2_prison_07) stands at its second place: open there, shut at the first; a turning one is shut at its second angle",
+			func = function()
+				local function fake(class, id, at, ang, vars)
+					local e = {IsValid = function() return true end}
+					for name, v in pairs({GetClass = class, GetName = "", MapCreationID = id, CreatedByMap = true, IsSolid = true, IsMarkedForDeletion = false, GetParent = NULL, GetModel = "*" .. id, GetSolid = SOLID_BSP, GetModelScale = 1,
+						OBBMins = Vector(-50, -4, 0), OBBMaxs = Vector(50, 4, 100)}) do e[name] = function() return v end end
+					function e.GetPos() return e.at end
+					function e.GetAngles() return e.ang end
+					e.GetLocalPos, e.GetLocalAngles, e.at, e.ang = e.GetPos, e.GetAngles, at, ang
+					function e.HasSpawnFlags(_, f) return bit.band(33, f) == f end
+					function e.GetInternalVariable(_, k) return vars[k] end
+
+					return e
+				end
+
+				local slide = fake("func_door", 1, Vector(0, 158, 0), Angle(0, 0, 0), {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 158, 0)})
+				local turn = fake("func_door_rotating", 2, Vector(500, 0, 0), Angle(0, 90, 0), {m_vecAngle1 = Vector(0, 90, 0), m_vecAngle2 = Vector(0, 0, 0)})
+				stub(ents, "FindByClass", function(class) return class == "func_door" and {slide} or class == "func_door_rotating" and {turn} or {} end)
+				stub(ents, "GetMapCreatedEntity", function(id) return id == 1 and slide or turn end)
+				stub(NavMeshNG.NavBreak.State, "Brushes", function() return {} end)
+				local list = real.Gates()
+				expect(#list).to.equal(2)
+				table.sort(list, function(a, b) return a.id < b.id end)
+				expect(math.Round(list[1].solids[1].y0)).to.equal(-4)
+				for _, t in ipairs(list) do expect(t.id .. tostring((real.Look(t)))).to.equal(t.id .. "false") end
+				slide.at, turn.ang = Vector(0, 0, 0), Angle(0, 0, 0)
+				for _, t in ipairs(list) do expect(t.id .. tostring((real.Look(t)))).to.equal(t.id .. "true") end
+
+				-- the gates that slide are followed too, under both names
+				local gate = {func_movelinear = 3, momentary_door = 4}
+				stub(ents, "FindByClass", function(class) return gate[class] and {fake(class, gate[class], Vector(0, 0, 0), Angle(0, 0, 0), {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 158, 0)})} or {} end)
+				expect(#real.Gates()).to.equal(2)
 			end
 		},
 		{

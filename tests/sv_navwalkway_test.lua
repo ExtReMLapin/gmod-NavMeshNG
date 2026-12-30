@@ -150,6 +150,9 @@ local function mover(class, vars, pos)
 	return {
 		GetClass = function() return class end,
 		GetPos = function() return pos or Vector(0, 0, 0) end,
+		GetLocalPos = function() return pos or Vector(0, 0, 0) end,
+		GetLocalAngles = function() return Angle(0, 0, 0) end,
+		HasSpawnFlags = function() return false end,
 		GetInternalVariable = function(_, k) return vars[k] end,
 	}
 end
@@ -252,6 +255,39 @@ return ({
 				expect(#NW.Poses(mover("func_door", {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(0, 0, 300)}))).to.equal(0)
 				expect(#NW.Poses(mover("func_door", {m_bLocked = true, m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(2)
 				expect(#NW.Poses(mover("func_tracktrain", {}))).to.equal(0)
+				expect(#NW.Poses(mover("momentary_door", {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0)}))).to.equal(2) -- a func_movelinear under another name
+			end
+		},
+		{
+			name = "the pieces of the map: each kind of door made of brushes, with the brushes and the doors it carries, never one that another carries nor a prop",
+			func = function()
+				local function piece(class, model, parent)
+					local e = mover(class, {m_vecPosition1 = Vector(0, 0, 0), m_vecPosition2 = Vector(200, 0, 0), m_vecAngle1 = Vector(0, 0, 0), m_vecAngle2 = Vector(90, 0, 0)})
+					e.children = {}
+					for name, v in pairs({IsValid = true, CreatedByMap = true, IsSolid = true, GetModel = model, GetName = class, GetAngles = Angle(0, 0, 0), GetParent = parent or NULL, GetChildren = e.children}) do e[name] = function() return v end end
+					function e.GetModelBounds() return Vector(-5, -5, -5), Vector(5, 5, 5) end
+					if parent then table.insert(parent.children, e) end
+
+					return e
+				end
+
+				for _, class in ipairs({"func_door_rotating", "func_door", "func_movelinear", "momentary_door"}) do
+					local door = piece(class, "*1")
+					local all = {door, piece("func_brush", "*2", door), piece("func_door", "*3", door), piece("momentary_door", "*4", door), piece("prop_door_rotating", "models/x.mdl", door), piece("func_breakable", "*5", door)}
+					stub(ents, "FindByClass", function(c)
+						local found = {}
+						for _, e in ipairs(all) do if e.GetClass() == c then found[#found + 1] = e end end
+
+						return found
+					end)
+					local list = NW.State.Pieces()
+					expect(class .. #list).to.equal(class .. 1)
+					expect(#list[1].poses).to.equal(2)
+					local models = {}
+					for i, part in ipairs(list[1].parts) do models[i] = part.model end
+					table.sort(models)
+					expect(table.concat(models, " ")).to.equal("1 2 3 4")
+				end
 			end
 		},
 		{

@@ -181,9 +181,9 @@ function NL.LineOf(ent)
 	local door = ent:GetParent()
 
 	if IsValid(door) and door:GetClass() == "func_door" and not IsValid(door:GetParent()) and ent:GetInternalVariable("m_bDisabled") == true then
-		local open = door:GetInternalVariable("m_vecPosition2")
+		local _, _, open = NavMeshNG.Require("NavObstacle").DoorPlaces(door)
 
-		if isvector(open) then a, b = a + open - door:GetPos(), b + open - door:GetPos() end
+		if open then a, b = a + open - door:GetPos(), b + open - door:GetPos() end
 	end
 
 	if a.z < b.z then a, b = b, a end

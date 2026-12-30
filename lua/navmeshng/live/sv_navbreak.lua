@@ -16,6 +16,7 @@
 --   NK.Through(G, c, lc, x, y, z) -> bool      does the body that goes from cell c to cell lc by (x, y, z) pass in the place of one that neither end is in
 --   NK.Touches(s, x, y, z0, z1, half)          pure: does a body meet the brush
 --   NK.Solids(ent, brushes, pos, ang) -> solids    its shape, where it is or at another place
+--   NK.BoxOf(ent, pos, ang) -> {brush}         its box alone, turned with it
 --   NK.Place(thing) -> inside, on              the areas in its place, and those that only its top carries: {[id] = area}
 --   NK.Boxes(things) -> {{x0 .. z1}, ...}      the boxes of those one walks on, for the seeds
 --   NK.Look()                                  puts the links in the state of the things
@@ -56,7 +57,7 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- Their shape
 
-local CLASSES = {"func_brush", "func_wall_toggle", "func_breakable", "func_breakable_surf", "prop_physics", "prop_physics_multiplayer", "prop_physics_override", "prop_dynamic", "prop_dynamic_override", "func_physbox", "func_physbox_multiplayer"}
+local CLASSES = {"func_brush", "func_wall_toggle", "func_lod", "func_breakable", "func_breakable_surf", "prop_physics", "prop_physics_multiplayer", "prop_physics_override", "prop_dynamic", "prop_dynamic_override", "func_physbox", "func_physbox_multiplayer"}
 
 NK.known = NK.known or {} -- [MapCreationID] = thing
 
@@ -84,7 +85,7 @@ local function solidsOf(e, brushes, pos, ang)
 	return solids and #solids > 0 and solids or boxOf(e, pos, ang)
 end
 
-NK.Solids = solidsOf
+NK.Solids, NK.BoxOf = solidsOf, boxOf
 
 function NK.Things()
 	if not NK.Wanted() then return nil end
@@ -105,7 +106,7 @@ function NK.Things()
 
 	for _, e in ipairs(fresh) do
 		local id = e:MapCreationID()
-		NK.known[id] = {id = id, floor = NO.BreaksFloor(e), solids = solidsOf(e, brushes)}
+		NK.known[id] = {id = id, floor = NO.BreaksFloor(e), solids = solidsOf(e, brushes), pos = e:GetPos(), ang = e:GetAngles()}
 	end
 
 	for _, t in SortedPairs(NK.known) do list[#list + 1] = t end
@@ -322,7 +323,10 @@ function State.Stands(t)
 
 	if not IsValid(e) then return false end
 
-	return NavMeshNG.Require("NavObstacle").Holds(e), e:IsMarkedForDeletion()
+	local NO = NavMeshNG.Require("NavObstacle")
+
+	-- frozen elsewhere, it is no longer in the way here
+	return NO.Holds(e) and NO.IsAt(e, t.pos, t.ang), e:IsMarkedForDeletion()
 end
 
 -- the floor under a point that is there without these things, as far down as one steps

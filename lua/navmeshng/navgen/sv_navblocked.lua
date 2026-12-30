@@ -46,10 +46,10 @@ NB.MAX_COMMAND = 10000 -- areas: the engine's command does them all in one frame
 NB.State = {}
 
 local MASK = MASK_NPCSOLID_BRUSHONLY
-local IGNORED = {func_door = true, func_door_rotating = true, prop_door_rotating = true, func_breakable = true, func_breakable_surf = true, func_physbox = true}
+local IGNORED = {func_door = true, func_door_rotating = true, prop_door_rotating = true, func_breakable = true, func_breakable_surf = true, func_physbox = true} -- by the engine's own test
 -- a gate, a garage door (d1_canals_11, ep1_c17_01): what opens is never a wall, but the engine's test does not know them for doors. A func_tracktrain is a wall while it stands there: nearly all are real
 -- trains and lifts (d1_trainstation_06: 69 areas in the cars), and the game takes the red off by itself a few seconds after one has left
-local GATES = {func_movelinear = true, momentary_door = true} -- the same entity under two names
+local DOORS = NavMeshNG.Require("NavObstacle").DOORS
 local running
 
 function NB.Wanted()
@@ -75,7 +75,7 @@ function NB.IsWall(ent)
 	if ent:IsWorld() then return true end
 	if ent:IsPlayer() or ent:IsNPC() or ent:IsNextBot() then return false end
 	while IsValid(ent) do
-		if IGNORED[ent:GetClass()] or GATES[ent:GetClass()] then return false end
+		if IGNORED[ent:GetClass()] or DOORS[ent:GetClass()] then return false end
 
 		ent = ent:GetParent()
 	end
@@ -475,7 +475,7 @@ hook.Add("EntityRemoved", DOORS_ID, function(ent) if IsValid(ent) then atDoor(en
 -- A mesh the game read itself as the map loaded has the marks of the game's own test, false under the window of a door and under a gate, and none of a locked prop_door_rotating (gm_late, rp_downtown_v2, without
 -- this addon too). Only the doors are looked at
 function NB.Loaded()
-	for _, class in ipairs({"prop_door_rotating", "func_door", "func_door_rotating", "func_movelinear", "momentary_door"}) do
+	for _, class in ipairs(DOORS) do
 		for _, door in ipairs(NB.State.Doors(class)) do
 			if IsValid(door) then freeUnder(door) end
 		end

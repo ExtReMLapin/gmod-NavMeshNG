@@ -30,8 +30,8 @@ NW.LIP = 12.9 -- u: just under a cell: a gap wider than twice this is a gap
 NW.State = {}
 
 local abs, max, min, floor, huge = math.abs, math.max, math.min, math.floor, math.huge
-local SLIDES = {func_door = true, func_movelinear = true}
-local CARRIED = {func_brush = true, func_wall = true, func_door = true, func_door_rotating = true, func_movelinear = true}
+local NO = NavMeshNG.Require("NavObstacle")
+local CARRIED = {func_brush = true, func_wall = true} -- and the doors
 
 function NW.Wanted()
 	return NavMeshNG.Cvar("navmeshng_navgen_walkways") == 1
@@ -41,26 +41,11 @@ end
 -- Pure
 
 function NW.Poses(ent)
-	local class = ent:GetClass()
+	local shut, ang, open, turned = NO.DoorPlaces(ent)
 
-	if class == "func_door_rotating" then
-		local a, b = ent:GetInternalVariable("m_vecAngle1"), ent:GetInternalVariable("m_vecAngle2")
+	if not shut or abs(shut.z - open.z) > NW.STEP then return {} end
 
-		if not (a and b) then return {} end
-
-		-- saved as angles, read as a vector
-		return {{pos = ent:GetPos(), ang = Angle(a[1], a[2], a[3])}, {pos = ent:GetPos(), ang = Angle(b[1], b[2], b[3])}}
-	end
-
-	if not SLIDES[class] then return {} end
-
-	local a, b = ent:GetInternalVariable("m_vecPosition1"), ent:GetInternalVariable("m_vecPosition2")
-
-	if not (a and b) or abs(a.z - b.z) > NW.STEP then return {} end
-
-	local ang = ent.GetAngles and ent:GetAngles() or Angle(0, 0, 0)
-
-	return {{pos = a, ang = ang}, {pos = b, ang = ang}}
+	return {{pos = shut, ang = ang}, {pos = open, ang = turned}}
 end
 
 -- the box of a brush around its model's origin, from its axial planes (the compiler gives them to every brush)
@@ -296,7 +281,7 @@ end
 NW.State.Pieces = function()
 	local list = {}
 
-	for _, class in ipairs({"func_door_rotating", "func_door", "func_movelinear"}) do
+	for _, class in ipairs(NO.BRUSH_DOORS) do
 		for _, ent in ipairs(ents.FindByClass(class)) do
 			local poses = ent:CreatedByMap() and not IsValid(ent:GetParent()) and NW.Poses(ent) or {}
 
@@ -307,7 +292,7 @@ NW.State.Pieces = function()
 					local e = table.remove(todo)
 					local model = modelOf(e)
 
-					if model and CARRIED[e:GetClass()] and e:IsSolid() then
+					if model and (CARRIED[e:GetClass()] or NO.DOORS[e:GetClass()]) and e:IsSolid() then
 						local pos, ang = WorldToLocal(e:GetPos(), e:GetAngles(), ent:GetPos(), ent:GetAngles())
 						local lo, hi = e:GetModelBounds()
 						parts[#parts + 1] = {model = model, pos = pos, ang = ang, mins = lo, maxs = hi}

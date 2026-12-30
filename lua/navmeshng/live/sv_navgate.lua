@@ -17,9 +17,8 @@ local GT = NavMeshNG.NavGate or {}
 NavMeshNG.NavGate = GT
 
 local ID = "navmeshng_navgate"
-local USE, TOUCH, STARTS_OPEN, STAYS = 256, 1024, 1, 32 -- spawn flags of a func_door: opens at use, at a touch; its two places are swapped; does not shut by itself
+local USE, TOUCH, STAYS = 256, 1024, 32 -- spawn flags of a func_door: opens at use, at a touch; does not shut by itself
 local HAND = {func_door = true, func_door_rotating = true}
-local CLASSES = {"func_door", "func_door_rotating", "func_movelinear", "momentary_door"}
 local CLIMBER, STEP, BODY = 8, 18, 13 -- u: half of the line of a ladder, as thick as an arm; where it begins over the floor; half a body
 
 GT.S = GT.S or {} -- places = {{thing, inside, on = {[id] = note of an area}, through = {ladders, links = {{high, low}, ...}, falls}, closed}, ...}, ids = {[MapCreationID] = true}, red = {[id] = note}, cuts, made
@@ -41,13 +40,6 @@ function GT.CanOpen(ent)
 	if HAND[ent:GetClass()] and (ent:HasSpawnFlags(USE) or ent:HasSpawnFlags(TOUCH)) then return true end
 
 	return State.ByTouch(ent:GetName())
-end
-
-local function placesOf(ent)
-	local a, b = ent:GetInternalVariable("m_vecPosition1"), ent:GetInternalVariable("m_vecPosition2")
-	if ent:GetClass() == "func_door_rotating" or not isvector(a) or not isvector(b) then return ent:GetPos(), ent:GetPos() end
-
-	return a, b
 end
 
 -- is it a floor while it is shut: a trapdoor, a floor that slides away. A lift goes up and down with who stands on it: it is none
@@ -97,28 +89,13 @@ function GT.Floors()
 	return list
 end
 
--- where it is shut
-local function shutAt(ent)
-	local swapped = ent:HasSpawnFlags(STARTS_OPEN) and HAND[ent:GetClass()]
-
-	if ent:GetClass() == "func_door_rotating" then
-		local a = ent:GetInternalVariable(swapped and "m_vecAngle2" or "m_vecAngle1")
-
-		return ent:GetPos(), a and Angle(a[1], a[2], a[3]) or ent:GetAngles()
-	end
-
-	local p = ent:GetInternalVariable(swapped and "m_vecPosition2" or "m_vecPosition1")
-
-	return isvector(p) and p or ent:GetPos(), ent:GetAngles()
-end
-
 -- those of the map: {id, solids = their shape when shut}. One that another thing carries (the door of a lift) is not followed
 function State.Gates()
 	if NavMeshNG.Cvar("navmeshng_navgate") ~= 1 then return {} end
 
-	local found, models, list = {}, {}, {}
+	local NO, found, models, list = NavMeshNG.Require("NavObstacle"), {}, {}, {}
 
-	for _, class in ipairs(CLASSES) do
+	for _, class in ipairs(NO.BRUSH_DOORS) do
 		for _, e in ipairs(ents.FindByClass(class)) do
 			if e:CreatedByMap() and e:IsSolid() and not IsValid(e:GetParent()) then
 				found[#found + 1] = e
@@ -131,9 +108,10 @@ function State.Gates()
 	local brushes = next(models) and NavMeshNG.NavBreak.State.Brushes(models) or {}
 
 	for i, e in ipairs(found) do
-		local pos, ang = shutAt(e)
+		local pos, ang, open = NO.DoorPlaces(e)
+		pos, ang = pos or e:GetPos(), ang or e:GetAngles()
 		local solids = NavMeshNG.NavBreak.Solids(e, brushes, pos, ang)
-		list[i] = {id = e:MapCreationID(), solids = solids, pos = pos, ang = ang, floor = GT.Carries(solids, placesOf(e))}
+		list[i] = {id = e:MapCreationID(), solids = solids, pos = pos, ang = ang, floor = GT.Carries(solids, pos, open or pos)}
 	end
 
 	return list
@@ -151,8 +129,7 @@ function State.Look(t)
 	if not e or not e:IsSolid() then return false, false end
 
 	local pos, ang = e:GetPos(), e:GetAngles()
-	local a = math.max(math.abs(math.AngleDifference(ang.p, t.ang.p)), math.abs(math.AngleDifference(ang.y, t.ang.y)), math.abs(math.AngleDifference(ang.r, t.ang.r)))
-	local shut = pos:DistToSqr(t.pos) < 4 and a < 2
+	local shut = NavMeshNG.Require("NavObstacle").IsAt(e, t.pos, t.ang)
 	local moves = t.lastPos ~= nil and (t.lastPos ~= pos or t.lastAng ~= ang)
 	t.lastPos, t.lastAng = pos, ang
 
