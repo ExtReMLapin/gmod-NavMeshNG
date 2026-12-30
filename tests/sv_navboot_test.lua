@@ -626,6 +626,25 @@ return ({
 			end
 		},
 		{
+			name = "the end line speaks of the NextBots only when the map had no mesh and one of them is there (owner, 2026-12-30)",
+			func = function()
+				local list = {}
+				local iterator = ents.Iterator
+				ents.Iterator = function() return ipairs(list) end
+				local function is(bot) return {IsNextBot = function() return bot end} end
+				local got = {}
+
+				for _, c in ipairs({{0, {}}, {0, {is(false)}}, {0, {is(false), is(true)}}, {12, {is(true)}}, {false, {is(true)}}}) do
+					list = c[2]
+					local ok, answer = pcall(NP.BotsWaited, c[1] or nil)
+					got[#got + 1] = tostring(ok and answer)
+				end
+
+				ents.Iterator = iterator
+				expect(table.concat(got, " ")).to.equal("false false true false false")
+			end
+		},
+		{
 			name = "Announce: ONE chat line to every human (navmeshng_navboot_progress 1), the same text on the console with the seconds, nothing in the chat with navmeshng_navboot_progress 0; the line is the English text of NPG.EndText",
 			func = function()
 				local plain, admin = fakePlayer(), fakePlayer({super = true})

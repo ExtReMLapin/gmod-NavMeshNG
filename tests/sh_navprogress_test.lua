@@ -233,6 +233,10 @@ return ({
 				expect(NPG.EndText({ok = true, areas = 5, saved = "off", map = "gm_construct"})).to.equal("The navmesh is ready (5 areas) and applied now. It was not saved.")
 				expect(NPG.EndText({ok = true, areas = 5, saved = "failed", map = "gm_construct"})).to.equal("The navmesh is ready (5 areas) and applied now. Saving it to maps/gm_construct.nav failed, so it is not saved.")
 				expect(NPG.EndText({ok = true, areas = 1, saved = "off"})).to.equal("The navmesh is ready (1 area) and applied now. It was not saved.")
+				-- a bot that was there before the first mesh of the map may never look for one again
+				expect(NPG.EndText({ok = true, areas = 5, saved = "off", bots = true})).to.equal("The navmesh is ready (5 areas) and applied now. It was not saved. NextBots that were here before it may not see it: spawn them again.")
+				expect(#NPG.EndText({ok = true, areas = 123456789, saved = "failed", map = string.rep("m", 64), bots = true}) <= 240).to.beTrue()
+				expect(NPG.EndText({ok = false, why = "x", bots = true})).to.equal("The navmesh could not be built: x.")
 				expect(NPG.EndText({ok = false, why = "the map needs about 1500000 cells."})).to.equal("The navmesh could not be built: the map needs about 1500000 cells.")
 				expect(NPG.EndText({ok = false, why = "error: boom"})).to.equal("The navmesh could not be built: error: boom.")
 				expect(NPG.EndText({ok = false})).to.equal("The navmesh could not be built.")

@@ -176,7 +176,7 @@ end
 
 -- the end of a run that built or installed a mesh: `done` = {areas, seconds}; the mesh is written first when the plan says so. ONE announce, whatever happens.
 local function finishWith(W, done, saved, saveWhy)
-	announce(W, {ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map()}, done.source)
+	announce(W, {ok = true, areas = done.areas, seconds = done.seconds, saved = saved, saveWhy = saveWhy, map = W.map(), bots = done.bots}, done.source)
 end
 
 -- waits (one second at a time) for the passes that follow a generation, then writes the mesh and announces
@@ -199,7 +199,7 @@ local function afterBuild(W, plan, res, why)
 		return
 	end
 
-	local done = {areas = res.areas or 0, seconds = res.seconds, source = res.fromCache and "cache" or "generated"}
+	local done = {areas = res.areas or 0, seconds = res.seconds, source = res.fromCache and "cache" or "generated", bots = NavMeshNG.NavPrep.BotsWaited(res.areasBefore)}
 
 	if plan.save then
 		saveWhenIdle(W, done, 0)

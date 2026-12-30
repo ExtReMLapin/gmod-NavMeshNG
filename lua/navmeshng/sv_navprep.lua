@@ -1120,6 +1120,17 @@ function NP.Humans()
 	return player.GetHumans()
 end
 
+-- are there NextBots that came while the map had no mesh: many look once for one, and stay where they are (owner, 2026-12-30). before = the areas there were when the generation began
+function NP.BotsWaited(before)
+	if before ~= 0 then return false end
+
+	for _, e in ents.Iterator() do
+		if e:IsNextBot() then return true end
+	end
+
+	return false
+end
+
 function NP.ProgressTargets(to, everyone)
 	local list = {}
 
@@ -1967,7 +1978,7 @@ function NP.RunCommand(ply, args)
 		-- the one chat line of the end, to the players who saw the bar (a command never writes `maps/`)
 		local NB = NavMeshNG.NavBoot
 		local targets = NP.ProgressTargets(IsValid(ply) and ply or nil, NB ~= nil and NB.ProgressForAll() or false)
-		local text = NavMeshNG.NavProgress.EndText(res and {ok = true, areas = res.areas, saved = "off", map = game.GetMap()} or {ok = false, why = reason})
+		local text = NavMeshNG.NavProgress.EndText(res and {ok = true, areas = res.areas, saved = "off", map = game.GetMap(), bots = NP.BotsWaited(res.areasBefore)} or {ok = false, why = reason})
 
 		if #targets > 0 then NP.ChatSend(targets, text) end
 

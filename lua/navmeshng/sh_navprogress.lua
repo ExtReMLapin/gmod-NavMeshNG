@@ -63,7 +63,7 @@ function NPG.Hint(key, menu)
 end
 
 -- THE END LINE (owner, 2026-12-13: no chat at the start nor during a run, exactly ONE line to the players at the end, in plain English, short). Pure.
---   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav)
+--   info = {ok = true, areas = n, saved = "saved" | "off" | "failed", map = "gm_construct"}   the mesh is applied now (saved: written to maps/<map>.nav); bots = true: NextBots waited for it (NP.BotsWaited)
 --          {ok = false, why = "..."}                                                          it could not be built
 --          {cancelled = true} or {ok = false, why = "cancelled"}                              the run was stopped
 function NPG.EndText(info)
@@ -81,11 +81,13 @@ function NPG.EndText(info)
 	local head = "The navmesh is ready (" .. n .. (n == 1 and " area" or " areas") .. ") and applied now. "
 	local path = "maps/" .. string.sub(tostring(info.map or "<map>"), 1, 64) .. ".nav"
 
-	if info.saved == "saved" then return head .. "It was saved to " .. path .. "." end
+	local tail = info.bots and " NextBots that were here before it may not see it: spawn them again." or ""
 
-	if info.saved == "failed" then return head .. "Saving it to " .. path .. " failed, so it is not saved." end
+	if info.saved == "saved" then return head .. "It was saved to " .. path .. "." .. tail end
 
-	return head .. "It was not saved."
+	if info.saved == "failed" then return head .. "Saving it to " .. path .. " failed, so it is not saved." .. tail end
+
+	return head .. "It was not saved." .. tail
 end
 
 local P = {}
