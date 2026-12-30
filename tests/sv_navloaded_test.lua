@@ -186,6 +186,19 @@ return {
 			end
 		},
 		{
+			name = "BUG: navmeshng_nav_prepare generate, typed while the map's start reads the marks of the old mesh (or waits to save the new one), is told to wait: else its generation takes the place of that one, which is announced as failed",
+			func = function()
+				local log, read = reading()
+				stub(NP, "Facts", function() return {map = "x", hasNavFile = true, navState = "ok", hasAin = false, areas = 5} end)
+				stub(NP, "AreaCount", function() return 5 end)
+				stub(NP, "Busy", function() return false end)
+				expect(NP.RunCommand(nil, {"generate", "replace"})).to.equal("busy")
+				read()
+				expect(table.concat(log, ", ")).to.equal("start, cancelled, ready loaded")
+				expect(NP.RunCommand(nil, {"generate", "replace"})).to.equal("started")
+			end
+		},
+		{
 			name = "a generation by hand with the automatic one off (navmeshng_navboot 0) writes no two-area file on its way: a server stopped then would keep it for ever; with it on, the original is copied first",
 			func = function()
 				local fits, kept = nil, 0

@@ -1925,7 +1925,7 @@ function NP.RunCommand(ply, args)
 		return "reported"
 	end
 
-	if NP.Busy() then
+	if NavMeshNG.MeshBusy() then
 		say(ply, "a generation is already running: wait for its end", true)
 
 		return "busy"
