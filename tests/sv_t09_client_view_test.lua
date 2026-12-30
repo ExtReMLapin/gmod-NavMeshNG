@@ -1000,6 +1000,30 @@ return ({
 			end
 		},
 		{
+			name = "l1d. BUG: a ladder that ends high over the floor, only gone down: rungs where the ladder is, and an arrow from its end to the floor, also after a change",
+			func = function()
+				local NS, ladder = NavMeshNG.NavShow, {}
+				useMesh({{100, 0, 100, 0}, {100, 150, 100, 200, ladders = {ladder}}})
+				ladderOf(ladder, 1, 2)
+				replace(NS, "MapLadders", function() return {{foot = Vector(150, 120, 80), head = Vector(150, 120, 200), normal = Vector(0, -1, 0), width = 32, entity = true, x0 = 150, y0 = 102, x1 = 150, y1 = 102}} end)
+				NS.holders = setmetatable({}, {__mode = "k"})
+				local _, C = liveView()
+				local V = C.env.NavMeshNG.NavShowView
+				expect(#V.D).to.equal(1)
+				expect(#V.U).to.equal(0)
+				expect(V.D[1].foot).to.equal(Vector(150, 120, 80))
+				expect(V.D[1].joins[1].one).to.beTrue()
+				expect(#V.D[1].joins[1].head > 0).to.beTrue()
+				for _, q in ipairs(V.D[1].quads) do for _, p in ipairs(q) do expect(p.z >= 79).to.beTrue() end end
+
+				navmesh.GetAllNavAreas()[2].GetLadders = function() return {} end
+				C.deliver(look(NS))
+				expect(V.D[1].joins[2].one).to.beTrue()
+				expect(V.D[1].foot).to.equal(Vector(150, 120, 80))
+				noErrors(C)
+			end
+		},
+		{
 			name = "l5. a link one can take one way only is an arrow, and so is the floor a ladder leads to but does not start from (owner, 2026-12-29)",
 			func = function()
 				local _, C = liveView({{0, 0, 100, links = {2}}, {100, 0, 100, links = {1, 3}}, {200, 0, 100, links = {}}})

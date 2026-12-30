@@ -33,6 +33,29 @@ local function ends(a, riser)
 	return a
 end
 
+-- the world these areas are the exact floor of
+local function floorOf(areas)
+	return function(x, y, zHint)
+		local best
+
+		for _, A in ipairs(areas) do
+			if x >= A.x0 and x <= A.x1 and y >= A.y0 and y <= A.y1 then
+				local z = NavMeshNG.NavLint.ZAt(A, x, y)
+				if z <= zHint + 20 and z >= zHint - 64 then best = math.max(best or z, z) end
+			end
+		end
+
+		return best
+	end
+end
+
+local function picked(areas, floor)
+	local got = NS.StairIndices(areas, floor or floorOf(areas))
+	table.sort(got)
+
+	return table.concat(got, " ")
+end
+
 local free = function() return nil end
 
 return ({
@@ -51,10 +74,10 @@ return ({
 			func = function()
 				local stairs = flight(5, 7)
 				local hill = flight(6, 3, 200)
-				local low = flight(3, 5, 300) -- rise 10 u: under the 12 u of a flight
+				local low = flight(3, 5, 300) -- rise 10 u: no more than a step
 				local all = {}
 
-				for s, set in ipairs({stairs, hill, low}) do
+				for s, set in ipairs({ends(stairs, 7), ends(hill, 3), low}) do
 					local base = #all
 
 					for _, a in ipairs(set) do
@@ -69,14 +92,7 @@ return ({
 					end
 				end
 
-				local picked = NS.StairIndices(NS.Detect(all, {}))
-				local got = {}
-
-				for _, i in ipairs(picked) do got[i] = true end
-
-				expect(#picked).to.equal(5)
-
-				for i = 1, 5 do expect(got[i]).to.beTrue() end
+				expect(picked(all)).to.equal("1 2 3 4 5")
 			end
 		},
 		{
@@ -90,28 +106,25 @@ return ({
 				end
 
 				local areas = build()
-				local flights = NS.Detect(areas, {})
 				local stepsFloor = function(x, y) return math.floor(y / 25) * 7 end -- a real staircase: a riser every 25 u
 				local duneFloor = function(x, y) return y * 7 / 25 end -- the same height gain, a smooth slope (0.28 per u: 0.56 u per 2 u sample)
 
-				expect(#NS.StairIndices(flights, {areas = areas, floor = stepsFloor})).to.equal(5)
-				expect(#NS.StairIndices(flights, {areas = areas, floor = duneFloor})).to.equal(0)
-				expect(#NS.StairIndices(flights, {areas = areas, floor = function() return nil end})).to.equal(0) -- no floor read: nothing proved
-				expect(#NS.StairIndices(flights, {areas = areas})).to.equal(5) -- no floor given: the reader's verdict only
+				expect(#NS.StairIndices(areas, stepsFloor)).to.equal(5)
+				expect(#NS.StairIndices(areas, duneFloor)).to.equal(0)
+				expect(#NS.StairIndices(areas, function() return nil end)).to.equal(0) -- no floor read: nothing proved
 			end
 		},
 		{
 			name = "BUG: StairIndices with the real floor: a smooth slope with a rim between its flat areas is no staircase, the steps must make half of the climb",
 			func = function()
 				local areas = ends(flight(5, 10), 10)
-				local flights = NS.Detect(areas, {})
 				-- 10 u of climb each 25 u, `rim` of them at once
-				local function picked(rim) return #NS.StairIndices(flights, {areas = areas, floor = function(_, y) return math.floor(y / 25) * rim + y * (10 - rim) / 25 end}) end
+				local function count(rim) return #NS.StairIndices(areas, function(_, y) return math.floor(y / 25) * rim + y * (10 - rim) / 25 end) end
 
-				expect(picked(3)).to.equal(0)
-				expect(picked(6)).to.equal(5)
+				expect(count(3)).to.equal(0)
+				expect(count(6)).to.equal(5)
 				-- a sleeper of 8 u across the slope: up and down again
-				expect(#NS.StairIndices(flights, {areas = areas, floor = function(_, y) return y * 10 / 25 + (y % 25 < 8 and 8 or 0) end})).to.equal(0)
+				expect(#NS.StairIndices(areas, function(_, y) return y * 10 / 25 + (y % 25 < 8 and 8 or 0) end)).to.equal(0)
 			end
 		},
 		{
@@ -122,8 +135,16 @@ return ({
 				local on = T(4, 40, 40, 80, 60, 40, {[3] = true, [5] = true}, 4096)
 				on.zNE, on.zSE = 80, 80
 				local areas = {T(1, 0, -300, 100, 0, 0, {[2] = true}), up, T(3, 0, 40, 40, 60, 40, {[2] = true, [4] = true}), on, T(5, 80, 40, 100, 60, 80, {[4] = true})}
+				-- the five steps under the first area, and those under the last, 8 u each
+				local flat = floorOf({areas[1], areas[3], areas[5]})
+				local function steps(x, y, z)
+					if x >= 0 and x <= 40 and y >= 0 and y < 40 then return 8 * (math.floor(y / 8) + 1) end
+					if x >= 40 and x < 80 and y >= 40 and y <= 60 then return on.zNW + 8 * math.floor((x - 40) / 8) end
+
+					return flat(x, y, z)
+				end
 				local function picked()
-					local got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
+					local got = NS.StairIndices(areas, steps)
 					table.sort(got)
 
 					return table.concat(got, " ")
@@ -144,28 +165,51 @@ return ({
 				local down = T(2, 0, 0, 93, 91, 176, {[1] = true, [3] = true}, 4096)
 				down.zSE, down.zSW = 120, 120
 				local areas = {floor, down, T(3, 0, 91, 93, 200, 112, {[2] = true})}
-				local got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
-				expect(table.concat(got, " ")).to.equal("2")
+				local flat = floorOf({floor, areas[3]})
+				expect(picked(areas, function(x, y, z) if y >= 0 and y < 91 then return x <= 93 and 176 - 8 * math.floor(y / 13) or nil end return flat(x, y, z) end)).to.equal("2")
 
 				-- one corner 6 u up, at the foot of a flight (ep2_outland_10, 2445 -1008 -127)
 				floor.zNW, floor.zNE, floor.zSE, floor.zSW = 176, 176, 176, 182
 				areas = {floor, T(2, 0, 0, 40, 30, 190, {[1] = true, [3] = true}, 4096), T(3, 0, 30, 40, 60, 200, {[2] = true, [4] = true}), T(4, 0, 60, 40, 90, 210, {[3] = true, [5] = true}), T(5, 0, 90, 40, 200, 220, {[4] = true})}
-				got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
-				table.sort(got)
-				expect(table.concat(got, " ")).to.equal("2 3 4")
+				expect(picked(areas)).to.equal("2 3 4")
 
 				areas = ends(flight(3, 10), 10)
 				areas[2].zSE, areas[2].zSW = 13, 13 -- 3 u over a tread of 25: the next one is 7 u higher
-				got = NS.StairIndices(NS.Detect(areas, {}), {areas = areas})
-				table.sort(got)
-				expect(table.concat(got, " ")).to.equal("1 2 3")
+				expect(picked(areas)).to.equal("1 2 3")
 			end
 		},
 		{
-			name = "NAVREVIEW1-c StairIndices: no flights, no index",
+			name = "NAVREVIEW1-c StairIndices: no areas, no index",
 			func = function()
-				expect(#NS.StairIndices({})).to.equal(0)
-				expect(#NS.StairIndices(nil)).to.equal(0)
+				expect(#NS.StairIndices({}, free)).to.equal(0)
+			end
+		},
+		{
+			-- gm_construct, 2026-12-30: 14 of the 19 stair areas of the engine's mesh had no mark in ours. Steps of 16 u, 32 u deep; an area lies aslant over one or two of them, so no border is a riser and no area climbs more than 20 u
+			name = "BUG: StairIndices: areas that lie aslant over one or two steps of 16 u are stairs (gm_construct: 14 of 19 had no mark), read on the real floor past their borders; not the floor at the foot nor the landing, not a lone curb, not a ledge too high for a step",
+			func = function()
+				local function lay(cuts, floor)
+					local areas = {}
+
+					for i = 2, #cuts do
+						local a = T(i, 0, cuts[i - 1], 199, cuts[i], 0)
+						a.zNW, a.zSW = floor(0, cuts[i - 1] + 1), floor(0, cuts[i] - 1)
+						a.zNE, a.zSE = a.zNW, a.zSW
+						areas[i - 1] = a
+					end
+
+					return areas
+				end
+
+				local cuts = {-300, 0, 52, 91, 143, 182, 208, 500}
+				local function stairs(_, y) return 16 * math.Clamp(math.floor((y + 6) / 32) + 1, 0, 7) end
+				expect(picked(lay(cuts, stairs), stairs)).to.equal("2 3 4 5") -- the last step is at 186: 182 to 208 is the landing
+
+				local function curb(_, y) return y >= 60 and 16 or 0 end
+				expect(picked(lay(cuts, curb), curb)).to.equal("")
+
+				local function ledges(_, y) return 24 * math.Clamp(math.floor((y + 6) / 32) + 1, 0, 7) end
+				expect(picked(lay(cuts, ledges), ledges)).to.equal("")
 			end
 		},
 		{

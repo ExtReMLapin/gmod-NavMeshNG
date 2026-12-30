@@ -7,6 +7,7 @@
 --   L.Notes(areas) -> {[id] = note}           of {[id] = area}
 --   L.Aside(off, on, fn, ...) -> fn's answer  runs fn with something taken off, and puts it back also when fn raises: a save sees the whole mesh
 --   L.IsOne(ids, ent) -> bool                 is it a thing of the map that is in the list
+--   L.Breaks(id, fn | nil) / L.TellBreak(ent)    fn(ent) when a pane (func_breakable_surf) that was asked to tell breaks. A bullet that breaks one makes no hook of the game run, and the entity stays (gm_fugu_lawson)
 
 NavMeshNG = NavMeshNG or {}
 
@@ -79,6 +80,32 @@ end
 
 function L.IsOne(ids, ent)
 	return ids ~= nil and IsValid(ent) and ids[ent:MapCreationID()] == true
+end
+
+-- An output is added to the pane, once: it sends an input the engine does not know to the pane itself, and we stop it there. One hook for all who listen: the first answer would keep the others from hearing
+local BROKEN = "navmeshng_broken"
+local told = setmetatable({}, {__mode = "k"}) -- the panes that have the output
+L.hears = L.hears or {} -- [id] = fn
+
+function L.TellBreak(ent)
+	if told[ent] or ent:GetClass() ~= "func_breakable_surf" then return end
+
+	told[ent] = true
+	ent:SetKeyValue("OnBreak", "!self," .. BROKEN .. ",,0,-1")
+end
+
+function L.Breaks(id, fn)
+	L.hears[id] = fn
+
+	if next(L.hears) == nil then return hook.Remove("AcceptInput", BROKEN) end
+
+	hook.Add("AcceptInput", BROKEN, function(ent, input)
+		if input ~= BROKEN then return end
+
+		for _, f in pairs(table.Copy(L.hears)) do f(ent) end
+
+		return true
+	end)
 end
 
 return L

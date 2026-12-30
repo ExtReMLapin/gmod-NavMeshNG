@@ -166,6 +166,17 @@ local function links(list)
 	return table.concat(t, " ")
 end
 
+-- the links a path can take: the engine's search goes through no red area
+local function ways(list)
+	local t = {}
+
+	for i, a in ipairs(list) do
+		for j, b in ipairs(list) do if a ~= b and a:IsConnected(b) and not a:IsBlocked() and not b:IsBlocked() then t[#t + 1] = i .. j end end
+	end
+
+	return table.concat(t, " ")
+end
+
 -- three areas in a row joined both ways; the one in the middle holds a wall one breaks
 local function row()
 	local list = {area(0, 0, 100, 60), area(100, 0, 30, 60), area(130, 0, 100, 60)}
@@ -297,18 +308,18 @@ return ({
 				local list, going = row(), true
 				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
 				NK.Start()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				expect(later == nil).to.beTrue()
 
 				stub(NK.State, "Stands", function() return not going, going end)
 				NK.Look()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				local again = later
 				expect(again ~= nil).to.beTrue()
 
 				going, later = false, nil
 				again()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				expect(later == nil).to.beTrue()
 			end
 		},
@@ -509,19 +520,19 @@ return ({
 				local list = row()
 				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
 				NK.Start()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				expect(list[2]:HasAttributes(NAV_MESH_TRANSIENT)).to.beTrue()
 				expect(list[1]:HasAttributes(NAV_MESH_TRANSIENT)).to.beFalse()
 
 				stand[7], told = false, {}
 				NK.Look()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				expect(list[2]:HasAttributes(NAV_MESH_TRANSIENT)).to.beFalse()
 				expect(table.HasValue(told, list[2]) and table.HasValue(told, list[1])).to.beTrue()
 
 				stand[7] = true
 				NK.Look()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 			end
 		},
 		{
@@ -563,19 +574,51 @@ return ({
 			end
 		},
 		{
+			name = "a wall that stands is red and keeps its links (owner, 2026-12-30: as a locked door, so that a bot sees something to break and not the end of the world); only the top of a plank that is gone loses them, there is a hole",
+			func = function()
+				local list = row()
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				NK.Start()
+				expect(list[2]:IsBlocked()).to.beTrue()
+				expect(links(list)).to.equal("12 21 23 32")
+				stand[7] = false
+				NK.Look()
+				expect(list[2]:IsBlocked()).to.beFalse()
+				expect(links(list)).to.equal("12 21 23 32")
+
+				-- a plank and a wall on it: the plank goes, the wall still holds; then the wall comes back over the hole
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100)), thing(8, true, here(100, 0, -4, 130, 60, 0))}
+				stand[7], stand[8] = true, true
+				NK.Start()
+				expect(links(list)).to.equal("12 21 23 32")
+				stand[8] = false
+				NK.Look()
+				expect(list[2]:IsBlocked()).to.beTrue()
+				expect(links(list)).to.equal("")
+				stand[8] = true
+				NK.Look()
+				expect(list[2]:IsBlocked()).to.beTrue()
+				expect(links(list)).to.equal("12 21 23 32")
+				stand[8] = false
+				NK.Look()
+				NavMeshNG.NavHurt.Whole(function() expect(links(list)).to.equal("12 21 23 32") end)
+				expect(links(list)).to.equal("")
+			end
+		},
+		{
 			name = "BUG: a map cleanup gives back what was broken and tells nobody (d2_coast_04: 114 red areas, 0 after): a moment later its place is closed again",
 			func = function()
 				local list, after = row(), nil
 				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
 				stand[7] = false
 				NK.Start()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				expect(hook.GetTable().PostCleanupMap[ID] ~= nil).to.beTrue()
 				stub(NavMeshNG.Fault, "SafeTimer", function(_, _, _, fn) after = fn end)
 				hook.GetTable().PostCleanupMap[ID]()
 				stand[7] = true
 				after()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				expect(list[2]:IsBlocked()).to.beTrue()
 			end
 		},
@@ -657,7 +700,7 @@ return ({
 				move(list[2], 300)
 				stand[7] = true
 				NK.Look()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				expect(list[2]:IsBlocked()).to.beFalse()
 
 				move(list[2], -300)
@@ -676,7 +719,7 @@ return ({
 				NK.Start()
 				later = nil
 				hook.GetTable().NavMeshNG_GenerationStarted[ID]()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				expect(later == nil).to.beTrue()
 			end
 		},
@@ -686,13 +729,13 @@ return ({
 				local list = row()
 				things = {thing(8, true, here(100, 0, -4, 130, 60, 0))}
 				NK.Start()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 				stand[8] = false
 				NK.Look()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				stand[8] = true
 				NK.Look()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 			end
 		},
 		{
@@ -703,7 +746,7 @@ return ({
 				things = {thing(8, true, here(100, 0, -10, 130, 60, 0))}
 				stand[8] = false
 				NK.Start()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 			end
 		},
 		{
@@ -714,10 +757,10 @@ return ({
 				NK.Start()
 				stand[1] = false
 				NK.Look()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				stand[2] = false
 				NK.Look()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 			end
 		},
 		{
@@ -730,20 +773,20 @@ return ({
 				stub(NW.State, "Deep", function(a) return wet and a == list[3] end)
 				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
 				NW.Pass()
-				expect(links(list)).to.equal("12 21 32")
+				expect(ways(list)).to.equal("12 21 32")
 				NK.Start()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				wet = false
 				NW.Pass()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				wet = true
 				NW.Pass()
 				stand[7] = false
 				NK.Look()
-				expect(links(list)).to.equal("12 21 32")
+				expect(ways(list)).to.equal("12 21 32")
 				wet = false
 				NW.Pass()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 			end
 		},
 		{
@@ -754,13 +797,13 @@ return ({
 				NK.Start()
 				local seen, mark
 
-				NavMeshNG.NavHurt.Whole(function() seen, mark = links(list), list[2]:HasAttributes(NAV_MESH_TRANSIENT) end)
+				NavMeshNG.NavHurt.Whole(function() seen, mark = ways(list), list[2]:HasAttributes(NAV_MESH_TRANSIENT) end)
 				expect(seen).to.equal("12 21 23 32")
 				expect(mark).to.beFalse()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 				expect(list[2]:HasAttributes(NAV_MESH_TRANSIENT)).to.beTrue()
 				expect((pcall(NavMeshNG.NavHurt.Whole, function() error("x") end))).to.beFalse()
-				expect(links(list)).to.equal("")
+				expect(ways(list)).to.equal("")
 			end
 		},
 		{
@@ -801,6 +844,51 @@ return ({
 			end
 		},
 		{
+			name = "BUG: a pane (func_breakable_surf) that a bullet breaks makes no hook run (gm_fugu_lawson: its floor stayed red until another one broke): it is asked to tell, once, and again the new one after a cleanup; the rooms hear of it too",
+			func = function()
+				local L = NavMeshNG.Live
+				local keys, heard = 0, 0
+
+				local function pane()
+					local e = fake("func_breakable_surf", {id = 7})
+					function e.SetKeyValue(_, k, v) keys = keys + (k == "OnBreak" and v == "!self,navmeshng_broken,,0,-1" and 1 or 100) end
+
+					return e
+				end
+
+				local e = pane()
+				stub(ents, "GetMapCreatedEntity", function(id) return id == 7 and e or NULL end)
+				stub(NK.State, "Stands", standsNow)
+				row()
+				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
+				things[1].pos, things[1].ang = Vector(0, 0, 0), Angle(0, 0, 0)
+				stub(NO, "IsAt", function() return true end)
+				NK.Start()
+				NK.Look()
+				expect(keys).to.equal(1)
+
+				L.Breaks("x_other", function(ent) heard = heard + (ent == e and 1 or 100) end)
+				undo[#undo + 1] = function() L.Breaks("x_other", nil) end
+				later = nil
+				local tell = hook.GetTable().AcceptInput.navmeshng_broken
+				expect(tell(e, "Break") == nil).to.beTrue()
+				expect(later == nil and heard == 0).to.beTrue()
+				expect(tell(e, "navmeshng_broken")).to.beTrue() -- the engine has no such input: it would say so in the console
+				expect(later ~= nil and heard == 1).to.beTrue()
+
+				e = pane()
+				things[1].ent = nil
+				NK.Start()
+				expect(keys).to.equal(2)
+
+				L.Breaks("x_other", nil)
+				NK.Listen(false)
+				expect(L.hears[ID] == nil and L.hears.x_other == nil).to.beTrue()
+				local on = hook.GetTable().AcceptInput
+				expect((on and on.navmeshng_broken ~= nil or false) == (next(L.hears) ~= nil)).to.beTrue() -- no hook when nobody listens
+			end
+		},
+		{
 			name = "the marks 'blocked' of a new mesh: what one can break is no wall",
 			func = function()
 				local NB = NavMeshNG.NavBlocked
@@ -819,7 +907,7 @@ return ({
 				stub(NK.State, "Ours", function() return false end)
 				things = {thing(7, false, here(112, 0, 0, 118, 60, 100))}
 				NK.Start()
-				expect(links(list)).to.equal("12 21 23 32")
+				expect(ways(list)).to.equal("12 21 23 32")
 			end
 		},
 	}

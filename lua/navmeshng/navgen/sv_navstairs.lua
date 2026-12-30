@@ -157,109 +157,74 @@ function NS.Detect(areas, opt)
 	return flights
 end
 
--- NAVREVIEW1-c (2026-12-13): which areas of the flights NS.Detect found WRITE the STAIRS attribute. Our generator cuts a staircase into one flat tread per step, so its own per-area rule
--- (sv_navgen_attrs.lua: a rise of more than a step INSIDE one area) never fires on it: gm_construct, attributes ON: 4 areas marked (the engine 19), none of the 8 real flights (24 areas).
--- A flight is a staircase when EVERY step edge of it is a stair riser (minRiser at least opt.riserMin, 6 u) and it climbs opt.minRise (12 u): a hillside is a flight too (sloped areas, risers of
--- 2 to 5 u: 237 "flights" on gm_lakeview, 27 of them 60 u or more high) and is not one. Returns the indices (in the list given to Detect) of the areas to mark, once each.
--- Sand dunes and hills are cut into flat areas too (measured on gm_construct, the owner's screenshot: a 10-area "flight" with risers of 6 to 9 u was a dune), so flat treads with a small
--- riser prove nothing by themselves. With opt.areas (the list given to Detect) and opt.floor(x, y, zHint) -> z | nil (the real floor, e.g. W.floor of the generator) a flight must also have
--- a RISER in the world: between the centres of two linked treads of the flight the floor, read every NS.FLOOR_INC (2) u, jumps by NS.RISER_JUMP (3) u or more between two samples (a 45 degree
--- ramp rises 2 u over 2 u) and its jumps make at least NS.CLIMB_SHARE (0.5) of the climb (a slope with a rim is none); at least NS.RISER_SHARE (0.6) of the linked pairs must show one. No floor read at all (nil answers) proves nothing: the flight is dropped.
--- With opt.areas a flat area is picked only when it is a step (flatSteps; owner, 2026-12-29).
+-- WHICH AREAS GET THE MARK STAIRS (NAVREVIEW1-c, 2026-12-13; one rule for all since 2026-12-30). Read on the real floor, never on the areas alone: the generator covers a flight with an area for each tread, or with
+-- one that lies aslant over two of them (gm_construct: 14 of the 19 stair areas of the engine had no mark), and it cuts a sand dune in the same manner.
+-- From the middle of the area one goes along the floor in the four directions. It is on stairs when one of them goes down a riser (a jump of NS.RISER_JUMP between two samples) and another one goes up a riser, no more than the
+-- depth of a tread between the two; when they climb more than a step together, within NS.REACH; and when the risers make at least half of that climb (a roof with a rim, a slope are none). What goes up and comes down
+-- again (a rail, a sleeper) is no climb. So the floor at the foot, the landing at the top and a room with a flight at each end are none; the tread where a staircase turns is one.
 NS.FLOOR_INC = 2
 NS.RISER_JUMP = 3
-NS.RISER_SHARE = 0.6
 NS.CLIMB_SHARE = 0.5
+NS.REACH = 60 -- u from the middle of the area
 
-local function hasWorldRisers(areas, f, floor)
-	local inFlight = {}
+-- one direction: how far its first riser is (nil: none), up (1) or down (-1), the height won and the part of it that risers make
+local function walk(floor, x, y, z0, dx, dy)
+	local z, first, way, climbed = z0, nil, 0, 0
 
-	for _, i in ipairs(f.areas) do inFlight[i] = true end
+	for t = NS.FLOOR_INC, NS.REACH, NS.FLOOR_INC do
+		if not first and t > NS.DEFAULTS.tread then break end
 
-	local pairsSeen, withRiser = 0, 0
+		local to = floor(x + dx * t, y + dy * t, z)
+		if not to or abs(to - z) > NS.DEFAULTS.step then break end
 
-	for _, i in ipairs(f.areas) do
-		local A = areas[i]
+		local d = to - z
 
-		for j in pairs(A.to) do
-			if inFlight[j] and j > i then
-				local B = areas[j]
-				local ax, ay = (A.x0 + A.x1) / 2, (A.y0 + A.y1) / 2
-				local bx, by = (B.x0 + B.x1) / 2, (B.y0 + B.y1) / 2
-				local zA = (A.zNW + A.zNE + A.zSE + A.zSW) / 4
-				local zB = (B.zNW + B.zNE + B.zSE + B.zSW) / 4
-				local hint = math.max(zA, zB) + 4
-				local n = math.max(1, math.floor(math.sqrt((bx - ax) ^ 2 + (by - ay) ^ 2) / NS.FLOOR_INC))
-				local first, prev, jumped, climbed = nil, nil, false, 0
-
-				for k = 0, n do
-					local t = k / n
-					local z = floor(ax + (bx - ax) * t, ay + (by - ay) * t, hint)
-
-					if z and prev and math.abs(z - prev) >= NS.RISER_JUMP then jumped, climbed = true, climbed + z - prev end
-
-					first, prev = first or z, z or prev
-				end
-
-				-- what goes up and down again is no climb
-				if jumped then
-					local rise = prev - first
-
-					jumped = climbed * (rise < 0 and -1 or 1) >= NS.CLIMB_SHARE * math.abs(rise)
-				end
-
-				pairsSeen = pairsSeen + 1
-
-				if jumped then withRiser = withRiser + 1 end
-			end
+		if abs(d) >= NS.RISER_JUMP then
+			local s = d > 0 and 1 or -1
+			if first and s ~= way then break end
+			first, way, climbed = first or t, s, climbed + d
 		end
+
+		z = to
 	end
 
-	return pairsSeen > 0 and withRiser >= NS.RISER_SHARE * pairsSeen
+	return first, way, z - z0, climbed
 end
 
--- The flat areas that are steps: one goes up from it and down from it, within the depth of a tread (a room may have a flight at each end). Flat = it climbs less than one riser over the depth of a tread: the mesh may lay
--- a floor a little aslant (gm_chinatown3, 8 u over 193). The floor at the foot of a flight, the corner between two flights and the landing at the top are flat areas that only touch the stairs
-local function flatSteps(areas, riserMin, riserMax, tread)
-	local NL = load()
-	local depth, tilt, up, down = NL.Depth, NL.Tilt, {}, {}
+local function onStairs(A, floor)
+	local x, y, z = centre(A)
+	z = floor(x, y, z + 8)
 
-	for _, p in ipairs(NL.Pairs(areas, {})) do
-		local dz = abs(p.dz)
+	if not z then return false end
 
-		if dz >= riserMin and dz <= riserMax then
-			local low, high = p.dz > 0 and p.a or p.b, p.dz > 0 and p.b or p.a
+	local down, up = {}, {}
 
-			if depth(areas[low], p.axis) <= tread then up[low] = true end
-			if depth(areas[high], p.axis) <= tread then down[high] = true end
+	for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
+		local first, way, rise, climbed = walk(floor, x, y, z, d[1], d[2])
+		if first then table.insert(way > 0 and up or down, {first, rise, climbed}) end
+	end
+
+	for _, l in ipairs(down) do
+		for _, h in ipairs(up) do
+			local rise = h[2] - l[2]
+			if l[1] + h[1] <= NS.DEFAULTS.tread and rise > NS.DEFAULTS.step and h[3] - l[3] >= NS.CLIMB_SHARE * rise then return true end
 		end
 	end
 
-	return function(i)
-		local A = areas[i]
-		local flat = tilt(A) < riserMin / tread or max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) <= 2
-
-		return not flat or (up[i] and down[i]) == true
-	end
+	return false
 end
 
-function NS.StairIndices(flights, opt)
-	local D = NS.DEFAULTS
-	local riserMin = (opt and opt.riserMin) or D.riserMin
-	local minRise = (opt and opt.minRise) or D.minRise
-	local areas, floor = opt and opt.areas, opt and opt.floor
-	local out, seen = {}, {}
-	local isStep = areas and flights and flights[1] and flatSteps(areas, riserMin, (opt and opt.riserMax) or D.riserMax, (opt and opt.tread) or D.tread)
+-- the indices of the areas that are on stairs; floor(x, y, zHint) -> z | nil = the real floor (W.floor of the generator)
+function NS.StairIndices(areas, floor, yield)
+	load()
+	local out = {}
 
-	for _, f in ipairs(flights or {}) do
-		if (f.minRiser or 0) >= riserMin and (f.rise or 0) >= minRise and (not (areas and floor) or hasWorldRisers(areas, f, floor)) then
-			for _, i in ipairs(f.areas) do
-				if not seen[i] and (not isStep or isStep(i)) then
-					seen[i] = true
-					out[#out + 1] = i
-				end
-			end
-		end
+	for i, A in ipairs(areas) do
+		if yield and i % 16 == 0 then yield() end
+
+		-- no floor is read where there can be none: a wide flat area has no riser on both sides of its middle
+		local flat = max(A.zNW, A.zNE, A.zSE, A.zSW) - min(A.zNW, A.zNE, A.zSE, A.zSW) < NS.RISER_JUMP
+		if not (flat and min(A.x1 - A.x0, A.y1 - A.y0) > NS.DEFAULTS.tread) and onStairs(A, floor) then out[#out + 1] = i end
 	end
 
 	return out

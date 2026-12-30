@@ -311,6 +311,20 @@ return ({
 			end
 		},
 		{
+			name = "BUG: one that is only gone down needs a floor from which one gets on it: not a ledge 100 u behind it, over the void (the fence of rp_city17_build210), nor a sill under its lower end (d2_prison_02)",
+			func = function()
+				local WALL = {250, 0, 600, 600, 0, 400}
+				local function count(ledge, brush) return #find(world({WALL, ledge}), {boxes = {brush}}) end
+				local grate = {246, 274, 110, 250, 306, 180}
+				expect(count({40, 250, 200, 330, 100, 120}, grate)).to.equal(1) -- 28 u from the climber
+				expect(count({40, 250, 128, 330, 100, 120}, grate)).to.equal(0)
+
+				local window = {249, 274, 88, 250, 338, 112}
+				expect(count({200, 360, 250, 420, 0, 24}, window)).to.equal(0)
+				expect(count({200, 360, 250, 420, 0, 96}, window)).to.equal(1)
+			end
+		},
+		{
 			name = "a ladder in a hole a player just goes through, one with a thing at its foot, one that ends 29 u under the roof: all are found (gm_chinatown3, rp_downtown_v2)",
 			func = function()
 				-- the hole is 32 u deep: a body 18 u from the brush touches its edge, nearer it goes through

@@ -222,17 +222,28 @@ return ({
 				list[#list + 1] = fake(21, 0, -100, 100, 0, -7, {list[1]})
 				list[#list + 1] = fake(22, 0, 125, 100, 225, 35, {list[5]})
 
+				local function floor(x, y)
+					local best
+
+					for _, a in ipairs(list) do
+						local p, q = a:GetCorner(0), a:GetCorner(2)
+						if x >= p.x and x <= q.x and y >= p.y and y <= q.y then best = math.max(best or p.z, p.z) end
+					end
+
+					return best
+				end
+
 				setCvar("navmeshng_navgen_stairs_flights", 0)
-				expect(NP.MarkStairFlights(list).marked).to.equal(0)
+				expect(NP.MarkStairFlights(list, nil, floor).marked).to.equal(0)
 				setCvar("navmeshng_navgen_stairs_flights", 1)
 
-				local res = NP.MarkStairFlights(list)
+				local res = NP.MarkStairFlights(list, nil, floor)
 				expect(res.marked).to.equal(5)
 
 				for i = 1, 5 do expect(bit.band(list[i].attr, 4096)).to.equal(4096) end
 				for i = 6, 13 do expect(list[i].attr).to.equal(0) end
 
-				expect(NP.MarkStairFlights(list).marked).to.equal(0)
+				expect(NP.MarkStairFlights(list, nil, floor).marked).to.equal(0)
 			end
 		},
 		{

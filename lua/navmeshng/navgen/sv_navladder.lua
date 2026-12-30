@@ -36,6 +36,7 @@ NL.STAND_NEAR = 14 -- as near to it as the body goes (a player's is 16): in a ho
 NL.RISE = 10 -- a landing up to 34 u over the end of the ladder: the climber leaves it at 200 u/s and rises 33 u more (gm_chinatown3: 29 u)
 NL.FOOT_DROP = 64 -- a ladder may begin this high over the floor: a player reaches it with a jump
 NL.FALL = 200 -- one that begins higher, up to this, is only gone down: the fall from its end hurts nobody (gm_k9: a duct 288 u over a sewer, its ladder ends 128 u over the floor)
+NL.STEP_ON = 40 -- and the floor behind the climber from which one gets on it is this near (20 to 32 u on gm_k9, gm_chinatown3 and d2_prison_01; 100 u over the void: the fence of rp_city17_build210)
 NL.OVER = 100 -- a ladder may go on this far over the floor where one steps off, or end under the ceiling over that floor
 NL.STOREY = 72 -- two floors along a ladder nearer than this in height are one: a crate beside the foot is no place to stop at
 NL.HOP = 64 -- u past the side of the ladder: the farthest floor beside it that the climber jumps to
@@ -339,7 +340,7 @@ local function landingOf(W, c, foot, dismounts)
 	local function land(x, y, zHint, carried)
 		local z = W.floor(x, y, zHint or c.z1 + 4 - under)
 
-		if not z or z - foot[3] < NL.MIN_RISE or under > 0 and z < c.z1 - NL.OVER or not stands(W, x, y, z) then return nil end
+		if not z or z - foot[3] < NL.MIN_RISE or c.drop and z < c.z0 or under > 0 and z < c.z1 - NL.OVER or not stands(W, x, y, z) then return nil end
 
 		-- the way over: level with that floor, or over the end of the ladder that goes on above it
 		if carried or passes(W, c.sx, c.sy, z, x, y, z) or (c.z1 > z and passes(W, c.sx, c.sy, c.z1, x, y, c.z1)) then return {x, y, z} end
@@ -383,7 +384,8 @@ local function landingOf(W, c, foot, dismounts)
 		end
 	end
 
-	for d = 20, 100, 10 do
+	-- one that is only gone down is got on from there: no floor across the void
+	for d = 20, c.drop and NL.STEP_ON or 100, 10 do
 		local p = land(c.sx + c.nx * d, c.sy + c.ny * d)
 
 		if p then return p end

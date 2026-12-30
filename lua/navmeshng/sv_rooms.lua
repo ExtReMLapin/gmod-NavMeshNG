@@ -151,12 +151,10 @@ end)
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The panes and the doors that go during the game. No polling: the engine says which entity goes, and the openings it held are looked at one tick later. A map cleanup removes and makes every entity
 -- again within one tick, so its entities are all there when they are looked at.
--- A func_breakable_surf stays as an entity once it is broken: an output is added to those that hold an opening, so that they tell (the input goes to the entity itself and does nothing there).
+-- A func_breakable_surf stays as an entity once it is broken: those that hold an opening are asked to tell (NavMeshNG.Live.TellBreak).
 
-local BROKEN = "navmeshng_broken"
 local SILL, WIDE = 18, 32 -- what a player steps over, and his width
 S.following = nil -- {map, holds = {[entity] = {opening, ...}}, pending = {[id of an opening] = true}, was = {[id] = the fields before the change}, damaged}
-local told = setmetatable({}, {__mode = "k"}) -- the surfaces that have the output
 
 S.Later = function(fn) timer.Simple(0, fn) end
 
@@ -200,18 +198,8 @@ local function hold(o)
 
 	if not surface(e) then return end
 
-	if not told[e] then
-		told[e] = true
-		e:SetKeyValue("OnBreak", "!self," .. BROKEN .. ",,0,-1")
-	end
-
-	hook.Add("AcceptInput", ID, function(ent, input)
-		if input ~= BROKEN then return end
-
-		S.Gone(ent)
-
-		return true
-	end)
+	NavMeshNG.Live.TellBreak(e)
+	NavMeshNG.Live.Breaks(ID, S.Gone)
 end
 
 local function set(o, glass, shoot, walk, entity)
@@ -313,7 +301,7 @@ end
 -- the rooms in force are these ones (nil = none); damaged = computed while a pane, a door or a wall was gone
 local function follow(map, damaged)
 	S.following = map and {map = map, damaged = damaged, holds = {}, pending = {}, was = {}}
-	hook.Remove("AcceptInput", ID)
+	NavMeshNG.Live.Breaks(ID, nil)
 
 	if not map then return end
 

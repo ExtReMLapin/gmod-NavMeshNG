@@ -38,7 +38,7 @@ NavMeshNG.AddCvar("navmeshng_navprep_keep_awake", "1", "1 (default) = while the 
 NavMeshNG.AddCvar("navmeshng_nav_cache_generate", "1", "NAVSPEED4: 1 (default) = `navmeshng_nav_prepare generate replace` (and the Navigation window's Generate) reads the mesh it made earlier for this map from data/navmeshng_nav/<map>_cache.json instead of building it again when the file's signature fits (the same map file, generator version, grid, decomposition and every option that changes the areas): 6 s for 14 594 areas against 61 s (gm_lakeview; most of the 6 s is the engine taking the old areas away), the mesh is the same (corners, attributes, links), the hiding spots and the blocked marks are computed again as after a build; after a build the file is written (about 2.4 MB, in data/, never in maps/). Any other option, another map file or a new generator version builds it. Add the word `fresh` to build it once without the cache. 0 = never read and never written")
 NavMeshNG.AddCvar("navmeshng_fallback_generate_links", "1", "O3 E7 / NAV-PARITY NM-8: 1 (the default since fmatrix, 2026-11-27: the engine's meshes have these links, ours had none; measured on rp_downtown, paths possible between 200 point pairs 96 -> 122 against 139 / 149 for the engine) = the mesh our generator builds (for a map with none, navmeshng_nav_prepare generate) also gets one-way links: a climb onto a ledge up to 54 u, a jump across a gap up to 150 u, a fall of 40 to 200 u; 0 = walking links only")
 NavMeshNG.AddCvar("navmeshng_navgen_attributes", "1", "O3 E8 (ON by default since 2026-12-13, owner: options are on unless there is a reason): 1 = the mesh our generator builds marks its areas STAIRS (steps, not a ramp), CLIFF (an edge over a drop of 300 u), NO_JUMP (a ceiling under 90 u) and PRECISE (a corridor the body barely fits), as the engine's generator does; they act on the soldier only with the soldier addon's nav_stairs, nav_cliff and nav_attributes settings. 0 = no attribute")
-NavMeshNG.AddCvar("navmeshng_navgen_stairs_flights", "1", "NAVREVIEW1-c: 1 = with navmeshng_navgen_attributes, the treads of every staircase of the generated mesh (our generator cuts a flight into one flat area per step, so the per-area rule never marked one: gm_construct, 8 real flights, 0 marked) get STAIRS, found by the staircase reader (all risers of the flight 6 u or more, a climb of 12 u or more; a hillside of 2 to 5 u steps is not a staircase); 0 = only the per-area rule")
+NavMeshNG.AddCvar("navmeshng_navgen_stairs_flights", "1", "NAVREVIEW1-c: 1 = with navmeshng_navgen_attributes, every area of the generated mesh that is on a staircase gets STAIRS, read on the real floor past its borders (one goes down a riser on one side of it and up a riser on another, more than a step in all; gm_construct: 33 areas more); 0 = only an area that climbs more than a step by itself")
 
 NavMeshNG.AddCvar("navmeshng_navgen_edge_reach", "1", "NM-15: 1 (default) = an area of the addon's navmesh generator whose side has no neighbour (a wall, a curb, a drop beside it) reaches out to the last place where the soldier's body was measured to fit, instead of stopping on the centre of its last grid cell (on the 26 u grid that left a band of 0 to 26 u along every wall without an area: half of the floor our mesh missed on rp_downtown); 0 = stop on the cell centres as before")
 NavMeshNG.AddCvar("navmeshng_navgen_step_sweep", "1", "1 (default) = the addon's navmesh generator crosses a step (a riser up to the step height, 18 u) when a body kept level with the HIGHER tread passes, as a walking body does, and not only when the straight diagonal line does: on a flight of 16 u risers the diagonal hit the lip of the tread for some places of the grid, and the stairs were cut in pieces with no link (gm_melancholia); 0 = the diagonal only, as before")
@@ -343,6 +343,7 @@ function NP.PlanMesh(W, spec, opt)
 	gopt.yield = phased("rectangles", 0, 0.06)
 	if spec.hurt then NG.MarkHurt(G, spec.hurt) end -- the damage zones: areas of their own (sv_navhurt.lua)
 	if spec.things then NavMeshNG.NavBreak.Mark(G, W, spec.things) end -- what one can break: so are its place and its top (sv_navbreak.lua)
+	if spec.gates then NavMeshNG.NavGate.MarkPlaces(G, spec.gates) end -- the floor under a door that may be shut to all
 	if spec.traps then NavMeshNG.NavGate.Mark(G, spec.traps.bare, spec.traps.list) end -- the tops of the trapdoors (sv_navgate.lua)
 	-- the borders pass keeps a door-frame cell (G.noMerge) in a rectangle of its own kind, so the cells are marked BEFORE it (the marks do not depend on the cover)
 	local noMergeN
@@ -668,10 +669,10 @@ function NP.PlanOptions(opts, extra)
 	return po
 end
 
--- NAVREVIEW1-c: writes STAIRS (4096) on the areas of every staircase of `list` (CNavAreas; any mesh): the flights the reader finds whose risers are all stair risers
--- (NS.StairIndices; `floor(x, y, zHint)` = the real floor, the generator's W.floor: a dune is not a staircase). Returns {flights = n, marked = areas that got the bit now}; an area that has it is left alone, so a second call marks nothing. navmeshng_navgen_stairs_flights 0 = nothing marked.
+-- NAVREVIEW1-c: writes STAIRS (4096) on the areas of `list` (CNavAreas; any mesh) that are on stairs (NS.StairIndices; `floor(x, y, zHint)` = the real floor, the generator's W.floor). Returns {marked = areas that got
+-- the bit now}; an area that has it is left alone, so a second call marks nothing. navmeshng_navgen_stairs_flights 0 = nothing marked.
 function NP.MarkStairFlights(list, yield, floor)
-	local res = {flights = 0, marked = 0}
+	local res = {marked = 0}
 
 	if NavMeshNG.Cvar("navmeshng_navgen_stairs_flights") ~= 1 then return res end
 
@@ -679,15 +680,11 @@ function NP.MarkStairFlights(list, yield, floor)
 
 	if not NR or not NS then return res end
 
-	local areas = NR.Read(list, {yield = yield})
-	local flights = NS.Detect(areas, {yield = yield})
-	res.flights = #flights
-
-	for _, i in ipairs(NS.StairIndices(flights, {areas = areas, floor = floor})) do
+	for _, i in ipairs(NS.StairIndices(NR.Read(list, {yield = yield}), floor, yield)) do
 		local a = list[i]
-		local at = a and a:GetAttributes() or 0
+		local at = a:GetAttributes()
 
-		if a and bit.band(at, 4096) == 0 then
+		if bit.band(at, 4096) == 0 then
 			a:SetAttributes(bit.bor(at, 4096))
 			res.marked = res.marked + 1
 		end
@@ -806,6 +803,7 @@ function NP.Generate(opts)
 	end
 
 	if spec.things == nil and not opts.world then spec.things = NavMeshNG.NavBreak.Things() end
+	if spec.gates == nil and not opts.world then spec.gates = NavMeshNG.NavGate.State.Gates() end
 
 	if spec.things then
 		local NK, tops = NavMeshNG.NavBreak, spec.propSource
@@ -1666,7 +1664,7 @@ function NP.CacheSig(opt)
 			.. (NavMeshNG.Cvar("navmeshng_navhurt") == 1 and "" or "h") -- "h": no area of its own for a damage zone
 			.. (NavMeshNG.Cvar("navmeshng_navbreak") == 1 and "" or "k") -- "k": what one can break is a wall
 			.. (NavMeshNG.Cvar("navmeshng_navtrain") == 1 and "" or "v") -- "v": the way of a train that kills is a floor like any other
-			.. (NavMeshNG.Cvar("navmeshng_navgate") == 1 and "" or "g") -- "g": the top of a trapdoor too
+			.. (NavMeshNG.Cvar("navmeshng_navgate") == 1 and "" or "g") -- "g": no area of its own for a door nor for the top of a trapdoor
 			.. (NavMeshNG.Cvar("navmeshng_navgen_provider") == 0 and "t" or "")), -- "t": the engine's traces. The mesh is the same, but who asks for them wants them, not what the map file gave; the caches made before stay valid
 		links = opt.links or (NavMeshNG.Cvar("navmeshng_fallback_generate_links") == 1 and 1 or 0),
 		attributes = opt.attributes or (NavMeshNG.Cvar("navmeshng_navgen_attributes") == 1 and 1 or 0),

@@ -257,6 +257,25 @@ return ({
 			end
 		},
 		{
+			name = "h5. BUG: a nav ladder goes down to the floor it leads to, the ladder of the map may end over it (the fence of rp_city17_build210, 150 u up; gm_k9, 128 u): it is drawn from where that one begins, not on the bare wall; a leaning one stays on its line, one that is none of the map's stays whole",
+			func = function()
+				local function map(z0, z1) return {foot = Vector(0, 0, z0), head = Vector(0, 0, z1), normal = Vector(1, 0, 0), width = 32, x0 = 18, y0 = 0, x1 = 18, y1 = 0} end
+				local function nav(z0, z1) return {foot = Vector(0, 0, z0), head = Vector(0, 0, z1), normal = Vector(1, 0, 0), width = 32, joins = {}} end
+				local function drawn(list, l) local r = NS.Clip(list, l) return r.foot.z .. ".." .. r.head.z end
+
+				expect(drawn({map(128, 288)}, nav(0, 288))).to.equal("128..288")
+				expect(drawn({map(128, 288), map(60, 128)}, nav(0, 288))).to.equal("60..288")
+				expect(drawn({map(-40, 288)}, nav(0, 288))).to.equal("0..288")
+				expect(drawn({}, nav(0, 288))).to.equal("0..288")
+
+				local leans = nav(0, 200)
+				leans.head = Vector(-100, 0, 200)
+				local low = map(100, 200)
+				low.foot, low.head, low.x0, low.x1 = Vector(-50, 0, 100), Vector(-100, 0, 200), -82, -32
+				expect(NS.Clip({low}, leans).foot:Distance(Vector(-50, 0, 100)) < 0.01).to.beTrue()
+			end
+		},
+		{
 			name = "h4. the ladders of the loaded map are read (its entities and its brushes), and a snapshot holds the rest of them",
 			func = function()
 				local map = NS.MapLadders()

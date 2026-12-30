@@ -352,6 +352,23 @@ return ({
 			end
 		},
 		{
+			name = "BUG: the floor under a gate has cells of its own (ep2_outland_05, gate_lift: an area of 84 u that it only crossed stayed green), each gate its own; not the cells beside it, nor those over or under it; a crouched body passes under what hangs over its head",
+			func = function()
+				local NG = NavMeshNG.Require("NavGen")
+				local cells = {{84, 30, Z}, {94, 30, Z}, {107, 30, Z}, {120, 30, Z}, {133, 30, Z}, {107, 30, Z - 80}, {107, 30, Z + 101}, {307, 30, Z}, {407, 30, Z}, {407, 30, Z}}
+				stub(NG, "CellXY", function(_, c) return cells[c][1], cells[c][2] end)
+				local G = {count = #cells, zv = {}, cr = {[10] = true}}
+				for i, c in ipairs(cells) do G.zv[i] = c[3] end
+
+				expect(GT.MarkPlaces(G, {gate(7, 105, -Y, Z, 111, 60 - Y, Z + 100), gate(8, 305, -Y, Z, 311, 60 - Y, Z + 100), gate(9, 400, -Y, Z + 50, 420, 60 - Y, Z + 100)})).to.equal(5)
+				local s = ""
+				for i = 1, #cells do s = s .. (G.hurt[i] and G.noMerge[i] and "1" or "0") end
+				expect(s).to.equal("0111000110")
+				expect(G.hurt[2] == G.hurt[3] and G.hurt[3] ~= G.hurt[8]).to.beTrue()
+				expect(GT.MarkPlaces({count = 0, zv = {}}, {})).to.equal(0)
+			end
+		},
+		{
 			name = "which door is a floor while it is shut: one that lies, wide enough for a body, and that does not go up and down (a lift)",
 			func = function()
 				local flat, tall = gate(1, 0, 0, Z - 6, 60, 60, Z).solids, gate(2, 0, 0, Z, 60, 8, Z + 110).solids
@@ -400,7 +417,9 @@ return ({
 				stub(NavMeshNG.NavHurt, "Again", function() end)
 				undo[#undo + 1] = function() NK.Pause() NK.Listen(false) end
 
-				local function ways() return (high:IsConnected(low) and "1" or "0") .. (low:IsConnected(high) and "1" or "0") .. " " .. (beside:IsConnected(below) and "1" or "0") end
+				-- a red area is no way either: the wall that stands keeps its links
+				local function way(a, b) return a:IsConnected(b) and not a:IsBlocked() and not b:IsBlocked() and "1" or "0" end
+				local function ways() return way(high, low) .. way(low, high) .. " " .. way(beside, below) end
 
 				for i, order in ipairs({{NK, GT}, {GT, NK}}) do
 					stand, shut[1], shut[2] = true, true, true

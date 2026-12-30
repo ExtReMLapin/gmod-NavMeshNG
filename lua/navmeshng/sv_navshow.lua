@@ -194,6 +194,20 @@ function NS.Unused(map, ladders)
 	return out
 end
 
+-- Pure: the nav ladder l (as NS.ReadLadder), drawn from where the ladder of the map begins. A nav ladder always goes down to the floor it leads to; when the ladder of the map ends over that floor, the rest is a fall, and rungs on
+-- a bare wall look like a way up (owner, 2026-12-30). The client draws the line, or the arrow, from there to the floor
+function NS.Clip(map, l)
+	local low
+
+	for _, m in ipairs(map) do
+		if climbs(l, m) then low = min(low or m.foot.z, m.foot.z) end
+	end
+
+	if low and low > l.foot.z then l.foot = at(l, low) end
+
+	return l
+end
+
 local function has(list, v)
 	for _, x in ipairs(list) do if x == v then return true end end
 
@@ -225,7 +239,7 @@ local function flatten(snap)
 	return L
 end
 
--- + live[i] = the area, index[its ID] = i, out[i] = the numbers of the areas it leads to, nav[k] = the ladder of ladders[k], known[its ID] = k, unused = what else the ladders of the map have (NS.Unused)
+-- + live[i] = the area, index[its ID] = i, out[i] = the numbers of the areas it leads to, nav[k] = the ladder of ladders[k], known[its ID] = k, map = the ladders of the map, unused = what else they have (NS.Unused)
 function NS.Snapshot()
 	local live = navmesh.GetAllNavAreas()
 	local n = #live
@@ -250,7 +264,9 @@ function NS.Snapshot()
 	for i = 1, n do snap.out[i] = linksOf(snap, i) end
 
 	snap.links = flatten(snap)
-	snap.unused = NS.Unused(NS.MapLadders(), snap.ladders)
+	snap.map = NS.MapLadders()
+	snap.unused = NS.Unused(snap.map, snap.ladders)
+	for _, l in ipairs(snap.ladders) do NS.Clip(snap.map, l) end
 
 	return snap
 end
@@ -459,7 +475,7 @@ end
 
 local function lookAtLadder(k)
 	local snap = NS.mesh
-	local was, now = snap.ladders[k], NS.ReadLadder(snap.nav[k])
+	local was, now = snap.ladders[k], NS.Clip(snap.map, NS.ReadLadder(snap.nav[k]))
 	local same = was ~= nil and was.foot == now.foot and was.head == now.head and #was.joins == #now.joins
 
 	for i, j in ipairs(same and now.joins or {}) do same = same and was.joins[i].to == j.to and was.joins[i].one == j.one end

@@ -2,8 +2,9 @@
 -- the day they broke. The rule is that of the doors: what can open is no wall. Here its state is followed, because a body cannot walk through it meanwhile:
 --   * the generator goes through them (NG.WallFilters), their top is one more floor (NK.World), and what lies under them keeps its own: both layers are there from the start;
 --   * the cells where the body would touch one, and those that only its top carries, make areas of their own (NK.Mark). A jump that would go through one is no link (NK.Through);
---   * while it stands, the areas in its place are closed: they are red (blocked: owner, 2026-12-30, as behind a locked door), no link goes in or out, and they have NAV_MESH_TRANSIENT (may be blocked: look before going in). Once it is gone, they open, and those on its top close.
--- Nothing is generated when it breaks. The game says when to look: its removal, damage, an input, a physgun, a gravity gun; no timer looks. After a map cleanup it stands again, and so do its links.
+--   * while it stands, the areas in its place are closed: they are red (blocked: owner, 2026-12-30, as behind a locked door; the links stay, the engine's path search takes no red area), and they have NAV_MESH_TRANSIENT (may be blocked:
+--     look before going in). Once it is gone, they open, and those on its top close: red, and no link goes in or out, since there is a hole.
+-- Nothing is generated when it breaks. The game says when to look: its removal, damage, an input, a physgun, a gravity gun, and a pane that breaks (Live.TellBreak); no timer looks. After a map cleanup it stands again, and so do its links.
 -- One that comes loose counts as gone, wherever it lies then: no floor on a thing that moves (owner, 2026-12-29).
 -- IN MEMORY ONLY: a save, by anybody, sees the whole mesh (NK.Whole, called by NavWater.Whole). The cuts of the moving water lie over ours: they are lifted before ours change, and made again after.
 -- A thing = {id = its MapCreationID, floor = is its top walked on, solids = {brush, ...}}; a brush = its planes {nx, ny, nz, d} turned out, and its box x0 .. z1. Their shape is kept from the first look on, so that a
@@ -13,6 +14,8 @@
 --   NK.World(W, things) -> W                   the same world with their tops; W.plain = the floors without them
 --   NK.Seeds(W, things, cell) -> seeds         the floors round them, for the generator
 --   NK.Mark(G, W, things) -> n                 their cells get a kind of their own, which no pass merges with another
+--   NK.Near(things) -> near(x, y)              the brushes a body there may meet: {{brush, thing}, ...} or nil
+--   NK.InPlace(list, x, y, z, tall, name) -> {name .. id, ...}    those of the list that a body of this height meets when it stands there
 --   NK.Through(G, c, lc, x, y, z) -> bool      does the body that goes from cell c to cell lc by (x, y, z) pass in the place of one that neither end is in
 --   NK.Touches(s, x, y, z0, z1, half)          pure: does a body meet the brush
 --   NK.Solids(ent, brushes, pos, ang) -> solids    its shape, where it is or at another place
@@ -237,6 +240,23 @@ function NK.Seeds(W, things, cell)
 	return seeds
 end
 
+NK.Near = index
+
+function NK.InPlace(list, x, y, z, tall, name)
+	local kinds, seen = {}, {}
+
+	for _, it in ipairs(list) do
+		local key = name .. it[2].id
+
+		if not seen[key] and NK.Touches(it[1], x, y, z + STEP, z + tall, HALF + HAIR) then
+			seen[key] = true
+			kinds[#kinds + 1] = key
+		end
+	end
+
+	return kinds
+end
+
 function NK.Mark(G, W, things)
 	local near, NG, n = index(things), NavMeshNG.Require("NavGen"), 0
 	G.breaks, G.noMerge = near, G.noMerge or {}
@@ -246,18 +266,8 @@ function NK.Mark(G, W, things)
 		local list = near(x, y)
 
 		if list then
-			local z, kinds, seen = G.zv[c], {}, {}
-			local z1 = z + (G.cr and G.cr[c] and LOW or TALL)
-
-			for _, it in ipairs(list) do
-				local key = "in" .. it[2].id
-
-				if not seen[key] and NK.Touches(it[1], x, y, z + STEP, z1, HALF + HAIR) then
-					seen[key] = true
-					kinds[#kinds + 1] = key
-				end
-			end
-
+			local z = G.zv[c]
+			local kinds = NK.InPlace(list, x, y, z, G.cr and G.cr[c] and LOW or TALL, "in")
 			local top, of = topOf(list, x, y, z + 2, z - 2)
 
 			if top then
@@ -323,6 +333,8 @@ function State.Stands(t)
 
 	if not IsValid(e) then return false end
 
+	NavMeshNG.Live.TellBreak(e)
+
 	local NO = NavMeshNG.Require("NavObstacle")
 
 	-- frozen elsewhere, it is no longer in the way here
@@ -383,25 +395,28 @@ local function open(areas)
 	end
 end
 
-local function close(closed, inside, areas)
+-- the areas in the place of what stands are red and keep their links, as behind a locked door: a bot that asks sees a closed way, not the end of the mesh. Those the top of a gone plank carried lead over a hole: their links go too
+local function close(closed, inside, gone, areas)
 	local S, NW, NB = NK.S, NavMeshNG.NavWater, NavMeshNG.NavBlocked
 	S.closed = NavMeshNG.Live.Notes(closed)
 
 	for id, a in pairs(closed) do
-		local from = a:GetIncomingConnections()
+		if gone[id] then
+			local from = a:GetIncomingConnections()
 
-		for _, b in ipairs(a:GetAdjacentAreas()) do
-			if b:IsConnected(a) then from[#from + 1] = b end
-			NW.Cut(a, b, S.cuts)
-			if areas then areas[#areas + 1] = b end
+			for _, b in ipairs(a:GetAdjacentAreas()) do
+				if b:IsConnected(a) then from[#from + 1] = b end
+				NW.Cut(a, b, S.cuts)
+				if areas then areas[#areas + 1] = b end
+			end
+
+			for _, b in ipairs(from) do
+				NW.Cut(b, a, S.cuts)
+				if areas then areas[#areas + 1] = b end
+			end
 		end
 
-		for _, b in ipairs(from) do
-			NW.Cut(b, a, S.cuts)
-			if areas then areas[#areas + 1] = b end
-		end
-
-		S.marks[id] = {inside = inside[id], red = NB.Hold(a, NB.NAV_BLOCKER, ID), transient = inside[id] and NB.Hold(a, TRANSIENT, ID)}
+		S.marks[id] = {inside = inside[id], gone = gone[id], red = NB.Hold(a, NB.NAV_BLOCKER, ID), transient = inside[id] and NB.Hold(a, TRANSIENT, ID)}
 
 		if areas then areas[#areas + 1] = a end
 	end
@@ -413,7 +428,7 @@ function NK.Look()
 	local S = NK.S
 	if not S.places then return end
 
-	local closed, inside, same, n, fell, going = {}, {}, true, 0, false, false
+	local closed, inside, gone, same, n, fell, going = {}, {}, {}, true, 0, false, false
 
 	for _, p in ipairs(S.places) do
 		local stands, goes = State.Stands(p.thing)
@@ -426,7 +441,7 @@ function NK.Look()
 
 			if a then
 				if not closed[id] then n = n + 1 end
-				closed[id], inside[id] = a, inside[id] or stands
+				closed[id], inside[id], gone[id] = a, inside[id] or stands, gone[id] or not stands
 				same = same and S.closed[id] ~= nil and (not stands or a:HasAttributes(TRANSIENT))
 			end
 		end
@@ -437,13 +452,15 @@ function NK.Look()
 	-- a plank keeps the feet out of what is under it, also when it lies so low that no area closes
 	local function hurt() if fell then NavMeshNG.NavHurt.Again() end end
 
+	for id in pairs(closed) do same = same and S.marks[id] ~= nil and S.marks[id].gone == gone[id] end
+
 	if same and n == table.Count(S.closed) then return hurt() end
 
 	local NW, told = NavMeshNG.NavWater, {}
 	NavMeshNG.NavBlocked.GiveBack()
 	NW.Lift()
 	open(told)
-	close(closed, inside, told)
+	close(closed, inside, gone, told)
 	NW.Pass()
 	hurt()
 	State.Changed(told)
@@ -453,8 +470,8 @@ function NK.Whole(fn, ...)
 	local S = NK.S
 	if next(S.closed) == nil then return fn(...) end
 
-	local closed, inside = S.closed, {}
-	for id, m in pairs(S.marks) do inside[id] = m.inside end
+	local closed, inside, gone = S.closed, {}, {}
+	for id, m in pairs(S.marks) do inside[id], gone[id] = m.inside, m.gone end
 
 	local function off()
 		NavMeshNG.NavBlocked.GiveBack()
@@ -465,7 +482,7 @@ function NK.Whole(fn, ...)
 	local function on()
 		local live = {}
 		for id, n in pairs(closed) do live[id] = Find(n) end
-		close(live, inside)
+		close(live, inside, gone)
 	end
 
 	return NavMeshNG.Live.Aside(off, on, fn, ...)
@@ -477,10 +494,13 @@ local HOOKS = {PostEntityTakeDamage = 1, OnPhysgunPickup = 2, GravGunOnPickedUp 
 function NK.Listen(on)
 	NK.S.listening = on
 
-	NavMeshNG.Live.Listen(ID, on, function(e)
+	local function heard(e)
 		-- told before it is done: looked at in the next tick, once for all those of a tick. In that of a map cleanup they stand again
 		if NavMeshNG.Live.IsOne(NK.S.ids, e) then State.Later(0, NK.Look) end
-	end, HOOKS)
+	end
+
+	NavMeshNG.Live.Listen(ID, on, heard, HOOKS)
+	NavMeshNG.Live.Breaks(ID, on and heard or nil)
 end
 
 function NK.Pause()

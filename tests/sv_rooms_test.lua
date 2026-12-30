@@ -70,7 +70,8 @@ local function entity(id, class)
 end
 
 local function event(name, ...)
-	local fn = hook.GetTable()[name] and hook.GetTable()[name].navmeshng_rooms
+	local list = hook.GetTable()[name]
+	local fn = list and list[name == "AcceptInput" and "navmeshng_broken" or "navmeshng_rooms"] -- a pane that breaks tells all who listen (sv_live.lua)
 
 	if fn then return fn(...) end
 end
@@ -1058,7 +1059,7 @@ return ({
 				-- no such pane in the level: the inputs of the map are not listened to
 				alive[77] = entity(77)
 				S.Start({sync = true, force = true})
-				expect(hook.GetTable().AcceptInput and hook.GetTable().AcceptInput.navmeshng_rooms).to.beNil()
+				expect(NavMeshNG.Live.hears.navmeshng_rooms).to.beNil()
 			end
 		},
 		{
