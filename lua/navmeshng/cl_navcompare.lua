@@ -11,17 +11,17 @@ NavMeshNG.CompareTool = T
 T.MODE = "navmeshng_compare"
 T.ABOUT = "Shows the navmesh that came with the map, then the one NavMeshNG would make, to compare them. Only a drawing: the game keeps the navmesh it has, and nothing is written."
 T.SAY = 8 -- s: a message stays
-T.WIDE = 380
+T.WIDE = 420 -- on a screen of 1080 lines
 
 T.shown = T.shown or "before"
 T.state = T.state or {}
 
 local ID = "navmeshng_navcompare"
-local WHITE, GREY, BACK = Color(255, 255, 255), Color(170, 178, 190), Color(16, 19, 24, 225)
+local WHITE, GREY, BACK, MESSAGE = Color(255, 255, 255), Color(170, 178, 190), Color(16, 19, 24, 225), Color(255, 230, 120)
 T.COLORS = {before = Color(255, 160, 50), after = Color(80, 170, 255)}
 
 local said, saidAt = "", -100
-local fonts
+local fonts -- the scale they were made for
 
 local function view() return NavMeshNG.NavShowView end
 
@@ -65,13 +65,18 @@ function T.Hint()
 	if T.state.before and not T.state.after then return "Press R to make ours and compare." end
 end
 
+-- everything grows with the screen: made for 1080 lines
 local function makeFonts()
-	if fonts then return end
+	local k = math.max(ScrH() / 1080, 0.7)
 
-	fonts = true
-	surface.CreateFont("NavMeshNGCompareTitle", {font = "Roboto Bk", size = 46, weight = 900})
-	surface.CreateFont("NavMeshNGCompareText", {font = "Roboto", size = 18, weight = 500})
-	surface.CreateFont("NavMeshNGCompareTool", {font = "Roboto Bk", size = 52, weight = 900})
+	if fonts ~= k then
+		fonts = k
+		surface.CreateFont("NavMeshNGCompareTitle", {font = "Roboto Bk", size = math.Round(76 * k), weight = 900})
+		surface.CreateFont("NavMeshNGCompareText", {font = "Roboto", size = math.Round(20 * k), weight = 500})
+		surface.CreateFont("NavMeshNGCompareTool", {font = "Roboto Bk", size = 52, weight = 900})
+	end
+
+	return k
 end
 
 function T.Wrap(text, wide, measure)
@@ -98,11 +103,10 @@ function T.DrawHUD()
 
 	if not LocalPlayer():IsSuperAdmin() then return end
 
-	makeFonts()
-
+	local k = makeFonts()
 	local title, color, sub, rows = T.Lines()
-	local w, pad = T.WIDE, 14
-	local x, y = ScrW() - w - 20, 20
+	local w, pad, step = T.WIDE * k, 18 * k, 24 * k
+	local x, y = ScrW() - w - 20 * k, 20 * k
 	surface.SetFont("NavMeshNGCompareText")
 
 	local function measure(t) return (surface.GetTextSize(t)) end
@@ -114,45 +118,40 @@ function T.DrawHUD()
 	local legend, tall = {}, 0
 	if seen then legend, tall = NavMeshNG.Menu.LegendRows(seen) end
 
-	local h = 60 + #under * 20 + 10 + 3 * 22 + (words[1] and #words * 20 + 12 or 0) + (tall > 0 and tall + 14 or 0) + 6
+	local h = 84 * k + (#under + #rows + 1 + #words) * step + (words[1] and 8 * k or 0) + (tall > 0 and (tall + 8) * k or 0) + 14 * k
 	draw.RoundedBox(6, x, y, w, h, BACK)
 	surface.SetDrawColor(color)
-	surface.DrawRect(x, y, 6, h)
+	surface.DrawRect(x, y, 8 * k, h)
+	draw.SimpleText(title, "NavMeshNGCompareTitle", x + pad, y + 2 * k, color)
+	y = y + 78 * k
 
-	draw.SimpleText(title, "NavMeshNGCompareTitle", x + pad + 4, y + 6, color)
-	y = y + 56
-
-	for _, l in ipairs(under) do
-		draw.SimpleText(l, "NavMeshNGCompareText", x + pad + 4, y, WHITE)
-		y = y + 20
+	local function line(t, ink)
+		draw.SimpleText(t, "NavMeshNGCompareText", x + pad, y, ink)
+		y = y + step
 	end
 
-	y = y + 10
+	for _, l in ipairs(under) do line(l, WHITE) end
 
-	local at = {x + 170, x + 260, x + w - pad}
+	y = y + 6 * k
 
-	for k, name in ipairs({"areas", "links", "ladders"}) do draw.SimpleText(name, "NavMeshNGCompareText", at[k], y, GREY, TEXT_ALIGN_RIGHT) end
+	local at = {areas = x + 190 * k, links = x + 295 * k, ladders = x + w - pad}
+
+	for name, right in pairs(at) do draw.SimpleText(name, "NavMeshNGCompareText", right, y, GREY, TEXT_ALIGN_RIGHT) end
+
+	y = y + step
 
 	for _, r in ipairs(rows) do
-		y = y + 22
-		draw.SimpleText(r.name, "NavMeshNGCompareText", x + pad + 4, y, r.color)
-		for k, name in ipairs({"areas", "links", "ladders"}) do draw.SimpleText(r[name], "NavMeshNGCompareText", at[k], y, r.on and WHITE or GREY, TEXT_ALIGN_RIGHT) end
-	end
+		for name, right in pairs(at) do draw.SimpleText(r[name], "NavMeshNGCompareText", right, y, r.on and WHITE or GREY, TEXT_ALIGN_RIGHT) end
 
-	y = y + 26
+		line(r.name, r.color)
+	end
 
 	if words[1] then
-		y = y + 4
-
-		for _, l in ipairs(words) do
-			draw.SimpleText(l, "NavMeshNGCompareText", x + pad + 4, y, T.Said() and Color(255, 230, 120) or GREY)
-			y = y + 20
-		end
-
-		y = y + 4
+		y = y + 8 * k
+		for _, l in ipairs(words) do line(l, T.Said() and MESSAGE or GREY) end
 	end
 
-	if tall > 0 then NavMeshNG.Menu.PaintRows(legend, x + pad + 4, y + 6, w - 2 * pad, WHITE) end
+	if tall > 0 then NavMeshNG.Menu.PaintRows(legend, x + pad, y + 8 * k, w - 2 * pad, WHITE, k, "NavMeshNGCompareText") end
 end
 
 function T.DrawScreen(w, h)

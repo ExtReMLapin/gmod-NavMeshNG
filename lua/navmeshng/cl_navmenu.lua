@@ -173,24 +173,27 @@ function M.LegendRows(seen)
 	return rows, (first + math.ceil(#symbols / 2)) * ROW
 end
 
--- the rows of M.LegendRows at x0, y0, w wide
-function M.PaintRows(rows, x0, y0, w, ink)
+-- the rows of M.LegendRows at x0, y0, w wide; k = how many times larger, with that font
+function M.PaintRows(rows, x0, y0, w, ink, k, font)
+	k = k or 1
+	local wide, high = math.Round(WIDE * k), math.Round(HIGH * k)
+
 	for _, r in ipairs(rows) do
-		local x, y = x0 + math.floor(r.x * w), y0 + r.y
+		local x, y = x0 + math.floor(r.x * w), y0 + math.Round(r.y * k)
 		surface.SetDrawColor(PLATE)
-		surface.DrawRect(x, y, WIDE, HIGH)
+		surface.DrawRect(x, y, wide, high)
 
 		if r.marks then
 			surface.SetDrawColor(r.color.r, r.color.g, r.color.b, 60)
-			surface.DrawRect(x, y, WIDE, HIGH)
+			surface.DrawRect(x, y, wide, high)
 		end
 
 		for _, l in ipairs(r.lines) do
 			surface.SetDrawColor(l[7] or r.color)
-			surface.DrawLine(x + l[1] / 2, y + HIGH - 1 - l[2] / 2, x + l[4] / 2, y + HIGH - 1 - l[5] / 2)
+			surface.DrawLine(x + l[1] / 2 * k, y + high - 1 - l[2] / 2 * k, x + l[4] / 2 * k, y + high - 1 - l[5] / 2 * k)
 		end
 
-		draw.SimpleText(r.text, "DermaDefault", x + WIDE + 8, y + HIGH / 2, ink, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
+		draw.SimpleText(r.text, font or "DermaDefault", x + wide + 8 * k, y + high / 2, ink, TEXT_ALIGN_LEFT, TEXT_ALIGN_CENTER)
 	end
 end
 
