@@ -693,6 +693,17 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------------------------
 -- The entities
 
+-- nobody breaks it, nor what carries it: the engine takes away with a thing what is attached to it
+local function lasts(ent)
+	while IsValid(ent) do
+		if NavMeshNG.Bridge.Breaks(ent) then return false end
+
+		ent = ent:GetParent()
+	end
+
+	return true
+end
+
 -- what the lines meet besides the map itself
 S.Solid = S.Solid or function(ent)
 	if not ent:IsSolid() then return false end
@@ -700,7 +711,7 @@ S.Solid = S.Solid or function(ent)
 	local B = NavMeshNG.Bridge
 	local kind = B.ObstacleKind(ent)
 
-	return kind == "fixed" or kind == "breakable" and ent:CreatedByMap() and not B.Breaks(ent) or B.PropFixed(ent)
+	return kind == "fixed" or kind == "breakable" and ent:CreatedByMap() and lasts(ent) or B.PropFixed(ent)
 end
 
 local DOOR = {func_door = true, func_door_rotating = true, prop_door_rotating = true}

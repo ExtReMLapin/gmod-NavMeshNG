@@ -177,7 +177,7 @@ return ({
 
 				local function sendOf(ply) return "navmeshng_navshow_send_" .. ply:UserID() end
 				local mine, guest, late = fakePlayer("super", 987018), fakePlayer("guest", 987019), fakePlayer("super", 987020)
-				local box = {[mine] = 0, [guest] = 0, [late] = 0}
+				local box = {[mine] = 0, [guest] = 1, [late] = 0} -- a guest can tick it too: it gives him nothing
 
 				for ply in pairs(box) do
 					ply.GetInfoNum = function(_, name) return name == "navmeshng_view_mesh" and box[ply] or 0 end

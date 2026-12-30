@@ -518,7 +518,18 @@ return ({
 				expect(through()).to.equal("true true")
 				e.name, e.vars.m_takedamage = "", 2
 				expect(through()).to.equal("true true")
-				e.health, e.spawned = 0, true
+				-- what carries it takes it along when it goes, a func_brush too
+				local plank = entity("func_breakable", {health = 5, vars = {m_Material = 1, m_takedamage = 2}})
+				plank.GetName, plank.IsMarkedForDeletion = e.GetName, e.IsMarkedForDeletion
+				e.health, e.parent = 0, plank
+				expect(through()).to.equal("true true")
+				e.GetClass = function() return "func_brush" end
+				expect(through()).to.equal("true true")
+				plank.health = 0
+				expect(through()).to.equal("false false")
+				e.GetClass, e.parent = plank.GetClass, nil
+				expect(through()).to.equal("false false")
+				e.spawned = true
 				expect(through()).to.equal("true true")
 			end
 		},
